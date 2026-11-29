@@ -1,3 +1,11 @@
+# Noesis
+
+Noesis is a fork of Microsoft Code - OSS exploring editor-native AI code comprehension. The research and design are documented; Noesis feature implementation has not started.
+
+Start with [Noesis overview](NOESIS.md), [project documentation](docs/noesis/README.md), [handoff](docs/noesis/development/HANDOFF.md), or [agent instructions](AGENTS.md). The upstream README below is preserved unchanged, including its development resources and licensing context. Upstream VS Code feature descriptions are not claims that Noesis has implemented its proposed features.
+
+---
+
 # Visual Studio Code - Open Source ("Code - OSS")
 [![Feature Requests](https://img.shields.io/github/issues/microsoft/vscode/feature-request.svg)](https://github.com/microsoft/vscode/issues?q=is%3Aopen+is%3Aissue+label%3Afeature-request+sort%3Areactions-%2B1-desc)
 [![Bugs](https://img.shields.io/github/issues/microsoft/vscode/bug.svg)](https://github.com/microsoft/vscode/issues?utf8=✓&q=is%3Aissue+is%3Aopen+label%3Abug)
