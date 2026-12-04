@@ -6,7 +6,7 @@
 import * as dom from '../../../../../base/browser/dom.js';
 import { status } from '../../../../../base/browser/ui/aria/aria.js';
 import { Disposable, DisposableStore, toDisposable } from '../../../../../base/common/lifecycle.js';
-import { ICodeEditor, IViewZone } from '../../../../../editor/browser/editorBrowser.js';
+import { ICodeEditor, IOverlayWidget, IViewZone } from '../../../../../editor/browser/editorBrowser.js';
 import { OverviewRulerLane, TrackedRangeStickiness } from '../../../../../editor/common/model.js';
 import { localize } from '../../../../../nls.js';
 import { IContextKeyService, RawContextKey } from '../../../../../platform/contextkey/common/contextkey.js';
@@ -89,6 +89,11 @@ export class WalkthroughPresenter extends Disposable {
 			this.lastAnnouncement = undefined;
 			this.expanded = false;
 			this.dockExpanded = false;
+			if (oldSurface) {
+				// Focus the workbench's current part after the service has handled
+				// restoration; do not activate an editor or restore a selection here.
+				this.layout.focus();
+			}
 			return;
 		}
 		if (view.state === WalkthroughSessionState.Preview) {
@@ -278,18 +283,44 @@ export class WalkthroughPresenter extends Disposable {
 		updateSummary();
 		this.text(details, 'span', localize('expandedReadingArea', "More reading space; source remains above and below."));
 		root.appendChild(details);
-		const zone: IViewZone = { afterLineNumber: view.range.endLineNumber, heightInPx: this.expanded ? 420 : 260, domNode: root };
+		// The view zone only reserves vertical space. Interactive content belongs
+		// to the overlay layer, outside the horizontally scrolling lines container.
+		const overlay: IOverlayWidget = {
+			getId: () => 'noesis.walkthrough.explanation',
+			getDomNode: () => root,
+			getPosition: () => null,
+		};
+		const zone: IViewZone = {
+			afterLineNumber: view.range.endLineNumber,
+			heightInPx: this.expanded ? 420 : 260,
+			domNode: root.ownerDocument.createElement('div'),
+			onComputedHeight: height => { root.style.height = `${height}px`; },
+			onDomNodeTop: top => { root.style.top = `${top}px`; },
+		};
 		let zoneId = '';
 		let removed = false;
 		editor.changeViewZones(accessor => { zoneId = accessor.addZone(zone); });
+		editor.addOverlayWidget(overlay);
 		const removeZone = () => {
 			if (!removed) {
 				removed = true;
+				editor.removeOverlayWidget(overlay);
 				editor.changeViewZones(accessor => accessor.removeZone(zoneId));
 			}
 			root.remove();
 		};
 		this.visuals.add(toDisposable(removeZone));
+		const layoutOverlay = () => {
+			if (removed) {
+				return;
+			}
+			const layout = editor.getLayoutInfo();
+			const minimapWidth = layout.minimap.minimapWidth;
+			root.style.left = `${layout.minimap.minimapLeft === 0 ? minimapWidth : 0}px`;
+			root.style.width = `${Math.max(0, layout.width - minimapWidth - layout.verticalScrollbarWidth)}px`;
+		};
+		this.visuals.add(editor.onDidLayoutChange(layoutOverlay));
+		layoutOverlay();
 		this.visuals.add(dom.addDisposableListener(details, 'toggle', () => {
 			if (removed) {
 				return;

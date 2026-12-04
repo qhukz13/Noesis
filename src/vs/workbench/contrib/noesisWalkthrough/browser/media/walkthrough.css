@@ -21,24 +21,24 @@
 .noesis-walkthrough-dock {
 	position: absolute;
 	z-index: 40;
-	right: 16px;
+	left: 16px;
 	bottom: 32px;
-	width: min(360px, calc(100% - 32px));
-	max-height: calc(60% - 32px);
+	width: min(320px, calc(100% - 32px));
+	max-height: calc(45% - 32px);
 	overflow: auto;
 	border-radius: var(--vscode-cornerRadius-large);
 	box-shadow: 0 2px 8px var(--vscode-widget-shadow);
 }
 
 .noesis-walkthrough-zone {
-	height: 100%;
-	width: 100%;
+	position: absolute;
+	overflow: hidden;
 	border-left: 3px solid var(--vscode-editorInfo-foreground);
 }
 
 .noesis-walkthrough-dock-secondary {
 	width: auto;
-	max-width: min(360px, calc(100% - 32px));
+	max-width: min(320px, calc(100% - 32px));
 	padding: 6px 8px;
 }
 

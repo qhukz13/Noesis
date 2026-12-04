@@ -71,7 +71,7 @@ registerAction2(class extends Action2 {
 					resource = (await dialogs.showOpenDialog({
 						title: localize('openPlanDialog', "Open Walkthrough Plan"),
 						canSelectFiles: true, canSelectFolders: false, canSelectMany: false,
-						filters: [{ name: localize('walkthroughPlans', "Walkthrough Plans"), extensions: ['walkthrough.json'] }],
+						filters: [{ name: localize('walkthroughPlans', "Walkthrough Plans"), extensions: ['json'] }],
 					}))?.[0];
 				}
 			}
