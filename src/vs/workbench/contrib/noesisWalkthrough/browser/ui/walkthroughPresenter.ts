@@ -262,10 +262,13 @@ export class WalkthroughPresenter extends Disposable {
 	}
 
 	private renderEditor(editor: ICodeEditor, view: IWalkthroughView): HTMLElement | undefined {
-		if (!view.range) {
+		const model = editor.getModel();
+		if (!view.range || !model || model.isDisposed()) {
 			return undefined;
 		}
-		const decorations = editor.createDecorationsCollection([{
+		// Editor groups reuse an editor across tabs. Retain the owning model so
+		// cleanup cannot remove these ids from a different, newly active model.
+		let decorationIds = model.deltaDecorations([], [{
 			range: view.range,
 			options: {
 				description: 'noesis-walkthrough',
@@ -276,7 +279,14 @@ export class WalkthroughPresenter extends Disposable {
 				stickiness: TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
 			},
 		}]);
-		this.visuals.add(toDisposable(() => decorations.clear()));
+		const clearDecorations = () => {
+			const ids = decorationIds;
+			decorationIds = [];
+			if (ids.length > 0 && !model.isDisposed()) {
+				model.deltaDecorations(ids, []);
+			}
+		};
+		this.visuals.add(toDisposable(clearDecorations));
 		const root = this.surface(view, editor.getDomNode()?.ownerDocument ?? this.layout.activeContainer.ownerDocument);
 		root.classList.add('noesis-walkthrough-zone');
 		const body = this.renderContent(root, view, true);
@@ -360,7 +370,7 @@ export class WalkthroughPresenter extends Disposable {
 		// Defensive cleanup if the host disposes or repurposes the editor before
 		// the service publishes its next view. No stale range survives that gap.
 		const clearEditor = () => {
-			decorations.clear();
+			clearDecorations();
 			removeZone();
 		};
 		this.visuals.add(editor.onDidChangeModel(clearEditor));
