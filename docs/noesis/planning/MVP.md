@@ -1,37 +1,26 @@
-# Noesis — Smallest standalone MVP
+# Noesis — practical personal MVP
 
-Status: Proposed; not approved for implementation · Updated: 2026-11-29
+Status: Engineering plan under accepted personal-project direction · Updated: 2026-11-29
 
-[Requirements](../product/PRODUCT_SPEC.md) · [Experiments](../research/VALIDATION.md) · [Roadmap](ROADMAP.md)
+[Requirements](../product/PRODUCT_SPEC.md) · [Roadmap](ROADMAP.md)
 
-## Proposition and boundaries
+The founder opens a real project, asks about a function or feature, and follows an interactive explanation through source without losing their place. The editor remains usable for ordinary editing. No customer cohort, market-validation score, paid pilot or investment approval is required.
 
-A developer opens a local TypeScript/JavaScript project in a standalone Code - OSS-derived build, selects a function or asks about one feature, previews a bounded plan, follows source-linked steps, asks a follow-up and returns to work. The product must improve understanding against ordinary AI chat and remain competitive with the best existing tour extension. The fork itself is a founder constraint; its user value is unproven.
+## Practical acceptance
 
-Recommended pilot envelope: Linux x64, one local workspace root, TS/JS first, up to 5,000 eligible text files and 100 MB eligible source; bounded retrieval, not full ingestion. Pilot reference machine: 4 CPU cores and 16 GB RAM, with model/endpoint/network reported separately. These are engineering test targets requiring approval and measurement, not demonstrated capacity. Unknown or larger workspaces get explicit limits, not silent “complete analysis.”
-
-Included: REQ-001–010 and NFR-001–008. Local session save/replay, one level of visible follow-up branching initially, selectable depth, ordinary source links and accessibility. One selected remote provider adapter plus a protocol-compatible local endpoint feasibility check; a second provider is a contract test, not a launch promise. Human-authored fixture plans are used before generation exists.
-
-Excluded: REQ-011–014, full PR service integration, autonomous edits, shell, code execution, team/cloud accounts, publishing/sharing, full architecture graphs, live external-agent hooks, voice and adaptive long-term learner profiling. A minimal dependency view is textual source links, not a diagram subsystem. Standard editor editing remains available to the user.
-
-## Acceptance gates (all Proposed)
-
-| Gate | Criterion | How measured |
+| ID | Requirement | Evidence |
 |---|---|---|
-| G0 problem/approval | EXP-001 pain and trial-task threshold met; founder accepts scope, budget and platform; separate authorization to implement. | Interview log and explicit decision record. No threshold currently met by collected user evidence. |
-| G1 host baseline | Reproducible clean build/launch and essential-extension compatibility documented; no unintended Microsoft service dependence. | Phase 1 clean-profile checks and artifact manifest. |
-| G2 interaction | All core flows work without a model: next/previous, pause/resume, branch/return, restore, delete/reopen. | Deterministic fixture and integration tests. |
-| G3 reference safety | 100% invalid/out-of-root/stale fixtures flagged; zero silent ambiguous relocations. At least 95% usable references in a separate 50-task pilot set. | Fixture corpus plus manual source audit; valid references do not certify claim truth. |
-| G4 permissions | Zero source/index writes or unauthorized outbound source in the adversarial test corpus. | Hash/index comparison, network capture and canary tests. This is a test result, not a proof of no possible vulnerability. |
-| G5 responsiveness | Local step transition p95 ≤150 ms; Stop clears lease/owned decorations ≤250 ms; no late navigation. First valid generated step p95 ≤15 s on chosen pilot endpoint, excluding explicit rate-limit outages reported separately. | At least 100 local transitions and 50 generation tasks; failures/timeouts reported, not dropped. |
-| G6 resource budget | Initial overhead target ≤250 MB above clean host at rest after fixture load; maximum source/model/tool budgets enforced. | Same host/profile, process RSS comparison; revise only with recorded rationale. |
-| G7 quality/value | EXP-002 accuracy, baseline and harm gates; EXP-003 repeat-use signal. | Blind scoring, paired distributions, failure and attrition reporting. |
-| G8 pilot readiness | Keyboard/screen-reader/high-contrast checks pass, recovery works, no known critical privacy/write defects, installation and uninstall verified. | Focused Phase 5 stabilization checklist. |
+| ENG-001 | Existing host builds and opens on the founder's machine using the checked-out toolchain. | Recorded commands, versions, launch evidence and limitations. |
+| ENG-002 | A local fixture walkthrough reveals real files/ranges, shows explanation, and supports previous/next, pause/resume and stop. | Focused engine/host checks and manual playback. |
+| ENG-003 | Follow-up questions preserve a return point; stopping clears owned UI and safely restores context. | Cross-file branch/return and dirty-buffer checks. |
+| ENG-004 | Missing, stale or ambiguous references fail visibly rather than highlighting incorrect code. | Rename/edit/delete/ambiguous-reference fixtures. |
+| ENG-005 | Source stays local unless deliberately configured for a provider; explanation tools cannot edit files, stage Git changes or execute arbitrary commands. | Capability, disclosure, injection and secret-handling checks. |
+| ENG-006 | Sessions can be saved locally, reopened and deleted; errors and cancellation do not take control from the user. | Restart/recovery/cancel checks; no late navigation. |
+| ENG-007 | Useful source-linked diagrams are added on the same validated reference/navigation model. | Small graph, node-to-source navigation and text alternative; safe rendering. |
+| ENG-008 | The founder can use core flows on actual repositories without disruptive lag or focus stealing. | Daily-use notes and targeted repair of observed friction; measure performance when needed. |
 
-If model latency fails but local playback is sound, profile retrieval/generation before broadening features. If comprehension matches chat or an existing extension, do not hide that result behind faster generation. Stop or reconsider positioning. Pilot completion is not public-release readiness; Phase 9 applies before a general release.
+Build incrementally: deterministic playback first, bounded model integration and retrieval next, then daily-use refinement and diagrams. A first usable walkthrough milestone does not wait for diagrams, but diagrams are a priority next capability, not contingent on a commercial test. Live coding-agent change explanations follow stable snapshots and change observation.
 
-## Success metric definitions
+The architecture is language-agnostic. Test plain-text/file-range navigation and more than one source language when available; semantic features depend on language providers and must expose fallback limits. Start on the founder's current Linux x64 machine; additional platforms follow practical need. There is no arbitrary repository-size or hardware gate; enforce bounded reads and report limits honestly.
 
-Comprehension score: EXP-002 rubric points out of 10, graded blind. Correct-task time: elapsed wall time until correct rubric completion, with 30-minute timeout and failure count shown separately. Critical false belief: a wrong claim that would cause an unsafe maintenance/review decision, adjudicated by two reviewers where possible. Return use: a second voluntary real-task session on another day within 14 days, excluding scheduled researcher attendance. Useful-session cost: measured provider and attributable operating cost divided by sessions meeting the task rubric; zero successes must be reported rather than dividing away failures.
-
-No baseline results exist. Do not convert proposed thresholds into claimed benefits or lock launch pricing from them.
+Keep scope modest: no autonomous source-editing agent, cloud/team administration, billing or full-repository exhaustive analysis. Provider/framework choices are routine engineering decisions within future authorized integration work, subject to privacy and local capability limits. Do not claim correctness from fluent explanations or successful navigation.

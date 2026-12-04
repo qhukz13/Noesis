@@ -1,8 +1,8 @@
 # Noesis — Phase 6: Git diff and generated-change explanations
 
-Status: Proposed phase; see current state for completion · Updated: 2026-11-29
+Status: Engineering plan; see current state for completion · Updated: 2026-11-29
 
-[Phase index](README.md) · [Backlog](../BACKLOG.md) · [MVP gates](../MVP.md)
+[Phase index](README.md) · [Backlog](../BACKLOG.md) · [Engineering acceptance](../MVP.md)
 
 ## Objective and user value
 
@@ -14,7 +14,7 @@ Local commit/working-diff snapshots, before/after references, change coverage an
 
 ## Dependencies
 
-Phase 5 value evidence, renewed competitor comparison and explicit demand approval. Reuse retrieval and read-only policy.
+Stable core walkthrough and snapshot handling. Reuse retrieval and read-only policy; no demand approval.
 
 ## Tasks
 
@@ -42,4 +42,4 @@ No automated approve/merge, certified security review, private reasoning or mand
 
 ## Definition of Done
 
-Review-specific correctness/coverage tests and user experiment pass, or feature remains withheld. Decision recorded before further expansion.
+Review-specific coverage/snapshot tests pass and the workflow is usable on a founder change.

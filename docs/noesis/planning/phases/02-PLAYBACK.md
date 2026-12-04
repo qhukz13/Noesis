@@ -2,7 +2,7 @@
 
 Status: Proposed phase; see current state for completion · Updated: 2026-11-29
 
-[Phase index](README.md) · [Backlog](../BACKLOG.md) · [MVP gates](../MVP.md)
+[Phase index](README.md) · [Backlog](../BACKLOG.md) · [Engineering acceptance](../MVP.md)
 
 ## Objective and user value
 
@@ -26,7 +26,7 @@ Runnable deterministic walkthrough on public fixtures, contract documentation, t
 
 ## Acceptance criteria
 
-G2; no model call required; stop clears state, branches return correctly, manual navigation pauses, stale or forbidden refs cannot play. Basic keyboard/screen-reader path works.
+ENG-002–004; no model call required; stop clears state, branches return correctly, manual navigation pauses, stale or forbidden refs cannot play. Basic keyboard/screen-reader path works.
 
 ## Testing
 

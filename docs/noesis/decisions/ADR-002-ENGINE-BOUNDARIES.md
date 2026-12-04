@@ -1,7 +1,7 @@
 # Noesis — ADR-002: Deterministic execution, separate model planning
 
 Status: Proposed · Date: 2026-11-29
-Decision owner: founder or delegated technical owner; approval absent
+The founder explicitly retains this modular architecture proposal in ADR-005. Concrete integration details remain engineering choices within authorized tasks.
 
 ## Context
 
@@ -21,4 +21,4 @@ More interfaces and IPC validation; potential duplication of host capabilities; 
 
 ## Reconsideration and validation
 
-Phase 2 should compare extension/native mechanisms and measure integration complexity. Revise placement if the bridge adds more maintenance cost than isolated internal services. Accept only after owner review; no implementation exists.
+Phase 2 should compare extension/native mechanisms and measure integration complexity. Revise placement if the bridge adds more maintenance cost than isolated internal services. Use a short ADR only if a consequential boundary changes; routine placement decisions do not require a new approval.

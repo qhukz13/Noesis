@@ -1,8 +1,8 @@
 # Noesis — Phase 9: Stabilization and public release
 
-Status: Proposed phase; see current state for completion · Updated: 2026-11-29
+Status: Engineering plan; see current state for completion · Updated: 2026-11-29
 
-[Phase index](README.md) · [Backlog](../BACKLOG.md) · [MVP gates](../MVP.md)
+[Phase index](README.md) · [Backlog](../BACKLOG.md) · [Engineering acceptance](../MVP.md)
 
 ## Objective and user value
 
@@ -14,11 +14,11 @@ Selected supported platform packages, signing/update/rollback, security response
 
 ## Dependencies
 
-Phase 5 product value and all accepted optional feature gates. Phases 6–8 are not mandatory. Business/license/branding approvals required.
+Working personal build and chosen practical distribution needs. License/branding review is needed only if distributing or rebranding; neither blocks local development.
 
 ## Tasks
 
-REL-001: release checklist and reproducible artifacts; DEBT-001: rehearse upstream update; close critical defects; verify endpoints and telemetry; confirm pricing only from measured cost/demand.
+REL-001: release checklist and reproducible artifacts; DEBT-001: rehearse upstream update; close critical defects; verify endpoints and telemetry; omit pricing/billing unless commercialization is later requested.
 
 ## Deliverables
 
@@ -42,4 +42,4 @@ No untested OS support, automatic inclusion of deferred features or “understan
 
 ## Definition of Done
 
-Release owner signs off on concrete artifacts and evidence; publish only under explicit release authorization. Continue security and upstream maintenance after launch.
+For optional public distribution, publish only under explicit authorization after package/update checks. Local personal use requires no commercial launch decision.
