@@ -169,11 +169,15 @@ export class WalkthroughPresenter extends Disposable {
 		this.surfaceButtons.set(root, buttons);
 		this.visuals.add(toDisposable(() => this.surfaceButtons.delete(root)));
 		let body: HTMLElement | undefined;
-		this.text(root, 'div', localize('sessionHeading', "Walkthrough · {0}", stateLabels[view.state]), 'noesis-walkthrough-state');
-		this.text(root, 'h3', view.state === WalkthroughSessionState.Preview ? view.planTitle : view.stepTitle);
-		this.text(root, 'div', view.state === WalkthroughSessionState.Preview
-			? localize('stepCount', "{0} steps", view.stepCount)
-			: localize('stepPosition', "{0} of {1}", view.stepIndex + 1, view.stepCount));
+		if (root.classList.contains('noesis-walkthrough-zone')) {
+			this.text(root, 'h3', localize('inlineHeading', "{0} · {1} of {2}", view.stepTitle, view.stepIndex + 1, view.stepCount));
+		} else {
+			this.text(root, 'div', localize('sessionHeading', "Walkthrough · {0}", stateLabels[view.state]), 'noesis-walkthrough-state');
+			this.text(root, 'h3', view.state === WalkthroughSessionState.Preview ? view.planTitle : view.stepTitle);
+			this.text(root, 'div', view.state === WalkthroughSessionState.Preview
+				? localize('stepCount', "{0} steps", view.stepCount)
+				: localize('stepPosition', "{0} of {1}", view.stepIndex + 1, view.stepCount));
+		}
 		if (full) {
 			body = this.text(root, 'div', '', 'noesis-walkthrough-body');
 			body.tabIndex = 0;
@@ -190,32 +194,35 @@ export class WalkthroughPresenter extends Disposable {
 					}
 				}
 			} else {
-				this.text(body, 'p', view.range
+				const location = view.range
 					? localize('sourceLocation', "{0} · lines {1}–{2}", view.relativePath, view.range.startLineNumber, view.range.endLineNumber)
-					: view.relativePath, 'noesis-walkthrough-location');
+					: view.relativePath;
 				if (view.state === WalkthroughSessionState.Stale) {
+					this.text(body, 'p', location, 'noesis-walkthrough-location');
 					this.text(body, 'p', anchorLabels[view.anchor.status]);
 					this.text(body, 'p', localize('notHighlighted', "Not highlighted because the source no longer matches the plan."));
 					if (view.anchor.message) {
 						this.text(body, 'p', view.anchor.message);
 					}
 				} else if (view.state === WalkthroughSessionState.Completed) {
+					this.text(body, 'p', location, 'noesis-walkthrough-location');
 					this.text(body, 'p', localize('completeMessage', "Walkthrough complete. Return to the last step or stop."));
 				} else {
-					this.text(body, 'p', anchorLabels[view.anchor.status]);
-					this.text(body, 'p', localize('evidenceCaveat', "Source matching does not verify the explanation's correctness."));
 					for (const claim of view.claims) {
 						const article = this.text(body, 'article', '', 'noesis-walkthrough-claim');
-						this.text(article, 'strong', basisLabels[claim.basis]);
-						this.text(article, 'p', claim.text);
+						const statement = this.text(article, 'p', '');
+						this.text(statement, 'strong', localize('claimBasis', "{0}: ", basisLabels[claim.basis]));
+						this.text(statement, 'span', claim.text);
 						this.text(article, 'p', localize('limitations', "Limitations: {0}", claim.limitations.length
 							? claim.limitations.join('\n') : localize('noLimitations', "None stated in the plan.")));
 					}
+					this.text(body, 'p', localize('sourceMetadata', "{0} · {1}", location, anchorLabels[view.anchor.status]), 'noesis-walkthrough-location');
+					this.text(body, 'p', localize('evidenceCaveat', "Source matching does not verify the explanation's correctness."), 'noesis-walkthrough-caveat');
 				}
 			}
 		}
 		const controls = this.text(root, 'div', '', 'noesis-walkthrough-controls');
-		const addButton = (action: WalkthroughAction, disabled = false) => buttons.set(action, this.button(controls, action, disabled));
+		const addButton = (action: WalkthroughAction, disabled = false, label = actionLabels[action]) => buttons.set(action, this.button(controls, action, disabled, label));
 		if (view.state === WalkthroughSessionState.Preview) {
 			addButton('start');
 		} else {
@@ -228,17 +235,19 @@ export class WalkthroughPresenter extends Disposable {
 				addButton('pause');
 			} else if (view.state === WalkthroughSessionState.Paused) {
 				addButton('resume');
+			} else if (view.state === WalkthroughSessionState.Stale) {
+				addButton('resume', false, localize('recheckSource', "Re-check Source"));
 			}
 		}
 		addButton('stop');
 		return body;
 	}
 
-	private button(parent: HTMLElement, action: WalkthroughAction, disabled = false): HTMLButtonElement {
+	private button(parent: HTMLElement, action: WalkthroughAction, disabled: boolean, label: string): HTMLButtonElement {
 		const button = parent.ownerDocument.createElement('button');
 		button.type = 'button';
-		button.textContent = actionLabels[action];
-		button.setAttribute('aria-label', actionLabels[action]);
+		button.textContent = label;
+		button.setAttribute('aria-label', label);
 		button.setAttribute(WalkthroughDomHooks.actionAttribute, action);
 		button.disabled = disabled;
 		parent.appendChild(button);

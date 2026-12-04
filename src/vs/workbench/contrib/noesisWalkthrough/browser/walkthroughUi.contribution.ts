@@ -97,7 +97,7 @@ const actions = [
 	{ action: 'next', id: WalkthroughCommandId.Next, title: localize2('nextStep', "Next Walkthrough Step"), precondition: navigating },
 	{ action: 'previous', id: WalkthroughCommandId.Previous, title: localize2('previousStep', "Previous Walkthrough Step"), precondition: ContextKeyExpr.or(navigating, state(WalkthroughSessionState.Completed)) },
 	{ action: 'pause', id: WalkthroughCommandId.Pause, title: localize2('pauseWalkthrough', "Pause Walkthrough"), precondition: state(WalkthroughSessionState.Playing) },
-	{ action: 'resume', id: WalkthroughCommandId.Resume, title: localize2('resumeWalkthrough', "Resume Walkthrough"), precondition: state(WalkthroughSessionState.Paused) },
+	{ action: 'resume', id: WalkthroughCommandId.Resume, title: localize2('resumeWalkthrough', "Resume Walkthrough"), precondition: ContextKeyExpr.or(state(WalkthroughSessionState.Paused), state(WalkthroughSessionState.Stale)) },
 	{ action: 'stop', id: WalkthroughCommandId.Stop, title: localize2('stopWalkthrough', "Stop Walkthrough"), precondition: ContextKeyExpr.or(navigating, state(WalkthroughSessionState.Preview), state(WalkthroughSessionState.Completed)) },
 ] satisfies { action: WalkthroughAction; id: string; title: ReturnType<typeof localize2>; precondition: ReturnType<typeof ContextKeyExpr.or> }[];
 

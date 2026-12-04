@@ -16,6 +16,7 @@
 	line-height: 1.5;
 	white-space: normal;
 	overflow-wrap: anywhere;
+	scrollbar-color: var(--vscode-scrollbarSlider-background) var(--vscode-editor-background);
 }
 
 .noesis-walkthrough-dock {
@@ -77,9 +78,12 @@
 }
 
 .noesis-walkthrough-claim {
-	padding-top: 8px;
-	border-top: 1px solid var(--vscode-editorWidget-border, var(--vscode-contrastBorder));
 	white-space: pre-wrap;
+}
+
+.noesis-walkthrough-location,
+.noesis-walkthrough-caveat {
+	color: var(--vscode-descriptionForeground);
 }
 
 .noesis-walkthrough-controls {
