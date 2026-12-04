@@ -748,6 +748,24 @@ async function waitFor(description, pred, timeout = STATE_TIMEOUT) {
 	}
 }
 
+/** Allows Monaco's decoration layer to repaint, without ignoring hidden highlights. */
+async function checkNoHighlights(sc, name) {
+	const timeout = 2000;
+	const started = performance.now();
+	let lastCount;
+	let elapsedMs;
+	for (; ;) {
+		throwIfCancelled();
+		lastCount = (await probe()).allHighlights;
+		elapsedMs = performance.now() - started;
+		if (lastCount === 0 || elapsedMs >= timeout) {
+			break;
+		}
+		await delay(Math.min(50, timeout - elapsedMs));
+	}
+	sc.check(name, lastCount === 0 && elapsedMs <= timeout, '0 highlights within 2000 ms', { lastCount, elapsedMs });
+}
+
 function compactProbe(p) {
 	if (!p) {
 		return p;
@@ -1126,7 +1144,7 @@ async function scenario1(sc) {
 	ctx.readmeTab = p.activeTab;
 	sc.check('active tab remembered', q.activeTab === 'README.md', 'README.md', q.activeTab);
 	sc.check('no walkthrough surface before opening a plan', q.surfaces.length === 0, 0, q.surfaces);
-	sc.check(`no .${HOOKS.highlightClass} before opening a plan`, q.allHighlights === 0, 0, q.allHighlights);
+	await checkNoHighlights(sc, `no .${HOOKS.highlightClass} before opening a plan`);
 	await screenshot(sc, 'readme-open');
 }
 
@@ -1137,7 +1155,7 @@ async function scenario2(sc) {
 	await delay(500);
 	const q = await probe();
 	sc.check('surface data-state=preview', surfaceState('preview')(q), 'preview', q.surfaces.map(s => s.state));
-	sc.check(`no .${HOOKS.highlightClass} in preview`, q.allHighlights === 0, 0, q.allHighlights);
+	await checkNoHighlights(sc, `no .${HOOKS.highlightClass} in preview`);
 	sc.check('preview does not navigate (active tab unchanged)', q.activeTab === (ctx.readmeTab ?? p.activeTab), ctx.readmeTab, q.activeTab);
 	await screenshot(sc, 'preview');
 }
@@ -1193,7 +1211,7 @@ async function scenario4(sc) {
 	await delay(300);
 	const c2 = await probe();
 	sc.check('Next on last step -> completed', surfaceState('completed')(c2), 'completed', c2.surfaces.map(s => s.state));
-	sc.check(`completed: no .${HOOKS.highlightClass}`, c2.allHighlights === 0, 0, c2.allHighlights);
+	await checkNoHighlights(sc, `completed: no .${HOOKS.highlightClass}`);
 	void c;
 	await screenshot(sc, 'completed');
 	await act(sc, 'previous', 'command');
@@ -1407,7 +1425,7 @@ async function scenario6(sc) {
 	await delay(500);
 	p = await probe();
 	sc.check('Stop -> no surface', p.surfaces.length === 0, 0, p.surfaces);
-	sc.check(`Stop -> no .${HOOKS.highlightClass} anywhere`, p.allHighlights === 0, 0, p.allHighlights);
+	await checkNoHighlights(sc, `Stop -> no .${HOOKS.highlightClass} anywhere`);
 	const labels = p.tabs.map(t => t.label);
 	const lost = before.filter(t => !labels.includes(t));
 	sc.check('Stop closed no tab that was open before the session', lost.length === 0, before, labels);
@@ -1437,7 +1455,7 @@ async function scenario6(sc) {
 		.catch(unlessCancelled(e => { sc.check('Stop restores the tab active at Start (README.md)', false, 'README.md', e.probe?.activeTab); return e.probe; }));
 	if (r) {
 		sc.check('Stop restores the tab active at Start (README.md)', r.activeTab === 'README.md', 'README.md', r.activeTab);
-		sc.check(`no .${HOOKS.highlightClass} anywhere after Stop`, r.allHighlights === 0, 0, r.allHighlights);
+		await checkNoHighlights(sc, `no .${HOOKS.highlightClass} anywhere after Stop`);
 		const after = r.tabs.map(t => t.label);
 		const lostB = tabsB.filter(t => !after.includes(t));
 		sc.check('no tab closed by the clean session', lostB.length === 0, tabsB, after);
@@ -1474,7 +1492,7 @@ async function scenario7(sc) {
 			await delay(400);
 			const q = await probe();
 			sc.check(`${file}: step ${step.id} -> stale`, surfaceState('stale')(q) && q.stepId === step.id, { state: 'stale', stepId: step.id }, { state: q.state, stepId: q.stepId });
-			sc.check(`${file}: stale step has no .${HOOKS.highlightClass}`, q.allHighlights === 0, 0, q.allHighlights);
+			await checkNoHighlights(sc, `${file}: stale step has no .${HOOKS.highlightClass}`);
 			const words = PROBLEM_WORDS[code];
 			sc.check(`${file}: stale surface mentions the problem (${code})`, q.surfaceText.toLowerCase().includes(code) || (words && words.test(q.surfaceText)), `text containing "${code}" or ${words}`, q.surfaceText.slice(0, 600));
 			void p;
@@ -1509,7 +1527,7 @@ async function scenario8(sc) {
 			await delay(800);
 			const q = await probe();
 			sc.check(`${file}: no walkthrough surface`, q.surfaces.length === 0, 0, q.surfaces.map(s => ({ state: s.state, stepId: s.stepId })));
-			sc.check(`${file}: no .${HOOKS.highlightClass}`, q.allHighlights === 0, 0, q.allHighlights);
+			await checkNoHighlights(sc, `${file}: no .${HOOKS.highlightClass}`);
 			void p;
 			await screenshot(sc, `${file}-notification`);
 		} catch (e) {
@@ -1538,7 +1556,7 @@ async function scenario9(sc) {
 	await delay(300);
 	const q = await probe();
 	sc.check('edit while playing -> stale', surfaceState('stale')(q), 'stale', q.surfaces.map(s => s.state));
-	sc.check(`edited step has no .${HOOKS.highlightClass}`, q.allHighlights === 0, 0, q.allHighlights);
+	await checkNoHighlights(sc, `edited step has no .${HOOKS.highlightClass}`);
 	sc.check('document is dirty after typing', q.activeTabDirty, 'active tab dirty', compactProbe(q).tabs);
 	void edited;
 	await screenshot(sc, 'stale-after-edit');
