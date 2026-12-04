@@ -15,7 +15,8 @@ import { SyncDescriptor } from '../../../../../platform/instantiation/common/des
 import { Registry } from '../../../../../platform/registry/common/platform.js';
 import { IWorkspaceContextService, Workspace, toWorkspaceFolder } from '../../../../../platform/workspace/common/workspace.js';
 import { EditorPaneDescriptor, IEditorPaneRegistry } from '../../../../browser/editor.js';
-import { EditorExtensions, IEditorOpenContext, IFileEditorInputOptions, IUntypedEditorInput } from '../../../../common/editor.js';
+import { EditorExtensions, IEditorOpenContext, IFileEditorInput, IFileEditorInputOptions, IUntypedEditorInput, IUntypedFileEditorInput } from '../../../../common/editor.js';
+import { EditorInput } from '../../../../common/editor/editorInput.js';
 import { FileEditorInput } from '../../../files/browser/editors/fileEditorInput.js';
 import { EditorService } from '../../../../services/editor/browser/editorService.js';
 import { IEditorGroupsService } from '../../../../services/editor/common/editorGroupsService.js';
@@ -238,12 +239,15 @@ suite('Noesis walkthrough workbench service', () => {
 	test('delayed input resolution is cancelled by stop before any navigation', async () => {
 		const real = instantiation.invokeFunction(accessor => accessor.get(ITextEditorService));
 		const gate = new TestGate();
+		function resolveTextEditor(input: IUntypedEditorInput): Promise<EditorInput>;
+		function resolveTextEditor(input: IUntypedFileEditorInput): Promise<IFileEditorInput>;
+		async function resolveTextEditor(input: IUntypedEditorInput): Promise<EditorInput> {
+			await gate.pass();
+			return real.resolveTextEditor(input);
+		}
 		instantiation.stub(ITextEditorService, {
 			_serviceBrand: undefined,
-			resolveTextEditor: async (input: IUntypedEditorInput) => {
-				await gate.pass();
-				return real.resolveTextEditor(input);
-			},
+			resolveTextEditor,
 		});
 		service.dispose();
 		service = store.add(instantiation.createInstance(WalkthroughService));
