@@ -4,7 +4,7 @@ Noesis is the founder's personal daily editor, based on a standalone Code - OSS 
 
 Read [current task](development/CURRENT_TASK.md), [handoff](development/HANDOFF.md), [MVP](planning/MVP.md) and the relevant design. Follow root [upstream instructions](../../.github/copilot-instructions.md). Current user instructions supersede historical briefs and plans.
 
-- Phase 1 environment verification, dependency installation, build and launch are authorized. Stop at completion or a genuine blocker. No Noesis feature work or product rebranding in this task.
+- The current authorization and scope are defined in [CURRENT_TASK](development/CURRENT_TASK.md). Stop at completion or a genuine blocker. No feature work beyond that scope and no product rebranding.
 - Make routine engineering choices within the authorized task without repeated approval. Ask only for missing credentials, necessary destructive changes or material changes outside scope.
 - Preserve upstream source, legal notices and instructions. Keep changes isolated; use the checked-out toolchain and existing build commands. Record necessary environment workarounds rather than modifying upstream unnecessarily.
 - Keep core walkthrough and agent interfaces language-agnostic; use optional language-service adapters. Use CancellationToken internally and adapt AbortSignal at transport boundaries.

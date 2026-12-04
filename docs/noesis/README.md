@@ -1,6 +1,6 @@
 # Noesis documentation index and ownership
 
-Status: Active navigation · Updated: 2026-11-29
+Status: Active navigation · Updated: 2026-12-04
 
 [Project overview](../../NOESIS.md) · [Agent rules](../../AGENTS.md) · [Claude entry](../../CLAUDE.md)
 
@@ -67,6 +67,7 @@ Terminology: plan = explanation structure; step = focused claim/evidence; sessio
 |---|---|
 | [STATUS](development/STATUS.md) | Current implemented state and milestones |
 | [CURRENT_TASK](development/CURRENT_TASK.md) | Current authorization and exact next implementation task |
+| [V01_PLAN](development/V01_PLAN.md) | v0.1 walkthrough prototype contract summary and task graph |
 | [HANDOFF](development/HANDOFF.md) | Latest validation, unresolved issues and continuation |
 | [TESTING](development/TESTING.md) | Practical engineering verification |
 | [BUILD](development/BUILD.md) | Actual environment, commands, failures and build/launch evidence |

@@ -504,5 +504,6 @@ import './contrib/editTelemetry/browser/editTelemetry.contribution.js';
 
 // Opener
 import './contrib/opener/browser/opener.contribution.js';
+import './contrib/noesisWalkthrough/browser/noesisWalkthrough.contribution.js';
 
 //#endregion
