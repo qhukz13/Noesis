@@ -1,23 +1,28 @@
 # Noesis — current task
 
-Status: **Active development — milestone "Noesis v0.1 — Interactive Walkthrough Prototype"** · Updated: 2026-12-04
+Updated: 2026-12-04 · **v0.1 complete on INTEGRATED_REVISION_TBD**
 
 ## Authorization
 
-On 2026-12-04 the founder instructed active development of milestone **Noesis v0.1 — Interactive Walkthrough Prototype**. This supersedes the earlier "stopped before feature implementation" state recorded after Phase 1 (P1-001 complete, see [BUILD.md](BUILD.md)). Work proceeds as tasks NW-01 … NW-06 in the [v0.1 plan](V01_PLAN.md). Commits are made by the orchestrator on task branches; **no push and no merge to `main`** are authorized.
+The founder instructed on 2026-12-04: complete v0.1, then begin v0.2 **AI-powered Walkthrough**. The verified v0.1 results are in [TESTING](TESTING.md) and [V01_PLAN](V01_PLAN.md); the integrated revision is pending.
 
-## Milestone scope (in)
+Full compile: INTEGRATED_FULL_COMPILE_TBD
 
-- Noesis builds and launches; the developer opens a local repository.
-- Load a predefined fixture walkthrough plan (`*.walkthrough.json`, no LLM).
-- The editor navigates to real files/ranges; code is highlighted; an anchored explanation is shown.
-- Next/previous, pause/stop. Stop removes owned decorations and restores editor control.
-- Invalid plans and stale/missing references are handled safely (never highlight a guessed range).
+The next authorized milestone is v0.2, mapped to P3-001/P3-002 in the [backlog](../planning/BACKLOG.md). This NW-06 task changes documentation only; the orchestrator handles commits. No push, merge to `main` or product rebranding is authorized.
+
+## v0.2 scope
+
+- Model-generated walkthrough plans from bounded workspace context.
+- Provider-independent interface and one provider adapter.
+- Strict validation and trusted reference resolution; plans remain untrusted JSON.
+- Explicit consent for remote source disclosure.
+- Read-only explanation agent.
+- Keep deterministic fixture playback.
 
 ## Out of scope
 
-Branches/follow-ups, session persistence, diagrams, LLM/provider integration, network access, new dependencies, product rebranding. Upstream Code - OSS changes stay minimal and isolated (a single workbench import line plus the i18n resource entry).
+Vector indexing, embeddings, diagrams, live agent explanations, cloud accounts, collaboration and autonomous editing.
 
-## Current state
+## Pending founder decision
 
-NW-01 (interface contract and compiling skeleton under `src/vs/workbench/contrib/noesisWalkthrough/`) is in progress; NW-02 (engine/service) and NW-03 (presentation/commands) build on it in parallel. Backlog items P2-001 and P2-002 are in progress. No market/customer/monetization approval is a prerequisite.
+Choose the real provider, endpoint and key. No local model runtime or API credentials exist on this machine; development subscriptions are not API access. Record the choice and explicit remote disclosure consent before sending workspace context. See [open questions](../notes/OPEN_QUESTIONS.md).

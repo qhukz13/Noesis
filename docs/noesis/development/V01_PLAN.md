@@ -1,10 +1,10 @@
 # Noesis v0.1 — Interactive Walkthrough Prototype plan
 
-Status: Active · Updated: 2026-12-04
+Status: **v0.1 complete on INTEGRATED_REVISION_TBD** · Updated: 2026-12-04
 
 [Current task](CURRENT_TASK.md) · [Walkthrough engine](../architecture/WALKTHROUGH_ENGINE.md) · [UI spec](../design/UI_SPEC.md) · [Security](../architecture/SECURITY.md) · [Phase 2](../planning/phases/02-PLAYBACK.md)
 
-Authorized by the founder on 2026-12-04. Scope and exclusions are in [CURRENT_TASK](CURRENT_TASK.md). This document summarizes the shared contract (NW-01) and the task graph. The code in `src/vs/workbench/contrib/noesisWalkthrough/` is the authoritative contract; this summary must not diverge from it.
+Authorized by the founder on 2026-12-04. The v0.1 scope was deterministic fixture playback with validated references, anchored explanations and next/previous/pause/resume/stop; no branches/follow-ups, persistence, diagrams or model generation. [CURRENT_TASK](CURRENT_TASK.md) now authorizes v0.2. This document summarizes the shared contract (NW-01) and the task graph. The code in `src/vs/workbench/contrib/noesisWalkthrough/` is the authoritative contract; this summary must not diverge from it.
 
 ## Module layout and ownership
 
@@ -13,8 +13,8 @@ Authorized by the founder on 2026-12-04. Scope and exclusions are in [CURRENT_TA
 | `common/walkthroughPlan.ts` | Plan format v1 types, limits, plan issue codes, anchor status codes | NW-01 (Core) |
 | `common/walkthrough.ts` | Session states, view model, command ids, context key, DOM hooks | NW-01 (Core) |
 | `browser/walkthroughService.ts` | `IWalkthroughService` + decorator, behavioural guarantees | NW-01 (Core) |
-| `browser/walkthroughServiceImpl.ts` | `registerSingleton`'d implementation (placeholder until NW-02) | NW-02 (Core) |
-| `browser/walkthroughUi.contribution.ts` | Presenter, commands, context key (placeholder until NW-03) | NW-03 (UI) |
+| `browser/walkthroughServiceImpl.ts` | `registerSingleton`'d implementation | NW-02 (Core) |
+| `browser/walkthroughUi.contribution.ts` | Presenter, commands, context key | NW-03 (UI) |
 | `browser/noesisWalkthrough.contribution.ts` | Imports the two files above | NW-01 |
 
 `common/` has no browser or node imports. Upstream changes: one import line in `src/vs/workbench/workbench.common.main.ts` and one entry in `build/lib/i18n.resources.json`. Contract changes after NW-01 require coordination between Core and UI.
@@ -65,15 +65,32 @@ Service: `onDidChange: Event<void>`, `view`, `editor: ICodeEditor | undefined`, 
 - Context key: `noesisWalkthroughState` = `''` or the current state.
 - DOM hooks: every presenter surface (annotation or non-editor notice, including preview/stale/completed) has class `noesis-walkthrough-surface` with `data-state` and `data-step-id`; buttons carry `data-noesis-action="start|next|previous|pause|resume|stop"`; highlighted source uses decoration class `noesis-walkthrough-highlight`.
 
-## Task graph
+## Completed task log
 
-| Task | Work | Owner | Depends on |
-|---|---|---|---|
-| NW-01 | Interface contract, compiling skeleton, authorization docs | claude-core | — |
-| NW-02 | Plan validation, anchor verification, session engine/service, unit tests | claude-core | NW-01 |
-| NW-03 | Presentation (decorations, annotation, controls), commands, context key | codex-ui | NW-01 (parallel with NW-02) |
-| NW-04 | Fixture plans/repository and verification tooling | antigravity-infra | parallel with NW-01 |
-| NW-05 | End-to-end UI verification of the milestone | antigravity-infra | NW-02, NW-03, NW-04 integrated |
-| NW-06 | Documentation, status and handoff | — | NW-05 |
+NW-00b docs sync: codex-ui. NW-01 contract: claude-core. NW-04/04c fixtures: codex-ui (Antigravity was out of quota). NW-02 engine: claude-core; NW-02b completion: codex-ui after claude-core hit its usage limit. NW-03 UI: codex-ui. NW-05 harness: claude-core; NW-05b fixes: antigravity-infra via Claude Sonnet 5.5 High; NW-05c: codex-ui. Reviews: codex-ui, claude-core, antigravity-infra.
 
-Backlog mapping: NW-02 implements [P2-001](../planning/BACKLOG.md); NW-03 implements P2-002.
+NW-06: completion documentation and v0.2 authorization (codex-ui). Backlog mapping: NW-02 implements [P2-001](../planning/BACKLOG.md); NW-03 implements P2-002. Both are complete for v0.1.
+
+## Results
+
+**v0.1 complete on INTEGRATED_REVISION_TBD**. Verification tree: NW-01 + NW-04c fixtures + NW-02b engine head `960424d` + NW-03 UI head `6058ee3` + NW-05/05b/05c harness. Full client typecheck, contribution oxlint and fast transpile pass. Node unit tests: 100 passing; Electron renderer tests: 27 passing; fixture oracle: 22 passing; real-app e2e: 10/10 scenarios pass. See [TESTING](TESTING.md) for exact commands, scenario coverage and verification limits.
+
+Full compile: INTEGRATED_FULL_COMPILE_TBD
+
+Real-app testing found and fixed preview-tab replacement (now pinned opening), decorations left on previous models when an editor group switches tabs (now bound to the owning model), async races (generation/epoch for load, verify, open, restore), UTF-8 byte-accurate size limits, and user navigation cancellation of pending movement while paused.
+
+## Demo
+
+Command Palette -> "Noesis: Open Walkthrough" -> order-flow.walkthrough.json -> Start -> Next/Previous with the buttons under the highlighted code -> Pause/Resume -> click elsewhere in the code (pauses) -> Stop (restores the editor that was active at Start).
+
+Stale demo: open stale.walkthrough.json and go to step 2; or edit a cited file while playing, undo, press "Re-check Source". Invalid demo: open any invalid-*.walkthrough.json -> notification with the issue code.
+
+## Known limitations
+
+- No branches/follow-ups, persistence, diagrams or model generation in v0.1.
+- Walkthrough-opened tabs stay open after Stop (founder decision).
+- Highlight removal can lag ~0.65 s in unfocused/automated windows (paint latency; e2e waits up to 2 s).
+- Emoji glyph missing in the system font, rendering as a box.
+- Verified on Void Linux X11 only; no screen-reader test yet.
+- Plans are untrusted JSON validated strictly.
+- Noesis-authored files currently carry the upstream Microsoft copyright header; authorship is an open question for the founder. Keep upstream legal notices.
