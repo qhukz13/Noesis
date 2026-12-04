@@ -1596,8 +1596,7 @@ const SCENARIOS = [
 	[9, 'Edit while playing -> stale; undo + resume -> playing', scenario9],
 ];
 
-let activeRun; // promise of runScenario for the scenario currently executing
-let activeSettled; // promise (never rejects) that resolves true once that scenario's own code has finished
+let activeRun; // promise of the whole runScenario lifecycle (code + diagnostics + cleanup) for the scenario in flight
 let uiUnsafe = false; // a cancelled scenario did not settle: no UI commands may be sent any more
 let unsettledScenario; // id of a cancelled scenario that did not stop within SETTLE_GRACE
 const TIMED_OUT = Symbol('timed out');
@@ -1617,7 +1616,6 @@ async function runScenario(id, name, fn, deadline = SCENARIO_CUTOFF - SETTLE_GRA
 	const budget = Math.max(1000, Math.min(SCENARIO_TIMEOUT, remaining(deadline)));
 	const run = scenarioContext.run(sc, async () => fn(sc));
 	const settled = run.then(() => true, () => true); // never rejects; tracks the real scenario promise
-	activeSettled = settled;
 	let timer;
 	const timeout = new Promise(resolve => { timer = setTimeout(() => resolve(TIMED_OUT), budget); });
 	try {
@@ -1642,9 +1640,11 @@ async function runScenario(id, name, fn, deadline = SCENARIO_CUTOFF - SETTLE_GRA
 		}
 	}
 	if (sc.failed && id !== 10 && !exiting && !uiUnsafe && page && !page.isClosed()) {
-		sc.data.diagnostics = { ui: compactProbe(await probe().catch(() => undefined)), dom: await domSnippet() };
-		await screenshot(sc, 'FAIL');
-		log(`[S${id}] diagnostics: ${short(sc.data.diagnostics, 3000)}`);
+		await inCleanupContext(async () => {
+			sc.data.diagnostics = { ui: compactProbe(await probe().catch(unlessCancelled(() => undefined))), dom: await domSnippet() };
+			await screenshot(sc, 'FAIL');
+			log(`[S${id}] diagnostics: ${short(sc.data.diagnostics, 3000)}`);
+		});
 	}
 	current = undefined;
 	sc.data.status = sc.failed ? 'fail' : 'pass';
@@ -1652,21 +1652,44 @@ async function runScenario(id, name, fn, deadline = SCENARIO_CUTOFF - SETTLE_GRA
 	log(`=== Scenario ${id}: ${sc.data.status.toUpperCase()} (${(sc.data.durationMs / 1000).toFixed(1)}s)`);
 	writeReport();
 	// Best effort: leave the UI usable for the next scenario (only once the scenario has stopped).
-	if (sc.failed && stopped && !exiting && page && !page.isClosed()) {
-		await closeQuickInput().catch(() => { });
+	if (sc.failed && stopped && !exiting && !uiUnsafe && page && !page.isClosed()) {
+		await inCleanupContext(() => closeQuickInput());
+	}
+}
+
+let cleanupCtx; // cancellation context of post-scenario UI work (diagnostics, cleanup); cancelled by emergencyExit
+
+/**
+ * Runs post-scenario UI work (diagnostics, quick-input cleanup) in its own cancellable context so
+ * it is part of the scenario's tracked lifecycle: emergencyExit cancels it before shutdown starts,
+ * and every UI helper inside it stops at the next guard.
+ */
+async function inCleanupContext(fn) {
+	const cc = { cancelled: exiting };
+	cleanupCtx = cc;
+	try {
+		await scenarioContext.run(cc, fn);
+	} catch (e) {
+		if (!isCancelled(e)) {
+			log(`post-scenario cleanup error (ignored): ${String(e?.message ?? e).split('\n')[0]}`);
+		}
+	} finally {
+		if (cleanupCtx === cc) {
+			cleanupCtx = undefined;
+		}
 	}
 }
 
 /**
- * Waits (at most `ms`) for the real scenario promise in flight to settle. Must be awaited before
- * shutdown drives the page; if it does not settle, UI is declared unsafe and shutdown terminates the
- * app without sending any further UI command.
+ * Waits (at most `ms`) for the whole lifecycle of the scenario in flight (its code AND post-scenario
+ * diagnostics/cleanup) to finish. Must be awaited before shutdown drives the page; if it does not
+ * finish, UI is declared unsafe and shutdown terminates the app without any further UI command.
  */
 async function settleActive(ms) {
-	if (!activeSettled) {
+	if (!activeRun) {
 		return true;
 	}
-	const ok = await Promise.race([activeSettled, sleep(Math.max(0, ms)).then(() => false)]);
+	const ok = await Promise.race([activeRun.then(() => true, () => true), sleep(Math.max(0, ms)).then(() => false)]);
 	if (!ok) {
 		uiUnsafe = true;
 		log(`warning: the cancelled scenario had not settled after ${Math.round(Math.max(0, ms) / 1000)}s; no further UI commands will be sent`);
@@ -1767,8 +1790,12 @@ async function emergencyExit(reason, code) {
 	if (current) {
 		current.cancelled = true;
 	}
-	// Let the scenario in flight stop driving the UI before shutdown touches the page.
-	await settleActive(Math.min(SETTLE_GRACE, remaining(FORCED_KILL_AT) - 5000));
+	// Cancel the scenario and any post-scenario cleanup, then wait for the whole lifecycle to finish
+	// before shutdown touches the page.
+	if (cleanupCtx) {
+		cleanupCtx.cancelled = true;
+	}
+	await settleActive(Math.min(SETTLE_GRACE + 3000, remaining(FORCED_KILL_AT) - 5000));
 	markNotRun(reason);
 	await withTimeout(shutdown(reason, FORCED_KILL_AT), Math.max(1000, remaining(FORCED_KILL_AT) + 1000), 'shutdown').catch(e => log(`shutdown error: ${e.message}`));
 	// shutdown() is a no-op if it was already running (e.g. waiting under --keep-open).
