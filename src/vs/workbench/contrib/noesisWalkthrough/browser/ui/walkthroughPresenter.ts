@@ -53,7 +53,9 @@ const actionLabels: Record<WalkthroughAction, string> = {
 /** Owns presentation only. The service remains the sole navigation authority. */
 export class WalkthroughPresenter extends Disposable {
 	private readonly visuals = this._register(new DisposableStore());
-	private lastAnnouncedStep: string | undefined;
+	private lastAnnouncement: string | undefined;
+	private readonly surfaceButtons = new Map<HTMLElement, Map<WalkthroughAction, HTMLButtonElement>>();
+	private dockExpanded = false;
 	private expanded = false;
 
 	constructor(
@@ -78,17 +80,19 @@ export class WalkthroughPresenter extends Disposable {
 		// Capture only focus owned by this presenter; never pull focus from source.
 		const active = dom.getActiveElement();
 		const oldSurface = dom.isHTMLElement(active) ? active.closest(`.${WalkthroughDomHooks.surfaceClass}`) : null;
-		const focusedAction = oldSurface ? active?.getAttribute(WalkthroughDomHooks.actionAttribute) : null;
+		const oldButtons = dom.isHTMLElement(oldSurface) ? this.surfaceButtons.get(oldSurface) : undefined;
+		const focusedAction = oldButtons ? Array.from(oldButtons).find(([, button]) => button === active)?.[0] : undefined;
 		const wasZone = oldSurface?.classList.contains('noesis-walkthrough-zone');
 		this.visuals.clear();
 		const view = this.service.view;
 		if (!view) {
-			this.lastAnnouncedStep = undefined;
+			this.lastAnnouncement = undefined;
 			this.expanded = false;
+			this.dockExpanded = false;
 			return;
 		}
 		if (view.state === WalkthroughSessionState.Preview) {
-			this.lastAnnouncedStep = undefined;
+			this.lastAnnouncement = undefined;
 		}
 
 		// A workbench overlay remains reachable even when the inline zone scrolls
@@ -99,23 +103,37 @@ export class WalkthroughPresenter extends Disposable {
 		this.visuals.add(toDisposable(() => dock.remove()));
 		const editor = this.service.editor;
 		const anchored = editor && view.range && view.anchor.status === WalkthroughAnchorStatus.Ok;
-		this.renderContent(dock, view, !anchored);
+		if (anchored) {
+			// Only the inline explanation owns action buttons during playback.
+			// The persistent secondary surface starts collapsed and can be expanded
+			// without duplicating the command hooks or obscuring a large source area.
+			dock.setAttribute('data-noesis-role', 'secondary');
+			dock.classList.add('noesis-walkthrough-dock-secondary');
+			const details = dock.ownerDocument.createElement('details');
+			details.open = this.dockExpanded;
+			this.text(details, 'summary', localize('compactSession', "Walkthrough · {0} · {1} of {2}", stateLabels[view.state], view.stepIndex + 1, view.stepCount));
+			this.text(details, 'p', view.stepTitle);
+			this.text(details, 'p', localize('inlineControls', "Use the controls below the highlighted source or the Noesis commands in the Command Palette."));
+			dock.appendChild(details);
+			this.visuals.add(dom.addDisposableListener(details, 'toggle', () => { this.dockExpanded = details.open; }));
+		} else {
+			this.renderContent(dock, view, true);
+		}
 		let zoneRoot: HTMLElement | undefined;
 		if (anchored) {
 			zoneRoot = this.renderEditor(editor, view);
 		}
 
 		if (oldSurface) {
-			const target = wasZone && zoneRoot ? zoneRoot : dock;
-			const button = Array.from(target.querySelectorAll('button')).find(candidate =>
-				candidate.getAttribute(WalkthroughDomHooks.actionAttribute) === focusedAction && !candidate.disabled);
-			(button ?? target).focus({ preventScroll: true });
+			const target = zoneRoot && (wasZone || focusedAction) ? zoneRoot : dock;
+			const button = focusedAction ? this.surfaceButtons.get(target)?.get(focusedAction) : undefined;
+			(button && !button.disabled ? button : target).focus({ preventScroll: true });
 		}
-		if (view.state !== WalkthroughSessionState.Preview && view.state !== WalkthroughSessionState.Completed) {
-			const step = JSON.stringify([view.planId, view.stepId]);
-			if (this.lastAnnouncedStep !== step) {
-				this.lastAnnouncedStep = step;
-				status(localize('announceStep', "{0}, {1} of {2}. {3}", view.stepTitle, view.stepIndex + 1, view.stepCount, anchorLabels[view.anchor.status]));
+		if (view.state !== WalkthroughSessionState.Preview) {
+			const step = JSON.stringify([view.planId, view.stepId, view.state, view.anchor.status]);
+			if (this.lastAnnouncement !== step) {
+				this.lastAnnouncement = step;
+				status(localize('announceStep', "{0}, {1} of {2}. {3}. {4}", view.stepTitle, view.stepIndex + 1, view.stepCount, stateLabels[view.state], anchorLabels[view.anchor.status]));
 			}
 		}
 	}
@@ -141,14 +159,18 @@ export class WalkthroughPresenter extends Disposable {
 		return element;
 	}
 
-	private renderContent(root: HTMLElement, view: IWalkthroughView, full: boolean): void {
+	private renderContent(root: HTMLElement, view: IWalkthroughView, full: boolean): HTMLElement | undefined {
+		const buttons = new Map<WalkthroughAction, HTMLButtonElement>();
+		this.surfaceButtons.set(root, buttons);
+		this.visuals.add(toDisposable(() => this.surfaceButtons.delete(root)));
+		let body: HTMLElement | undefined;
 		this.text(root, 'div', localize('sessionHeading', "Walkthrough · {0}", stateLabels[view.state]), 'noesis-walkthrough-state');
 		this.text(root, 'h3', view.state === WalkthroughSessionState.Preview ? view.planTitle : view.stepTitle);
 		this.text(root, 'div', view.state === WalkthroughSessionState.Preview
 			? localize('stepCount', "{0} steps", view.stepCount)
 			: localize('stepPosition', "{0} of {1}", view.stepIndex + 1, view.stepCount));
 		if (full) {
-			const body = this.text(root, 'div', '', 'noesis-walkthrough-body');
+			body = this.text(root, 'div', '', 'noesis-walkthrough-body');
 			body.tabIndex = 0;
 			body.setAttribute('role', 'region');
 			body.setAttribute('aria-label', localize('detailsLabel', "Walkthrough details"));
@@ -188,24 +210,26 @@ export class WalkthroughPresenter extends Disposable {
 			}
 		}
 		const controls = this.text(root, 'div', '', 'noesis-walkthrough-controls');
+		const addButton = (action: WalkthroughAction, disabled = false) => buttons.set(action, this.button(controls, action, disabled));
 		if (view.state === WalkthroughSessionState.Preview) {
-			this.button(controls, 'start');
+			addButton('start');
 		} else {
-			this.button(controls, 'previous', !view.canGoPrevious && view.state !== WalkthroughSessionState.Completed);
+			addButton('previous', !view.canGoPrevious && view.state !== WalkthroughSessionState.Completed);
 			if (view.state !== WalkthroughSessionState.Completed) {
 				// Next on the final step is also the explicit completion action.
-				this.button(controls, 'next', !view.canGoNext && view.stepIndex < view.stepCount - 1);
+				addButton('next', !view.canGoNext && view.stepIndex < view.stepCount - 1);
 			}
 			if (view.state === WalkthroughSessionState.Playing) {
-				this.button(controls, 'pause');
+				addButton('pause');
 			} else if (view.state === WalkthroughSessionState.Paused) {
-				this.button(controls, 'resume');
+				addButton('resume');
 			}
 		}
-		this.button(controls, 'stop');
+		addButton('stop');
+		return body;
 	}
 
-	private button(parent: HTMLElement, action: WalkthroughAction, disabled = false): void {
+	private button(parent: HTMLElement, action: WalkthroughAction, disabled = false): HTMLButtonElement {
 		const button = parent.ownerDocument.createElement('button');
 		button.type = 'button';
 		button.textContent = actionLabels[action];
@@ -220,6 +244,7 @@ export class WalkthroughPresenter extends Disposable {
 				this.notifications.error(localize('controlFailed', "Walkthrough action failed: {0}", String(error)));
 			}
 		}));
+		return button;
 	}
 
 	private renderEditor(editor: ICodeEditor, view: IWalkthroughView): HTMLElement | undefined {
@@ -240,7 +265,7 @@ export class WalkthroughPresenter extends Disposable {
 		this.visuals.add(toDisposable(() => decorations.clear()));
 		const root = this.surface(view, editor.getDomNode()?.ownerDocument ?? this.layout.activeContainer.ownerDocument);
 		root.classList.add('noesis-walkthrough-zone');
-		this.renderContent(root, view, true);
+		const body = this.renderContent(root, view, true);
 		const details = root.ownerDocument.createElement('details');
 		const summary = root.ownerDocument.createElement('summary');
 		const updateSummary = () => {
@@ -275,7 +300,16 @@ export class WalkthroughPresenter extends Disposable {
 			editor.changeViewZones(accessor => accessor.layoutZone(zoneId));
 		}));
 		this.visuals.add(dom.addDisposableListener(root, 'mousedown', event => event.stopPropagation()));
-		this.visuals.add(dom.addDisposableListener(root, 'wheel', event => event.stopPropagation(), { passive: true }));
+		this.visuals.add(dom.addDisposableListener(root, 'wheel', event => {
+			if (!body || !dom.isHTMLElement(event.target) || !body.contains(event.target)) {
+				return;
+			}
+			const canScroll = event.deltaY < 0 ? body.scrollTop > 0
+				: event.deltaY > 0 && body.scrollTop + body.clientHeight < body.scrollHeight;
+			if (canScroll) {
+				event.stopPropagation();
+			}
+		}, { passive: true }));
 		this.visuals.add(dom.addDisposableListener(root, 'keydown', event => {
 			if (event.key === 'Escape') {
 				event.preventDefault();

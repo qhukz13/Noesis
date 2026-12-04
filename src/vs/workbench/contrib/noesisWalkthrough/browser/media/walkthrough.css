@@ -36,6 +36,16 @@
 	border-left: 3px solid var(--vscode-editorInfo-foreground);
 }
 
+.noesis-walkthrough-dock-secondary {
+	width: auto;
+	max-width: min(360px, calc(100% - 32px));
+	padding: 6px 8px;
+}
+
+.noesis-walkthrough-dock-secondary details > p {
+	margin-top: 8px;
+}
+
 .noesis-walkthrough-surface h3,
 .noesis-walkthrough-surface h4,
 .noesis-walkthrough-surface p {
@@ -59,7 +69,6 @@
 	flex: 1 1 auto;
 	min-height: 0;
 	overflow: auto;
-	overscroll-behavior: contain;
 }
 
 .noesis-walkthrough-body > * + *,
