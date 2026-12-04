@@ -10,8 +10,10 @@ import { Event } from '../../../../../base/common/event.js';
 import { DisposableStore } from '../../../../../base/common/lifecycle.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
-import { ICodeEditorWidgetOptions } from '../../../../../editor/browser/widget/codeEditor/codeEditorWidget.js';
 import { getCodeEditor } from '../../../../../editor/browser/editorBrowser.js';
+import { IEditorOptions } from '../../../../../editor/common/config/editorOptions.js';
+import { IEditorViewState, ScrollType } from '../../../../../editor/common/editorCommon.js';
+import { TestCodeEditor } from '../../../../../editor/test/browser/testCodeEditor.js';
 import { ITextModelService } from '../../../../../editor/common/services/resolverService.js';
 import { SyncDescriptor } from '../../../../../platform/instantiation/common/descriptors.js';
 import { Registry } from '../../../../../platform/registry/common/platform.js';
@@ -33,11 +35,31 @@ import { WalkthroughSessionState } from '../../common/walkthrough.js';
 import { WalkthroughAnchorStatus, WalkthroughPlanLimits, WalkthroughPlanIssueCode } from '../../common/walkthroughPlan.js';
 import { sourcePlan, sourceStep, TestGate, WalkthroughFiles } from '../common/walkthroughTestServices.js';
 
+const editorControls = new DisposableStore();
+
+/**
+ * The upstream test editor runs real cursor/model logic without a DOM View.
+ * Restore through the same view-model operations as CodeEditorWidget/View;
+ * the production restoreViewState deliberately does nothing without a View.
+ */
+class RestorableTestCodeEditor extends TestCodeEditor {
+	override restoreViewState(state: IEditorViewState | null): void {
+		const viewModel = this.getViewModel();
+		if (!viewModel || !state || !('cursorState' in state)) {
+			return;
+		}
+		if (state.cursorState.length > 0) {
+			viewModel.restoreCursorState(state.cursorState);
+		}
+		viewModel.viewLayout.setScrollPosition(viewModel.reduceRestoreState(state.viewState), ScrollType.Immediate);
+		viewModel.visibleLinesStabilized();
+	}
+}
+
 /** Delay real editor setInput, without replacing the editor/group implementation. */
 class GatedTextFileEditor extends TextFileEditor {
-	// Use a real view: TestCodeEditor deliberately disables restoreViewState.
-	protected override getCodeEditorWidgetOptions(): ICodeEditorWidgetOptions {
-		return { contributions: [] };
+	protected override createEditorControl(parent: HTMLElement, options: IEditorOptions): void {
+		this.editorControl = this._register(editorControls.add(this.instantiationService.createInstance(RestorableTestCodeEditor, parent, options, { contributions: [] })));
 	}
 
 	static nextOpen: { resource: URI; gate: TestGate } | undefined;
@@ -82,7 +104,9 @@ suite('Noesis walkthrough workbench service', () => {
 		second = URI.joinPath(fixture.root, b.relativePath);
 		original = await fixture.write('original.txt', 'original');
 		plan = await fixture.write('plan.walkthrough.json', JSON.stringify(sourcePlan([sourceStep(a, 'one', 'two'), sourceStep(b, 'two')])));
-		await editors.openEditor({ resource: original });
+		const pane = await editors.openEditor({ resource: original });
+		assert.ok(pane instanceof GatedTextFileEditor, 'the registered walkthrough test pane opens');
+		assert.ok(getCodeEditor(editors.activeTextEditorControl) instanceof RestorableTestCodeEditor, 'the workbench exposes the real test code editor');
 		assert.strictEqual((await service.openPlan(plan, CancellationToken.None)).ok, true);
 	});
 
@@ -95,6 +119,7 @@ suite('Noesis walkthrough workbench service', () => {
 		// Release our references while the file/model services are still alive.
 		modelReferences.clear();
 		await workbenchTeardown(instantiation);
+		editorControls.clear();
 		// Resolver reference disposal is asynchronous (and waits for dirty models
 		// to be reverted). Join it before disposing services or checking leaks.
 		await Promise.all(disposed);
@@ -110,6 +135,18 @@ suite('Noesis walkthrough workbench service', () => {
 		GatedTextFileEditor.nextOpen = { resource, gate };
 		return gate;
 	}
+
+	test('test editor restores saved cursor state through its view model', () => {
+		const editor = getCodeEditor(editors.activeTextEditorControl)!;
+		editor.setPosition({ lineNumber: 1, column: 3 });
+		const selection = editor.getSelection();
+		const state = editor.saveViewState();
+		assert.ok(state);
+		editor.setPosition({ lineNumber: 1, column: 1 });
+		assert.notDeepStrictEqual(editor.getSelection(), selection);
+		editor.restoreViewState(state);
+		assert.deepStrictEqual(editor.getSelection(), selection);
+	});
 
 	test('pinned walkthrough tabs preserve preview; stop restores the start editor and selection', async () => {
 		const input = part.activeGroup.activeEditor;
