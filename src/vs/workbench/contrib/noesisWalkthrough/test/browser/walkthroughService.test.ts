@@ -8,6 +8,7 @@ import { VSBuffer } from '../../../../../base/common/buffer.js';
 import { CancellationToken } from '../../../../../base/common/cancellation.js';
 import { Event } from '../../../../../base/common/event.js';
 import { DisposableStore } from '../../../../../base/common/lifecycle.js';
+import { hasKey } from '../../../../../base/common/types.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
 import { getCodeEditor } from '../../../../../editor/browser/editorBrowser.js';
@@ -45,7 +46,7 @@ const editorControls = new DisposableStore();
 class RestorableTestCodeEditor extends TestCodeEditor {
 	override restoreViewState(state: IEditorViewState | null): void {
 		const viewModel = this.getViewModel();
-		if (!viewModel || !state || !('cursorState' in state)) {
+		if (!viewModel || !state || !hasKey(state, { cursorState: true })) {
 			return;
 		}
 		if (state.cursorState.length > 0) {
@@ -275,17 +276,22 @@ suite('Noesis walkthrough workbench service', () => {
 	for (const takeover of [false, true]) {
 		test(`${takeover ? 'user navigation' : 'pause'} cancels delayed next while already paused`, async () => {
 			await service.start();
+			const editor = service.editor;
+			assert.ok(editor);
 			service.pause();
 			const gate = delayOpen(second);
 			const pending = service.next();
-			await gate.reached.p;
-			if (takeover) {
-				service.editor!.setPosition({ lineNumber: 1, column: 2 }, 'keyboard');
-			} else {
-				service.pause();
+			try {
+				await gate.reached.p;
+				if (takeover) {
+					editor.setPosition({ lineNumber: 1, column: 2 }, 'keyboard');
+				} else {
+					service.pause();
+				}
+			} finally {
+				gate.release();
+				await pending;
 			}
-			gate.release();
-			await pending;
 			assert.strictEqual(service.view?.state, WalkthroughSessionState.Paused);
 			assert.strictEqual(service.view?.stepId, 'one');
 		});
