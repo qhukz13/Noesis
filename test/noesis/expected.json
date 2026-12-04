@@ -1,0 +1,66 @@
+{
+  "order-flow.walkthrough.json": {
+    "loads": true,
+    "steps": {
+      "validate": "ok",
+      "price": "ok",
+      "record": "ok",
+      "handoff": "ok",
+      "ship": "ok"
+    }
+  },
+  "stale.walkthrough.json": {
+    "loads": true,
+    "steps": {
+      "validate": "ok",
+      "price": "hash-mismatch",
+      "record": "ok",
+      "handoff": "ok",
+      "ship": "ok"
+    }
+  },
+  "missing-file.walkthrough.json": {
+    "loads": true,
+    "steps": {
+      "validate": "ok",
+      "price": "ok",
+      "record": "missing-file",
+      "handoff": "ok",
+      "ship": "ok"
+    }
+  },
+  "out-of-bounds.walkthrough.json": {
+    "loads": true,
+    "steps": {
+      "validate": "ok",
+      "price": "ok",
+      "record": "ok",
+      "handoff": "range-out-of-bounds",
+      "ship": "ok"
+    }
+  },
+  "invalid-forbidden-path.walkthrough.json": {
+    "loads": false,
+    "issue": "forbidden-path"
+  },
+  "invalid-cycle.walkthrough.json": {
+    "loads": false,
+    "issue": "cycle"
+  },
+  "invalid-duplicate-id.walkthrough.json": {
+    "loads": false,
+    "issue": "duplicate-id"
+  },
+  "invalid-unsupported-version.walkthrough.json": {
+    "loads": false,
+    "issue": "unsupported-version"
+  },
+  "invalid-invalid-range.walkthrough.json": {
+    "loads": false,
+    "issue": "invalid-range"
+  },
+  "invalid-parse-error.walkthrough.json": {
+    "loads": false,
+    "issue": "parse-error"
+  }
+}
