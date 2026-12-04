@@ -1,0 +1,122 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+.noesis-walkthrough-surface {
+	box-sizing: border-box;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 12px;
+	color: var(--vscode-editorWidget-foreground);
+	background: var(--vscode-editorWidget-background);
+	border: 1px solid var(--vscode-contrastBorder, var(--vscode-editorWidget-border));
+	font-size: var(--vscode-bodyFontSize);
+	line-height: 1.5;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+.noesis-walkthrough-dock {
+	position: absolute;
+	z-index: 40;
+	right: 16px;
+	bottom: 32px;
+	width: min(360px, calc(100% - 32px));
+	max-height: calc(60% - 32px);
+	overflow: auto;
+	border-radius: var(--vscode-cornerRadius-large);
+	box-shadow: 0 2px 8px var(--vscode-widget-shadow);
+}
+
+.noesis-walkthrough-zone {
+	height: 100%;
+	width: 100%;
+	border-left: 3px solid var(--vscode-editorInfo-foreground);
+}
+
+.noesis-walkthrough-surface h3,
+.noesis-walkthrough-surface h4,
+.noesis-walkthrough-surface p {
+	margin: 0;
+	font-size: inherit;
+}
+
+.noesis-walkthrough-surface h3 {
+	font-weight: 600;
+	max-height: 4.5em;
+	overflow: auto;
+	flex-shrink: 0;
+}
+
+.noesis-walkthrough-state {
+	font-weight: 600;
+	color: var(--vscode-descriptionForeground);
+}
+
+.noesis-walkthrough-body {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow: auto;
+	overscroll-behavior: contain;
+}
+
+.noesis-walkthrough-body > * + *,
+.noesis-walkthrough-claim > * + * {
+	margin-top: 8px;
+}
+
+.noesis-walkthrough-claim {
+	padding-top: 8px;
+	border-top: 1px solid var(--vscode-editorWidget-border, var(--vscode-contrastBorder));
+	white-space: pre-wrap;
+}
+
+.noesis-walkthrough-controls {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	flex-shrink: 0;
+}
+
+.noesis-walkthrough-controls button {
+	font: inherit;
+	padding: 4px 8px;
+	min-height: 28px;
+	color: var(--vscode-button-secondaryForeground);
+	background: var(--vscode-button-secondaryBackground);
+	border: 1px solid var(--vscode-button-border, transparent);
+	border-radius: var(--vscode-cornerRadius-small);
+	cursor: pointer;
+}
+
+.noesis-walkthrough-controls button:hover:not(:disabled) {
+	background: var(--vscode-button-secondaryHoverBackground);
+}
+
+.noesis-walkthrough-controls button:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+
+.noesis-walkthrough-surface :focus-visible,
+.noesis-walkthrough-surface:focus-visible {
+	outline: 1px solid var(--vscode-focusBorder);
+	outline-offset: -1px;
+}
+
+.noesis-walkthrough-surface summary {
+	cursor: pointer;
+}
+
+.monaco-editor .noesis-walkthrough-highlight {
+	background: var(--vscode-editor-findRangeHighlightBackground);
+	border: 1px solid var(--vscode-contrastBorder, var(--vscode-editor-findRangeHighlightBorder));
+	box-sizing: border-box;
+}
+
+.monaco-editor .noesis-walkthrough-gutter {
+	border-left: 3px solid var(--vscode-editorInfo-foreground);
+	margin-left: 3px;
+}
