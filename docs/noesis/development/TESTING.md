@@ -1,31 +1,13 @@
-# Noesis — Validation and testing strategy
+# Noesis — practical verification
 
-Status: Proposed implementation strategy; documentation checks completed separately · Updated: 2026-11-29
+Status: Engineering guidance · Updated: 2026-11-29
 
-[MVP gates](../planning/MVP.md) · [Demand experiments](../research/VALIDATION.md) · [Handoff results](HANDOFF.md)
+[MVP](../planning/MVP.md) · [Build record](BUILD.md) · [Handoff](HANDOFF.md)
 
-## Current phase
+Phase 1: verify repository/toolchain, install the pinned dependencies, build, launch in an isolated development profile and inspect actual runtime evidence. Record failures honestly. Build success, process startup and a usable workbench are distinct observations. Do not claim launch from a successful version command alone.
 
-Only documentation has been authored. Check local Markdown links, source IDs, phase dependencies, requirement traceability, decision authority and absence of implementation. Browser/source retrieval is evidence inspection, not runtime testing. No test dependencies are needed for the foundation.
+Future feature checks should cover the behavior changed: schema/path/range validation; next/previous/pause/stop; source invalidation; dirty-tab preservation; branch return; cancellation/late responses; local session recovery; keyboard and accessible reading; bounded retrieval; prompt injection and source-disclosure controls. Diagrams require safe rendering and node-to-source validation; live mode requires snapshot consistency and non-disruption.
 
-## Future layers
+Use a few representative founder tasks and public/sanitized fixtures; add a regression case when a real issue appears. Test more than one language for the language-neutral navigation contract. Report unsupported semantics. Formal cohort studies and benchmark thresholds from historical research are optional, not release gates.
 
-| Layer | Meaningful tests | Failure gate |
-|---|---|---|
-| Engine unit/property | Plan graph/range validation; branch return; cancellation epochs; idempotent replay; bounded cycles | No invalid action or state transition reaches UI. |
-| Anchor fixtures | Insertions, deletion, rename, Unicode, duplicate symbols, dirty buffers, branch switch, symlink escape, missing Git blobs | Never silently play against a wrong/stale reference. |
-| Host integration | Open/reveal, decoration cleanup, manual-navigation pause, dirty-tab preservation, safe restoration, split editors | Stop/restart leaves no orphaned state or focus stealing. |
-| Provider contracts | Streams, malformed output, refusals, context limits, auth/rate-limit failures, cancellation and late events | No hidden retry/provider switch or late navigation. |
-| Retrieval quality | Known entry/caller/error/test paths with gold evidence; incomplete language providers | Report missed evidence and unsupported relations; no fabricated completeness. |
-| Security | Prompt injection, secret canaries, path races, arbitrary command proposals, malicious Markdown/graphs | Zero prohibited write/transmission in corpus; critical failures block release. |
-| Persistence | Crash between writes, corrupt/truncated state, schema upgrade/downgrade, delete/reopen | Last-good recovery or explicit safe failure; no silent data reinterpretation. |
-| Accessibility | Keyboard-only complete flows; screen reader; zoom/contrast/motion; focus return | Every essential action and evidence state available without mouse/color. |
-| Performance | G5/G6 on declared pilot hardware/corpus; cold/warm and failed cases | Report distributions, not a single successful demo. |
-| Packaging | Clean profile/install/uninstall, endpoint trace, required extensions, platform artifact provenance | Build success alone does not establish redistribution readiness. |
-| Product | EXP-002 blinded task score, false beliefs, time and retention transfer; EXP-003 return behavior | No efficacy claim from satisfaction alone. |
-
-Use public or explicitly consented sanitized repositories. Gold claims must be reviewed against frozen source by a maintainer/independent reviewer. Keep a held-out task set to reduce prompt/fixture overfitting. Log model/adapter/source versions and cost, avoiding raw source in operational telemetry. Explain every exclusion and report failures and attrition.
-
-Run affected upstream tests for native changes; add targeted integration tests for user-visible behavior. Do not clone upstream’s entire suite merely to test documentation. Phase 1 determines executable build/test commands from the chosen revision; this foundation intentionally does not invent them.
-
-Release gate: no unresolved critical disclosure/write defects, repeatable relevant tests, compatible session migrations, documented limitations and an owner for updates. Review modes must test unchanged context and omitted changed files; diagram/live modes add their own threat and provenance cases only if accepted.
+Follow upstream targeted-test/build guidance. Do not duplicate builds/watchers or run broad suites merely for documentation edits. Record environment and exact commands so another agent can reproduce the outcome. Credentials and private source must not enter committed logs. Check relative links and git diff --check for documentation changes.
