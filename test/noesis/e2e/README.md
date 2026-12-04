@@ -96,6 +96,8 @@ text; both sides are compared after whitespace-only normalization (runs of
 whitespace collapsed, ends trimmed): no lower-casing, no characters dropped, no
 prefix fallback.
 
+Every highlight-absence assertion polls the document-wide `.noesis-walkthrough-highlight` count (hidden and visible nodes) every 50 ms for up to 2000 ms. Monaco repaints its decoration layer on an animation frame, which can be throttled in automated, unfocused windows: highlight DOM nodes can linger after the walkthrough state changes and the explanation zone disappears. The check passes only when the count reaches 0 within the bound; otherwise it fails with `lastCount` and `elapsedMs` in its `actual` value. Positive highlight assertions and all other checks are unchanged.
+
 Plan names, step ids, step files, first-claim texts, defective steps and
 issue codes are read at runtime from `expected.json` and the plan files in the
 workspace copy. Commands are found in the palette by their command id (the
