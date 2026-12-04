@@ -578,11 +578,18 @@ async function shutdown(reason, cutoff = FORCED_KILL_AT) {
 	const left = max => Math.max(0, Math.min(max, remaining(cutoff)));
 	log(`shutdown (${reason})`);
 	if (opts['keep-open'] && app && !app.exitInfo && reason === 'done') {
-		log('--keep-open: leaving the app running; close its window (or press Ctrl+C) to finish.');
-		await app.exited;
-		steps.push('waited for user to close the app');
+		// --keep-open never lifts the absolute deadline: wait for the user only until 20 s before the cutoff,
+		// leaving that time for the graceful close, the process-group kill and reporting.
+		const keepFor = Math.max(0, remaining(cutoff - 20_000));
+		log(`--keep-open: leaving the app running for at most ${Math.round(keepFor / 1000)}s more (absolute run deadline); close its window (or press Ctrl+C) to finish.`);
+		const closedByUser = await Promise.race([app.exited.then(() => true), sleep(keepFor).then(() => false)]);
+		steps.push(closedByUser ? 'waited for user to close the app' : 'keep-open window ended at the run deadline');
 	}
-	if (app && !app.exitInfo && page && !page.isClosed()) {
+	if (uiUnsafe) {
+		// A cancelled scenario may still have an input operation in flight on the page: send no further UI
+		// commands, only disconnect and terminate the process group.
+		steps.push('closeWindow skipped: a cancelled scenario had not settled (no UI commands after that)');
+	} else if (app && !app.exitInfo && page && !page.isClosed()) {
 		if (left(15_000) >= 1000) {
 			// Private cancellable context: if the command is abandoned on timeout it stops at its next UI helper.
 			const sd = { cancelled: false };
@@ -1589,7 +1596,9 @@ const SCENARIOS = [
 	[9, 'Edit while playing -> stale; undo + resume -> playing', scenario9],
 ];
 
-let activeRun; // promise of the scenario currently executing (see settleActive)
+let activeRun; // promise of runScenario for the scenario currently executing
+let activeSettled; // promise (never rejects) that resolves true once that scenario's own code has finished
+let uiUnsafe = false; // a cancelled scenario did not settle: no UI commands may be sent any more
 let unsettledScenario; // id of a cancelled scenario that did not stop within SETTLE_GRACE
 const TIMED_OUT = Symbol('timed out');
 
@@ -1607,7 +1616,8 @@ async function runScenario(id, name, fn, deadline = SCENARIO_CUTOFF - SETTLE_GRA
 	current = sc;
 	const budget = Math.max(1000, Math.min(SCENARIO_TIMEOUT, remaining(deadline)));
 	const run = scenarioContext.run(sc, async () => fn(sc));
-	const settled = run.then(() => true, () => true); // never rejects
+	const settled = run.then(() => true, () => true); // never rejects; tracks the real scenario promise
+	activeSettled = settled;
 	let timer;
 	const timeout = new Promise(resolve => { timer = setTimeout(() => resolve(TIMED_OUT), budget); });
 	try {
@@ -1626,11 +1636,12 @@ async function runScenario(id, name, fn, deadline = SCENARIO_CUTOFF - SETTLE_GRA
 		stopped = await Promise.race([settled, sleep(SETTLE_GRACE).then(() => false)]);
 		if (!stopped) {
 			unsettledScenario = id;
+			uiUnsafe = true; // never send further UI commands (including shutdown's) while it may still be driving the page
 			sc.data.error += `; the cancelled scenario did not stop within ${SETTLE_GRACE / 1000}s`;
 			log(`[S${id}] ERROR cancelled scenario did not settle within ${SETTLE_GRACE / 1000}s`);
 		}
 	}
-	if (sc.failed && id !== 10 && !exiting && page && !page.isClosed()) {
+	if (sc.failed && id !== 10 && !exiting && !uiUnsafe && page && !page.isClosed()) {
 		sc.data.diagnostics = { ui: compactProbe(await probe().catch(() => undefined)), dom: await domSnippet() };
 		await screenshot(sc, 'FAIL');
 		log(`[S${id}] diagnostics: ${short(sc.data.diagnostics, 3000)}`);
@@ -1646,15 +1657,21 @@ async function runScenario(id, name, fn, deadline = SCENARIO_CUTOFF - SETTLE_GRA
 	}
 }
 
-/** Waits (at most `ms`) for the scenario in flight to finish; used before shutdown touches the page. */
+/**
+ * Waits (at most `ms`) for the real scenario promise in flight to settle. Must be awaited before
+ * shutdown drives the page; if it does not settle, UI is declared unsafe and shutdown terminates the
+ * app without sending any further UI command.
+ */
 async function settleActive(ms) {
-	if (!activeRun || ms <= 0) {
-		return;
+	if (!activeSettled) {
+		return true;
 	}
-	const ok = await Promise.race([activeRun.then(() => true, () => true), sleep(ms).then(() => false)]);
+	const ok = await Promise.race([activeSettled, sleep(Math.max(0, ms)).then(() => false)]);
 	if (!ok) {
-		log(`warning: the active scenario had not finished ${Math.round(ms / 1000)}s after cancellation`);
+		uiUnsafe = true;
+		log(`warning: the cancelled scenario had not settled after ${Math.round(Math.max(0, ms) / 1000)}s; no further UI commands will be sent`);
 	}
+	return ok;
 }
 
 const INTEGRITY_NAME = 'Workspace integrity and walkthrough warnings';
@@ -1770,8 +1787,13 @@ process.on('unhandledRejection', e => {
 	report.unhandledRejections.push(msg);
 	log(`unhandled rejection (ignored): ${msg}`);
 });
+let scenariosFinished = false; // main() returned or threw: only shutdown/reporting remain (bounded by its own cutoffs)
 // Watchdog: scenarios must be over by SCENARIO_CUTOFF; if not, cancel and shut down in the time that is left.
-const watchdog = setTimeout(() => { void emergencyExit(`run deadline: scenarios not finished ${Math.round((SCENARIO_CUTOFF - T0) / 1000)}s after start`, 1); }, Math.max(0, remaining(SCENARIO_CUTOFF)));
+const watchdog = setTimeout(() => {
+	if (!scenariosFinished) {
+		void emergencyExit(`run deadline: scenarios not finished ${Math.round((SCENARIO_CUTOFF - T0) / 1000)}s after start`, 1);
+	}
+}, Math.max(0, remaining(SCENARIO_CUTOFF)));
 watchdog.unref();
 // Hard stop: if graceful handling has not finished 3 s before HARD_DEADLINE, kill the app, write the report and exit.
 const hardStop = setTimeout(() => {
@@ -1843,17 +1865,16 @@ try {
 	const msg = String(e?.stack ?? e);
 	log(`HARNESS ERROR: ${msg}`);
 	report.harnessErrors.push(msg.slice(0, 4000));
-	if (page && !page.isClosed()) {
+	if (page && !page.isClosed() && !uiUnsafe) {
 		await screenshot(undefined, 'harness-error');
 	}
 	markNotRun(`harness error: ${msg.split('\n')[0]}`);
 }
+scenariosFinished = true;
 if (!exiting) {
-	if (opts['keep-open']) {
-		clearTimeout(watchdog); // the user decides when the app closes
-		clearTimeout(hardStop);
-	}
-	await withTimeout(shutdown('done', opts['keep-open'] ? Infinity : FORCED_KILL_AT), opts['keep-open'] ? 2 ** 31 - 1 : Math.max(1000, remaining(FORCED_KILL_AT) + 1000), 'shutdown').catch(e => log(`shutdown error: ${e.message}`));
+	// The absolute deadline stays in force for --keep-open too: shutdown() only waits for the user until
+	// 20 s before FORCED_KILL_AT, and the watchdog/hard-stop timers are never cleared early.
+	await withTimeout(shutdown('done', FORCED_KILL_AT), Math.max(1000, remaining(FORCED_KILL_AT) + 1000), 'shutdown').catch(e => log(`shutdown error: ${e.message}`));
 	await forceKill();
 	await runIntegrity();
 	exitCode = finish();
