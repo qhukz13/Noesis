@@ -32,13 +32,44 @@ node test/noesis/e2e/walkthrough.e2e.mjs --repo /path/to/built/checkout --out /t
 | `--repo <dir>` | Built checkout root; default is the repository containing the script |
 | `--out <dir>` | Report, screenshots and logs; must be outside the repository; default is a new temp dir |
 | `--port <n>` | Remote debugging port; default is a free port |
-| `--keep-open` | After the scenarios, leave the app open until you close it (no global timeout while waiting) |
+| `--keep-open` | After the scenarios, leave the app open for inspection until you close it, but never past the absolute run deadline (see [Deadlines](#deadlines)) |
 | `--keep-temp` | Keep the temp profile and workspace copy for inspection |
 | `--enable-extensions` | Do not pass `--disable-extensions` |
 
 Exit code: `0` all scenarios passed, `1` any scenario failed or the harness
-could not run, `130`/`143` interrupted. The whole run is bounded at 9.5
-minutes; each scenario at 100 s; each UI wait at about 12 s.
+could not run, `130`/`143` interrupted. The whole run, shutdown and reporting
+included, is bounded by one absolute deadline of 585 s (see
+[Deadlines](#deadlines)); each scenario at 100 s; each UI wait at about 12 s.
+
+## Deadlines
+
+One absolute deadline, measured from process start, bounds everything, so the
+run always ends below 10 minutes:
+
+| Offset | Name | Meaning |
+| --- | --- | --- |
+| 545 s | scenario cutoff | No scenario may still be driving the UI. A scenario only starts if at least 10 s of budget remain after a 12 s settle grace (otherwise the remaining scenarios are reported as not run); each scenario's time budget is `min(100 s, time left before the cutoff minus the grace)`. A watchdog fires here if scenarios are still running |
+| 575 s | forced cleanup cutoff | Graceful shutdown (Close Window, CDP disconnect, waiting for exit, SIGTERM) has a 30 s window after the scenario cutoff and every wait inside it is clamped to this cutoff. Anything still alive is then killed (SIGTERM, then SIGKILL of the process group) |
+| 585 s | hard deadline | The scenario 10 integrity check, report and cleanup finish in the 10 s reserve after the forced cleanup cutoff. A hard-stop timer 3 s before this kills the app, writes the report and exits |
+
+`--keep-open` does not lift any of this: the harness waits for you to close the
+app only until 20 s before the forced cleanup cutoff, then closes it itself
+and continues with the normal shutdown and reporting.
+
+### Cancellation
+
+A scenario that exceeds its budget, or is interrupted by SIGINT/SIGTERM or a
+deadline, is cancelled, and cancellation is terminal: every helper that drives
+the UI (key presses, mouse clicks, palette, quick picks, notifications,
+screenshots, waits) and every check/note throws immediately once the scenario
+is cancelled, and the places that catch errors (including scenario 8's per-plan
+catch) rethrow it. The harness then waits (at most 12 s) until the scenario's
+own code **and** its post-scenario diagnostics/cleanup have actually settled
+before it starts the next scenario or shuts down; post-scenario UI work runs in
+its own cancellable context that an abort cancels first. If a cancelled
+scenario does not settle in time, the harness stops sending UI commands
+altogether (shutdown skips Close Window) and terminates the app's process
+group instead, reporting the scenario as failed.
 
 ## Isolation and cleanup
 
@@ -60,6 +91,11 @@ minutes; each scenario at 100 s; each UI wait at about 12 s.
 
 ## What it checks
 
+The first claim of every step must appear in full in the explanation surface
+text; both sides are compared after whitespace-only normalization (runs of
+whitespace collapsed, ends trimmed): no lower-casing, no characters dropped, no
+prefix fallback.
+
 Plan names, step ids, step files, first-claim texts, defective steps and
 issue codes are read at runtime from `expected.json` and the plan files in the
 workspace copy. Commands are found in the palette by their command id (the
@@ -73,7 +109,7 @@ are never hard-coded; those used are recorded in the report (`commandLabels`).
 | 2 | Open command → quick pick → `order-flow` | quick pick lists `*.walkthrough.json` and offers Browse; surface `data-state=preview`; no highlight; active tab unchanged |
 | 3 | Start | `playing`; `data-step-id` = entry step; active tab = step file; `.noesis-walkthrough-highlight` in the active editor; surface contains the first claim; next/stop buttons present |
 | 4 | Next through all steps (alternating button and palette) | same checks per step; Next on last step → `completed`, no highlight; Previous → last step `playing` |
-| 5 | Pause (button) / Resume (palette); click a source line outside the highlight | `paused`; `playing` again with highlight; user click → `paused`, same step |
+| 5 | Pause (button) / Resume (palette); click a source line outside the highlight | `paused`; `playing` again with highlight; the click lands on a different line than the editor cursor, a few characters right of the first text on an unobscured line (an empty line is used only if no line with text qualifies); the editor cursor is read from the DOM (status bar `Ln X, Col Y`, else the `.cursor` element) before and after, and the harness asserts it moved (Ln/Col changed) so a real selection change happened; then user click → `paused`, same step |
 | 6 | Stop | no surface; no highlight anywhere; no previously open tab closed. Then a clean session from `README.md` (start, next, stop) restores `README.md` as the active tab |
 | 7 | Each loadable plan with a non-`ok` step (stale, missing-file, out-of-bounds) | earlier steps play; defective step `stale`, no highlight, surface text names the problem (status code or a describing word); Next moves on and the following ok step plays fully |
 | 8 | Each `invalid-*` plan | a notification containing its issue code; no surface; no highlight |

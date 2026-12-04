@@ -1023,15 +1023,16 @@ function loadPlan(workspace, fileName) {
 	};
 }
 
+/** Whitespace-only normalization: runs of whitespace become one space, ends trimmed. Case and every other character are kept literally. */
+const wsNorm = s => (s || '').replace(/\s+/g, ' ').trim();
+
 function claimShown(p, claim) {
 	if (!claim) {
 		return true;
 	}
-	const hay = normText(p.surfaceText);
-	const needle = normText(claim);
-	// The complete normalized (lower-cased, markdown punctuation stripped, whitespace-collapsed) first claim
-	// must appear in the surface text; no prefix fallback.
-	return needle.length === 0 ? false : hay.includes(needle);
+	const needle = wsNorm(claim);
+	// The complete first claim must appear verbatim (modulo whitespace) in the surface text; no prefix fallback.
+	return needle.length === 0 ? false : wsNorm(p.surfaceText).includes(needle);
 }
 
 /** Asserts the full "playing at step" contract. */
