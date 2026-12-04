@@ -63,14 +63,20 @@ class GatedTextFileEditor extends TextFileEditor {
 		this.editorControl = this._register(editorControls.add(this.instantiationService.createInstance(RestorableTestCodeEditor, parent, options, { contributions: [] })));
 	}
 
-	static nextOpen: { resource: URI; gate: TestGate } | undefined;
+	static nextOpen: { resource: URI; gate: TestGate; afterInput: boolean } | undefined;
 	override async setInput(input: FileEditorInput, options: IFileEditorInputOptions | undefined, context: IEditorOpenContext, token: CancellationToken): Promise<void> {
 		const pending = GatedTextFileEditor.nextOpen;
-		if (pending && input.resource?.toString() === pending.resource.toString()) {
+		const matches = pending && input.resource?.toString() === pending.resource.toString();
+		if (pending && matches) {
 			GatedTextFileEditor.nextOpen = undefined;
-			await pending.gate.pass();
+			if (!pending.afterInput) {
+				await pending.gate.pass();
+			}
 		}
 		await super.setInput(input, options, context, token);
+		if (pending && matches && pending.afterInput) {
+			await pending.gate.pass();
+		}
 	}
 }
 
@@ -131,9 +137,9 @@ suite('Noesis walkthrough workbench service', () => {
 		return modelReferences.add(await instantiation.invokeFunction(accessor => accessor.get(ITextModelService)).createModelReference(resource)).object.textEditorModel;
 	}
 
-	function delayOpen(resource: URI): TestGate {
+	function delayOpen(resource: URI, afterInput = false): TestGate {
 		const gate = new TestGate();
-		GatedTextFileEditor.nextOpen = { resource, gate };
+		GatedTextFileEditor.nextOpen = { resource, gate, afterInput };
 		return gate;
 	}
 
@@ -279,12 +285,18 @@ suite('Noesis walkthrough workbench service', () => {
 			const editor = service.editor;
 			assert.ok(editor);
 			service.pause();
-			const gate = delayOpen(second);
+			// clearInput detaches the old model before setInput starts. Hold the
+			// result after attaching the new model so a real user event can fire.
+			const gate = delayOpen(second, true);
 			const pending = service.next();
 			try {
 				await gate.reached.p;
 				if (takeover) {
+					assert.ok(editor.getModel());
+					const sources: string[] = [];
+					store.add(editor.onDidChangeCursorSelection(event => sources.push(event.source)));
 					editor.setPosition({ lineNumber: 1, column: 2 }, 'keyboard');
+					assert.ok(sources.includes('keyboard'), 'takeover emits a real keyboard selection event');
 				} else {
 					service.pause();
 				}
@@ -304,7 +316,7 @@ suite('Noesis walkthrough workbench service', () => {
 		function resolveTextEditor(input: IUntypedFileEditorInput): Promise<IFileEditorInput>;
 		async function resolveTextEditor(input: IUntypedEditorInput): Promise<EditorInput> {
 			await gate.pass();
-			return real.resolveTextEditor(input);
+			return store.add(await real.resolveTextEditor(input));
 		}
 		instantiation.stub(ITextEditorService, {
 			_serviceBrand: undefined,
