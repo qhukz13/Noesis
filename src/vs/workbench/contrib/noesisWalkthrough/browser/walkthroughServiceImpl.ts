@@ -246,6 +246,7 @@ export class WalkthroughService extends Disposable implements IWalkthroughServic
 	}
 
 	pause(): void {
+		this._candidate.clear();
 		this._navGeneration++;
 		this._session?.pause();
 	}
@@ -326,65 +327,78 @@ export class WalkthroughService extends Disposable implements IWalkthroughServic
 		}
 		const lease = this._candidate.value;
 		if (!lease || lease.step !== step || !lease.isUnchanged()) {
+			if (lease?.step === step) {
+				this._candidate.clear();
+			}
 			return changedAnchor();
 		}
-		const root = this._resolveRoot(step.primary.workspaceRootId);
-		if (!root) {
-			return unknownRootAnchor(step.primary.workspaceRootId);
-		}
-		const resource = joinPath(root.uri, ...step.primary.relativePath.split('/'));
-
-		// Input resolution can run arbitrary asynchronous work. Finish it before
-		// the guarded navigation commit. Typed inputs and an explicit existing
-		// group bypass the editor resolver and asynchronous group creation.
-		const input = await this._textEditorService.resolveTextEditor({ resource });
-		if (token.isCancellationRequested) {
-			throw new CancellationError();
-		}
-		if (!lease.isUnchanged()) {
-			return changedAnchor();
-		}
-		const group = this._editorGroupsService.activeGroup;
-		this._openingResource = resource;
-		this._revealing++;
-		let pane: IEditorPane | undefined;
 		try {
-			// Pinned: never replace (close) the user's preview tab. No selection
-			// option: opening must not change the selection.
-			pane = await this._editorService.openEditor(input, { pinned: true, preserveFocus: true, activation: EditorActivation.PRESERVE }, group.id);
+			const root = this._resolveRoot(step.primary.workspaceRootId);
+			if (!root) {
+				return unknownRootAnchor(step.primary.workspaceRootId);
+			}
+			const resource = joinPath(root.uri, ...step.primary.relativePath.split('/'));
+
+			// Input resolution can run arbitrary asynchronous work. Finish it before
+			// the guarded navigation commit. Typed inputs and an explicit existing
+			// group bypass the editor resolver and asynchronous group creation.
+			const input = await this._textEditorService.resolveTextEditor({ resource });
+			if (token.isCancellationRequested) {
+				throw new CancellationError();
+			}
+			if (!lease.isUnchanged()) {
+				return changedAnchor();
+			}
+			const group = this._editorGroupsService.activeGroup;
+			this._openingResource = resource;
+			this._revealing++;
+			let pane: IEditorPane | undefined;
+			try {
+				// Pinned: never replace (close) the user's preview tab. No selection
+				// option: opening must not change the selection.
+				pane = await this._editorService.openEditor(input, { pinned: true, preserveFocus: true, activation: EditorActivation.PRESERVE }, group.id);
+			} finally {
+				this._revealing--;
+				this._openingResource = undefined;
+			}
+			if (token.isCancellationRequested) {
+				throw new CancellationError();
+			}
+
+			const editor = getCodeEditor(pane?.getControl());
+			const model = editor?.getModel();
+			if (!editor || !model || !isEqual(model.uri, resource)) {
+				return { status: WalkthroughAnchorStatus.Unreadable, message: localize('noesisWalkthrough.notShown', "'{0}' could not be shown in a text editor.", step.primary.relativePath) };
+			}
+			// Edited while the editor was opening: never highlight unverified content.
+			if (this._candidate.value !== lease || lease.getModel(resource) !== model || !lease.isUnchanged()) {
+				return changedAnchor();
+			}
+
+			this._revealing++;
+			try {
+				// Reveal only: the selection is never set or changed.
+				editor.revealRangeInCenterIfOutsideViewport(toEditorRange(step.primary.range), ScrollType.Smooth);
+			} finally {
+				this._revealing--;
+			}
+
+			// The session checks this lease again immediately before publishing playing.
+			this._candidate.clearAndLeak();
+			this._lease.value = lease;
+			this._leaseListener.value = lease.onDidChangeContent(() => this._onCitedContentChanged(lease));
+			this._setRevealed({ editor, resource, step });
+			this._trackActiveSelection();
+			return OK;
 		} finally {
-			this._revealing--;
-			this._openingResource = undefined;
+			// A successful reveal transfers ownership to _lease. Every other exit
+			// (stale, cancellation, failed open) releases this verification's refs.
+			if (this._candidate.value === lease) {
+				this._candidate.clear();
+			} else if (this._lease.value !== lease) {
+				lease.dispose();
+			}
 		}
-		if (token.isCancellationRequested) {
-			throw new CancellationError();
-		}
-
-		const editor = getCodeEditor(pane?.getControl());
-		const model = editor?.getModel();
-		if (!editor || !model || !isEqual(model.uri, resource)) {
-			return { status: WalkthroughAnchorStatus.Unreadable, message: localize('noesisWalkthrough.notShown', "'{0}' could not be shown in a text editor.", step.primary.relativePath) };
-		}
-		// Edited while the editor was opening: never highlight unverified content.
-		if (this._candidate.value !== lease || lease.getModel(resource) !== model || !lease.isUnchanged()) {
-			return changedAnchor();
-		}
-
-		this._revealing++;
-		try {
-			// Reveal only: the selection is never set or changed.
-			editor.revealRangeInCenterIfOutsideViewport(toEditorRange(step.primary.range), ScrollType.Smooth);
-		} finally {
-			this._revealing--;
-		}
-
-		// The session checks this lease again immediately before publishing playing.
-		this._candidate.clearAndLeak();
-		this._lease.value = lease;
-		this._leaseListener.value = lease.onDidChangeContent(() => this._onCitedContentChanged(lease));
-		this._setRevealed({ editor, resource, step });
-		this._trackActiveSelection();
-		return OK;
 	}
 
 	//#endregion
@@ -448,6 +462,7 @@ export class WalkthroughService extends Disposable implements IWalkthroughServic
 
 	/** The user moved the selection or switched editors: they own navigation now. */
 	private _onUserNavigation(): void {
+		this._candidate.clear();
 		this._userTookOver = true;
 		this._navGeneration++;
 		// Pauses when playing; cancels any pending movement in every state.
@@ -468,6 +483,7 @@ export class WalkthroughService extends Disposable implements IWalkthroughServic
 			return;
 		}
 		if (!session.isVerified) {
+			this._candidate.clear();
 			// Only a shown, verified step needs its cited models observed.
 			this._lease.clear();
 			this._leaseListener.clear();

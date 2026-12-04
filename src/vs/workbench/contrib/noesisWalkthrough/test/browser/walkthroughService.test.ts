@@ -6,9 +6,11 @@
 import assert from 'assert';
 import { VSBuffer } from '../../../../../base/common/buffer.js';
 import { CancellationToken } from '../../../../../base/common/cancellation.js';
+import { Event } from '../../../../../base/common/event.js';
 import { DisposableStore } from '../../../../../base/common/lifecycle.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
+import { ICodeEditorWidgetOptions } from '../../../../../editor/browser/widget/codeEditor/codeEditorWidget.js';
 import { getCodeEditor } from '../../../../../editor/browser/editorBrowser.js';
 import { ITextModelService } from '../../../../../editor/common/services/resolverService.js';
 import { SyncDescriptor } from '../../../../../platform/instantiation/common/descriptors.js';
@@ -18,19 +20,26 @@ import { EditorPaneDescriptor, IEditorPaneRegistry } from '../../../../browser/e
 import { EditorExtensions, IEditorOpenContext, IFileEditorInput, IFileEditorInputOptions, IUntypedEditorInput, IUntypedFileEditorInput } from '../../../../common/editor.js';
 import { EditorInput } from '../../../../common/editor/editorInput.js';
 import { FileEditorInput } from '../../../files/browser/editors/fileEditorInput.js';
+import { TextFileEditor } from '../../../files/browser/editors/textFileEditor.js';
 import { EditorService } from '../../../../services/editor/browser/editorService.js';
 import { IEditorGroupsService } from '../../../../services/editor/common/editorGroupsService.js';
 import { IEditorService } from '../../../../services/editor/common/editorService.js';
 import { ITextEditorService } from '../../../../services/textfile/common/textEditorService.js';
+import { ITextFileService } from '../../../../services/textfile/common/textfiles.js';
 import { TestContextService } from '../../../../test/common/workbenchTestServices.js';
-import { createEditorPart, TestEditorPart, TestTextFileEditor, workbenchInstantiationService, workbenchTeardown } from '../../../../test/browser/workbenchTestServices.js';
+import { createEditorPart, TestEditorPart, workbenchInstantiationService, workbenchTeardown } from '../../../../test/browser/workbenchTestServices.js';
 import { WalkthroughService } from '../../browser/walkthroughServiceImpl.js';
 import { WalkthroughSessionState } from '../../common/walkthrough.js';
 import { WalkthroughAnchorStatus, WalkthroughPlanLimits, WalkthroughPlanIssueCode } from '../../common/walkthroughPlan.js';
 import { sourcePlan, sourceStep, TestGate, WalkthroughFiles } from '../common/walkthroughTestServices.js';
 
 /** Delay real editor setInput, without replacing the editor/group implementation. */
-class GatedTextFileEditor extends TestTextFileEditor {
+class GatedTextFileEditor extends TextFileEditor {
+	// Use a real view: TestCodeEditor deliberately disables restoreViewState.
+	protected override getCodeEditorWidgetOptions(): ICodeEditorWidgetOptions {
+		return { contributions: [] };
+	}
+
 	static nextOpen: { resource: URI; gate: TestGate } | undefined;
 	override async setInput(input: FileEditorInput, options: IFileEditorInputOptions | undefined, context: IEditorOpenContext, token: CancellationToken): Promise<void> {
 		const pending = GatedTextFileEditor.nextOpen;
@@ -44,6 +53,7 @@ class GatedTextFileEditor extends TestTextFileEditor {
 
 suite('Noesis walkthrough workbench service', () => {
 	const store = new DisposableStore();
+	const modelReferences = new DisposableStore();
 	let fixture: WalkthroughFiles;
 	let instantiation: ReturnType<typeof workbenchInstantiationService>;
 	let part: TestEditorPart;
@@ -78,13 +88,21 @@ suite('Noesis walkthrough workbench service', () => {
 
 	teardown(async () => {
 		GatedTextFileEditor.nextOpen = undefined;
+		await service.stop();
 		service.dispose();
+		const models = instantiation.invokeFunction(accessor => accessor.get(ITextFileService)).files.models;
+		const disposed = models.filter(model => !model.isDisposed()).map(model => Event.toPromise(model.onWillDispose));
+		// Release our references while the file/model services are still alive.
+		modelReferences.clear();
 		await workbenchTeardown(instantiation);
+		// Resolver reference disposal is asynchronous (and waits for dirty models
+		// to be reverted). Join it before disposing services or checking leaks.
+		await Promise.all(disposed);
 		store.clear();
 	});
 
 	async function model(resource: URI) {
-		return store.add(await instantiation.invokeFunction(accessor => accessor.get(ITextModelService)).createModelReference(resource)).object.textEditorModel;
+		return modelReferences.add(await instantiation.invokeFunction(accessor => accessor.get(ITextModelService)).createModelReference(resource)).object.textEditorModel;
 	}
 
 	function delayOpen(resource: URI): TestGate {
@@ -322,11 +340,14 @@ suite('Noesis walkthrough workbench service', () => {
 
 	test('pause cancels resume while verification is pending in the paused state', async () => {
 		const real = instantiation.invokeFunction(accessor => accessor.get(ITextModelService));
-		let gate: TestGate | undefined;
+		const gate = new TestGate();
+		let delayResolution = false;
 		instantiation.stub(ITextModelService, {
 			createModelReference: async (resource: URI) => {
 				const reference = await real.createModelReference(resource);
-				await gate?.pass();
+				if (delayResolution) {
+					await gate.pass();
+				}
 				return reference;
 			},
 		});
@@ -335,7 +356,7 @@ suite('Noesis walkthrough workbench service', () => {
 		await service.openPlan(plan, CancellationToken.None);
 		await service.start();
 		service.pause();
-		gate = new TestGate();
+		delayResolution = true;
 		const pending = service.resume();
 		await gate.reached.p;
 		service.pause();
