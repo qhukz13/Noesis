@@ -565,12 +565,17 @@ function attachConsole(p) {
 	});
 }
 
-async function shutdown(reason) {
+/**
+ * Graceful shutdown; every wait is bounded by `cutoff` (absolute ms timestamp, default
+ * FORCED_KILL_AT) so shutdown can never run past the run's absolute deadline.
+ */
+async function shutdown(reason, cutoff = FORCED_KILL_AT) {
 	if (shuttingDown) {
 		return;
 	}
 	shuttingDown = true;
 	const steps = [];
+	const left = max => Math.max(0, Math.min(max, remaining(cutoff)));
 	log(`shutdown (${reason})`);
 	if (opts['keep-open'] && app && !app.exitInfo && reason === 'done') {
 		log('--keep-open: leaving the app running; close its window (or press Ctrl+C) to finish.');
@@ -578,31 +583,41 @@ async function shutdown(reason) {
 		steps.push('waited for user to close the app');
 	}
 	if (app && !app.exitInfo && page && !page.isClosed()) {
-		try {
-			await withTimeout(runPlainCommand('workbench.action.closeWindow', /close window/i), 15_000, 'close window command');
-			steps.push('closeWindow command sent');
-		} catch (e) {
-			steps.push(`closeWindow failed: ${e.message.split('\n')[0]}`);
+		if (left(15_000) >= 1000) {
+			// Private cancellable context: if the command is abandoned on timeout it stops at its next UI helper.
+			const sd = { cancelled: false };
+			try {
+				await withTimeout(scenarioContext.run(sd, () => runPlainCommand('workbench.action.closeWindow', /close window/i)), left(15_000), 'close window command');
+				steps.push('closeWindow command sent');
+			} catch (e) {
+				steps.push(`closeWindow failed: ${e.message.split('\n')[0]}`);
+			} finally {
+				sd.cancelled = true;
+			}
+		} else {
+			steps.push('closeWindow skipped: no time left before the forced cleanup cutoff');
 		}
 	}
-	if (browser) {
-		await withTimeout(browser.close(), 5_000, 'CDP disconnect').catch(() => { });
+	if (browser && left(5_000) > 0) {
+		await withTimeout(browser.close(), left(5_000), 'CDP disconnect').catch(() => { });
 	}
 	if (app && !app.exitInfo) {
-		const ok = await Promise.race([app.exited.then(() => true), delay(15_000).then(() => false)]);
-		steps.push(ok ? 'app exited after closing the window' : 'app did not exit within 15s');
+		const wait = left(15_000);
+		const ok = await Promise.race([app.exited.then(() => true), sleep(wait).then(() => false)]);
+		steps.push(ok ? 'app exited after closing the window' : `app did not exit within ${Math.round(wait / 1000)}s`);
 	}
 	if (app) {
 		if (processGroupAlive(app.pgid)) {
 			killGroup(app.pgid, 'SIGTERM');
 			steps.push('SIGTERM process group');
-			for (let i = 0; i < 25 && processGroupAlive(app.pgid); i++) {
-				await delay(200);
+			const termEnd = Date.now() + left(5_000);
+			while (processGroupAlive(app.pgid) && Date.now() < termEnd) {
+				await sleep(200);
 			}
 			if (processGroupAlive(app.pgid)) {
 				killGroup(app.pgid, 'SIGKILL');
 				steps.push('SIGKILL process group');
-				await delay(500);
+				await sleep(500);
 			}
 		}
 		steps.push(processGroupAlive(app.pgid) ? 'WARNING: process group still alive' : 'process group gone');
@@ -636,7 +651,7 @@ async function probe() {
 		const surfaces = [...document.querySelectorAll('.' + hooks.surfaceClass)].filter(visible).map(el => ({
 			state: el.getAttribute(hooks.stateAttribute),
 			stepId: el.getAttribute(hooks.stepIdAttribute),
-			text: norm(el.innerText).slice(0, 3000),
+			text: norm(el.innerText).slice(0, 20000),
 			actions: [...el.querySelectorAll('[' + hooks.actionAttribute + ']')].filter(visible).map(b => b.getAttribute(hooks.actionAttribute)),
 		}));
 		const allHighlights = document.querySelectorAll('.' + hooks.highlightClass).length;
@@ -691,6 +706,7 @@ async function domSnippet() {
 
 let shotCounter = 0;
 async function screenshot(sc, label) {
+	throwIfCancelled();
 	if (!page || page.isClosed()) {
 		return undefined;
 	}
@@ -773,7 +789,7 @@ async function waitQuickInputClosed(timeout = 5000) {
 
 async function closeQuickInput() {
 	for (let i = 0; i < 3 && await quickInputRows() !== null; i++) {
-		await page.keyboard.press('Escape');
+		await ui.press('Escape');
 		await delay(200);
 	}
 }
@@ -798,19 +814,23 @@ async function settledRows(accept = rows => rows.length > 0, timeout = 6000) {
 }
 
 async function openPalette(value) {
+	throwIfCancelled();
 	await closeQuickInput();
-	await page.keyboard.press('F1');
+	await ui.press('F1');
 	try {
-		await page.waitForSelector(QI_INPUT, { state: 'visible', timeout: 5000 });
-	} catch {
-		await page.keyboard.press('Control+Shift+P');
-		await page.waitForSelector(QI_INPUT, { state: 'visible', timeout: 5000 });
+		await ui.waitForSelector(QI_INPUT, { state: 'visible', timeout: 5000 });
+	} catch (e) {
+		if (isCancelled(e)) {
+			throw e;
+		}
+		await ui.press('Control+Shift+P');
+		await ui.waitForSelector(QI_INPUT, { state: 'visible', timeout: 5000 });
 	}
-	await page.fill(QI_INPUT, value);
+	await ui.fill(QI_INPUT, value);
 }
 
 async function clickRow(row) {
-	await page.locator(`${QI} .monaco-list-row[data-index="${row.index}"]`).first().click({ timeout: 5000 });
+	await ui.clickLocator(page.locator(`${QI} .monaco-list-row[data-index="${row.index}"]`).first(), { timeout: 5000 });
 }
 
 /** Runs a Noesis walkthrough command through the palette; returns the label used. */
@@ -827,7 +847,7 @@ async function runWalkthroughCommand(key) {
 	let row = pickFrom(rows);
 	// 2) the word "Walkthrough", filtered by category and verb.
 	if (!row) {
-		await page.fill(QI_INPUT, '>Walkthrough');
+		await ui.fill(QI_INPUT, '>Walkthrough');
 		rows = await settledRows();
 		row = rows.find(matches);
 	}
@@ -863,7 +883,7 @@ async function act(sc, key, via = 'command') {
 	if (via === 'button') {
 		const btn = page.locator(`[${HOOKS.actionAttribute}="${key}"]:visible`).first();
 		if (await btn.count() > 0) {
-			await btn.click({ timeout: 5000 });
+			await ui.clickLocator(btn, { timeout: 5000 });
 			log(`  > clicked [${HOOKS.actionAttribute}="${key}"] button`);
 			return 'button';
 		}
@@ -893,7 +913,7 @@ async function openPlanViaPicker(sc, fileName, { checkBrowse = false } = {}) {
 	const find = rs => rs.find(r => r.text.includes(fileName) || r.aria.includes(fileName)) ?? rs.find(r => stemRe.test(r.text));
 	let row = find(rows);
 	if (!row) {
-		await page.fill(QI_INPUT, stem);
+		await ui.fill(QI_INPUT, stem);
 		rows = await settledRows();
 		row = find(rows);
 	}
@@ -908,9 +928,13 @@ async function openPlanViaPicker(sc, fileName, { checkBrowse = false } = {}) {
 }
 
 async function clearNotifications() {
+	throwIfCancelled();
 	try {
 		await runPlainCommand('notifications.clearAll', /clear all notifications/i);
 	} catch (e) {
+		if (isCancelled(e)) {
+			throw e;
+		}
 		log(`clear notifications failed: ${e.message.split('\n')[0]}`);
 	}
 }
@@ -921,8 +945,8 @@ async function resetUi(sc) {
 	let p = await probe();
 	if (p.surfaces.length > 0) {
 		sc?.note(`a walkthrough surface (state ${p.state}) was still visible; stopping it first`);
-		await runWalkthroughCommand('stop').catch(e => sc?.note(`stop during reset failed: ${e.message}`));
-		p = await waitFor('no walkthrough surface after reset', noSurface, 8000).catch(() => probe());
+		await runWalkthroughCommand('stop').catch(unlessCancelled(e => sc?.note(`stop during reset failed: ${e.message}`)));
+		p = await waitFor('no walkthrough surface after reset', noSurface, 8000).catch(unlessCancelled(() => probe()));
 	}
 	if (p.notifications.length) {
 		await clearNotifications();
@@ -955,7 +979,7 @@ async function dismissFirstRunNoise() {
 		} else {
 			clean = 0;
 			if (!found.clicked.length) {
-				await page.keyboard.press('Escape');
+				await ui.press('Escape');
 			}
 		}
 		await delay(400);
@@ -998,7 +1022,9 @@ function claimShown(p, claim) {
 	}
 	const hay = normText(p.surfaceText);
 	const needle = normText(claim);
-	return hay.includes(needle) || hay.includes(needle.slice(0, 80));
+	// The complete normalized (lower-cased, markdown punctuation stripped, whitespace-collapsed) first claim
+	// must appear in the surface text; no prefix fallback.
+	return needle.length === 0 ? false : hay.includes(needle);
 }
 
 /** Asserts the full "playing at step" contract. */
@@ -1006,6 +1032,9 @@ async function expectPlayingStep(sc, step, label) {
 	const p = await waitFor(`${label}: surface data-state=playing with data-step-id=${step.id}, highlight rendered`,
 		q => surfaceState('playing')(q) && q.stepId === step.id && q.activeEditorHighlights > 0, STATE_TIMEOUT)
 		.catch(async e => {
+			if (isCancelled(e)) {
+				throw e;
+			}
 			const q = e.probe ?? await probe();
 			sc.check(`${label}: data-state`, surfaceState('playing')(q), 'playing', q.surfaces.map(s => s.state));
 			sc.check(`${label}: data-step-id`, q.stepId === step.id, step.id, q.stepId);
@@ -1074,9 +1103,9 @@ const ctx = {
 
 async function scenario1(sc) {
 	await resetUi(sc);
-	await page.keyboard.press('Control+P');
-	await page.waitForSelector(QI_INPUT, { state: 'visible', timeout: 5000 });
-	await page.fill(QI_INPUT, 'README.md');
+	await ui.press('Control+P');
+	await ui.waitForSelector(QI_INPUT, { state: 'visible', timeout: 5000 });
+	await ui.fill(QI_INPUT, 'README.md');
 	const rows = await settledRows(r => r.some(x => /README\.md/.test(x.text + x.aria)), 15_000);
 	const row = rows.find(r => /^README\.md\b/.test(r.aria) || /^README\.md\b/.test(r.text)) ?? rows.find(r => /README\.md/.test(r.text + r.aria));
 	sc.expect('quick open lists README.md', !!row, 'a row for README.md', rows.map(r => r.text));
@@ -1084,7 +1113,7 @@ async function scenario1(sc) {
 	await waitQuickInputClosed();
 	const p = await waitFor('README.md is the active tab', q => q.activeTab === 'README.md');
 	// Pin it so a later preview editor cannot replace it.
-	await runPlainCommand('workbench.action.keepEditor', /keep editor/i).catch(e => sc.note(`keepEditor failed: ${e.message}`));
+	await runPlainCommand('workbench.action.keepEditor', /keep editor/i).catch(unlessCancelled(e => sc.note(`keepEditor failed: ${e.message}`)));
 	const q = await probe();
 	ctx.readmeTab = p.activeTab;
 	sc.check('active tab remembered', q.activeTab === 'README.md', 'README.md', q.activeTab);
@@ -1164,6 +1193,163 @@ async function scenario4(sc) {
 	await expectPlayingStep(sc, last, `previous from completed -> ${last.id}`);
 }
 
+/**
+ * Reads the editor cursor from the DOM: the status bar "Ln X, Col Y" item (ln/col/text) and the
+ * `.cursor` element geometry inside the active editor (rect). Either source may be null.
+ */
+async function readCursor() {
+	throwIfCancelled();
+	return page.evaluate(() => {
+		let ln = null;
+		let col = null;
+		let text = null;
+		for (const it of document.querySelectorAll('.statusbar-item')) {
+			if (!it.getClientRects().length) {
+				continue;
+			}
+			const t = `${it.innerText || ''} ${it.getAttribute('aria-label') || ''}`.replace(/\s+/g, ' ').trim();
+			const m = /\bLn\s+(\d+),\s*Col\s+(\d+)/.exec(t);
+			if (m) {
+				ln = Number(m[1]);
+				col = Number(m[2]);
+				text = m[0];
+				break;
+			}
+		}
+		const group = document.querySelector('.part.editor .editor-group-container.active');
+		const ed = group && [...group.querySelectorAll('.editor-container .monaco-editor')].find(e => e.getClientRects().length);
+		let rect = null;
+		const cur = ed && [...ed.querySelectorAll('.cursors-layer .cursor')].find(c => c.getClientRects().length);
+		if (cur) {
+			const r = cur.getBoundingClientRect();
+			rect = { top: r.top, bottom: r.bottom, left: r.left };
+		}
+		return { ln, col, text, rect };
+	});
+}
+
+const sameCursor = (a, b) => {
+	if (a.ln !== null && b.ln !== null) {
+		return a.ln === b.ln && a.col === b.col;
+	}
+	if (a.rect && b.rect) {
+		return Math.abs(a.rect.top - b.rect.top) < 1 && Math.abs(a.rect.left - b.rect.left) < 1;
+	}
+	return true; // cannot tell: treated as "did not move", so the assertion fails rather than passing blindly
+};
+
+/** Polls until the cursor differs from `before` (status bar Ln/Col, else cursor geometry). */
+async function waitForCursorMove(before, timeout = 5000) {
+	const deadline = Date.now() + timeout;
+	let after = before;
+	for (; ;) {
+		after = await readCursor();
+		if (!sameCursor(before, after)) {
+			return { moved: true, after };
+		}
+		if (Date.now() > deadline) {
+			return { moved: false, after };
+		}
+		await delay(150);
+	}
+}
+
+/**
+ * Chooses where a user click changes the selection: a visible source line outside the highlight whose
+ * line number differs from the cursor line (and whose box does not contain the cursor), clicked a few
+ * characters right of its first non-whitespace text; the point must be the editor's own topmost
+ * element (not under the explanation surface). Falls back to an empty/whitespace-only line if no
+ * line with text qualifies.
+ */
+async function pickClickTarget(cursor) {
+	throwIfCancelled();
+	return page.evaluate(({ hooks, cursor }) => {
+		const group = document.querySelector('.part.editor .editor-group-container.active');
+		const ed = group && [...group.querySelectorAll('.editor-container .monaco-editor')].find(e => e.getClientRects().length);
+		if (!ed) {
+			return { error: 'no visible editor in the active group' };
+		}
+		const rect = e => e.getBoundingClientRect();
+		const edRect = rect(ed);
+		const hls = [...ed.querySelectorAll('.' + hooks.highlightClass)].map(rect).filter(r => r.height > 0);
+		const top = hls.length ? Math.min(...hls.map(r => r.top)) : -1;
+		const bottom = hls.length ? Math.max(...hls.map(r => r.bottom)) : -1;
+		// Gutter line numbers, keyed by the shared absolute `top` style of margin rows and view lines.
+		const numbers = new Map();
+		for (const row of ed.querySelectorAll('.margin-view-overlays > div')) {
+			const label = row.querySelector('.line-numbers');
+			const t = label && (label.textContent || '').trim();
+			if (t && /^\d+$/.test(t)) {
+				numbers.set(row.style.top, Number(t));
+			}
+		}
+		const cursorY = cursor.rect ? (cursor.rect.top + cursor.rect.bottom) / 2 : null;
+		const viewLines = [...ed.querySelectorAll('.view-lines .view-line')].filter(el => { const r = rect(el); return r.height > 0 && r.width > 0; });
+		const cands = [];
+		let considered = 0;
+		for (const el of viewLines) {
+			const r = rect(el);
+			if (!(r.bottom < top - 2 || r.top > bottom + 2) || r.top < edRect.top || r.bottom > edRect.bottom) {
+				continue; // inside the highlight, or not fully visible
+			}
+			const line = numbers.has(el.style.top) ? numbers.get(el.style.top) : null;
+			if (cursor.ln !== null && line !== null && line === cursor.ln) {
+				continue; // the cursor's own line
+			}
+			if (cursorY !== null && cursorY >= r.top && cursorY <= r.bottom) {
+				continue;
+			}
+			considered++;
+			// Text nodes of the line and their offsets.
+			const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+			const nodes = [];
+			let text = '';
+			for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+				nodes.push({ n, start: text.length });
+				text += n.nodeValue;
+			}
+			const first = text.search(/\S/);
+			let x = null;
+			let col = 1;
+			if (first >= 0) {
+				let k = -1;
+				for (const off of [first + 3, first + 2, first + 1, first]) {
+					if (off < text.length && /\S/.test(text[off])) {
+						k = off;
+						break;
+					}
+				}
+				const hit = nodes.find(h => k >= h.start && k < h.start + h.n.nodeValue.length);
+				if (hit) {
+					const range = document.createRange();
+					range.setStart(hit.n, k - hit.start);
+					range.setEnd(hit.n, k - hit.start + 1);
+					const cr = range.getBoundingClientRect();
+					if (cr.width > 0) {
+						x = cr.left + cr.width / 2;
+						col = k + 1;
+					}
+				}
+			}
+			const empty = x === null;
+			if (empty) {
+				x = r.left + 3;
+			}
+			const y = r.top + r.height / 2;
+			const el2 = document.elementFromPoint(x, y);
+			if (!el2 || !ed.contains(el2) || el2.closest('.' + hooks.surfaceClass)) {
+				continue; // covered by the explanation surface or another overlay
+			}
+			cands.push({ x, y, line, col, empty, sample: text.slice(0, 60), distance: Math.abs(r.top - top), colDiffers: cursor.col === null || col !== cursor.col });
+		}
+		if (!cands.length) {
+			return { error: 'no visible, unobscured line outside the highlight and away from the cursor', viewLines: viewLines.length, considered, highlightTop: top, highlightBottom: bottom, cursor };
+		}
+		cands.sort((a, b) => (a.empty - b.empty) || (b.colDiffers - a.colDiffers) || (b.distance - a.distance));
+		return cands[0];
+	}, { hooks: HOOKS, cursor });
+}
+
 async function scenario5(sc) {
 	const info = ctx.orderFlow;
 	const p0 = await probe();
@@ -1180,33 +1366,18 @@ async function scenario5(sc) {
 	const step = info.steps.find(s => s.id === stepId) ?? info.steps[0];
 	await expectPlayingStep(sc, step, `resume -> ${step.id}`);
 
-	// User selection at a different line pauses.
-	const target = await page.evaluate(hooks => {
-		const group = document.querySelector('.part.editor .editor-group-container.active');
-		const ed = group && [...group.querySelectorAll('.editor-container .monaco-editor')].find(e => e.getClientRects().length);
-		if (!ed) {
-			return { error: 'no visible editor in the active group' };
-		}
-		const rect = e => e.getBoundingClientRect();
-		const lines = [...ed.querySelectorAll('.view-lines .view-line')].map(rect).filter(r => r.height > 0 && r.width > 0);
-		const hls = [...ed.querySelectorAll('.' + hooks.highlightClass)].map(rect).filter(r => r.height > 0);
-		const surf = [...document.querySelectorAll('.' + hooks.surfaceClass)].map(rect).filter(r => r.height > 0);
-		const edRect = rect(ed);
-		const top = hls.length ? Math.min(...hls.map(r => r.top)) : -1;
-		const bottom = hls.length ? Math.max(...hls.map(r => r.bottom)) : -1;
-		const overlaps = (r, s) => !(r.right < s.left || r.left > s.right || r.bottom < s.top || r.top > s.bottom);
-		const cands = lines.filter(r => (r.bottom < top - 2 || r.top > bottom + 2) && r.top >= edRect.top && r.bottom <= edRect.bottom)
-			.map(r => ({ r, pt: { left: r.left, right: Math.min(r.right, r.left + 40), top: r.top, bottom: r.bottom } }))
-			.filter(c => !surf.some(s => overlaps(c.pt, s)));
-		if (!cands.length) {
-			return { error: 'no visible line outside the highlighted range', lines: lines.length, highlightTop: top, highlightBottom: bottom };
-		}
-		cands.sort((a, b) => Math.abs(b.r.top - top) - Math.abs(a.r.top - top));
-		const c = cands[0].r;
-		return { x: c.left + 3, y: c.top + c.height / 2, highlightTop: top };
-	}, HOOKS);
-	sc.expect('found a source line outside the highlight to click', !target.error, 'a clickable line', target);
-	await page.mouse.click(target.x, target.y);
+	// User selection at a different line pauses. The walkthrough service never moves the
+	// selection, so the editor cursor keeps its position (typically Ln 1, Col 1): the click
+	// must land on a different line, and the cursor must be seen to move before asserting paused.
+	const cursorBefore = await readCursor();
+	sc.note(`cursor before the user click: ${short(cursorBefore, 300)}`);
+	const target = await pickClickTarget(cursorBefore);
+	sc.expect('found a source line outside the highlight and away from the cursor to click', !target.error, 'a clickable line', target);
+	sc.note(`clicking ${target.empty ? 'empty line' : 'text'} at line ${target.line ?? '?'}, col ${target.col ?? '?'} (x=${Math.round(target.x)}, y=${Math.round(target.y)}): ${short(target.sample, 60)}`);
+	await ui.click(target.x, target.y);
+	const moved = await waitForCursorMove(cursorBefore);
+	sc.expect('the click moved the editor cursor (Ln/Col changed)', moved.moved, { differentFrom: cursorBefore.text ?? cursorBefore.rect }, { before: cursorBefore, after: moved.after });
+	sc.note(`cursor after the user click: ${short(moved.after, 300)}`);
 	const p = await waitFor('data-state=paused after a user click in the source', surfaceState('paused'));
 	sc.check('user selection at another line -> paused', true);
 	sc.check('pausing does not change the step', p.stepId === step.id, step.id, p.stepId);
@@ -1236,9 +1407,9 @@ async function scenario6(sc) {
 
 	// Part B: restoration when the user has not taken navigation over.
 	await resetUi(sc);
-	await page.keyboard.press('Control+P');
-	await page.waitForSelector(QI_INPUT, { state: 'visible', timeout: 5000 });
-	await page.fill(QI_INPUT, 'README.md');
+	await ui.press('Control+P');
+	await ui.waitForSelector(QI_INPUT, { state: 'visible', timeout: 5000 });
+	await ui.fill(QI_INPUT, 'README.md');
 	const rows = await settledRows(r => r.some(x => /README\.md/.test(x.text + x.aria)), 15_000);
 	const row = rows.find(r => /README\.md/.test(r.text + r.aria));
 	sc.expect('quick open lists README.md', !!row, 'README.md row', rows.map(r => r.text));
@@ -1255,7 +1426,7 @@ async function scenario6(sc) {
 	await act(sc, 'stop', 'button');
 	await waitFor('no surface after Stop', noSurface);
 	const r = await waitFor(`active tab restored to ${ctx.readmeTab ?? 'README.md'}`, q => q.activeTab === (ctx.readmeTab ?? 'README.md'), 6000)
-		.catch(e => { sc.check('Stop restores the tab active at Start (README.md)', false, 'README.md', e.probe?.activeTab); return e.probe; });
+		.catch(unlessCancelled(e => { sc.check('Stop restores the tab active at Start (README.md)', false, 'README.md', e.probe?.activeTab); return e.probe; }));
 	if (r) {
 		sc.check('Stop restores the tab active at Start (README.md)', r.activeTab === 'README.md', 'README.md', r.activeTab);
 		sc.check(`no .${HOOKS.highlightClass} anywhere after Stop`, r.allHighlights === 0, 0, r.allHighlights);
@@ -1334,6 +1505,9 @@ async function scenario8(sc) {
 			void p;
 			await screenshot(sc, `${file}-notification`);
 		} catch (e) {
+			if (isCancelled(e)) {
+				throw e; // cancellation is terminal; never continue with the next invalid plan
+			}
 			// Record and continue with the next invalid plan.
 			sc.check(`${file}: completed without error`, false, 'no error', e.message);
 			await screenshot(sc, `${file}-FAIL`);
@@ -1350,7 +1524,7 @@ async function scenario9(sc) {
 	await expectPlayingStep(sc, step, `entry ${step.id}`);
 	await runPlainCommand('workbench.action.focusActiveEditorGroup', /focus active editor group/i);
 	await delay(200);
-	await page.keyboard.type('x');
+	await ui.type('x');
 	const edited = await waitFor('data-state=stale after typing in the cited document', surfaceState('stale'))
 		.catch(async e => { await screenshot(sc, 'edit-not-stale'); throw e; });
 	await delay(300);
@@ -1362,8 +1536,8 @@ async function scenario9(sc) {
 	await screenshot(sc, 'stale-after-edit');
 	await runPlainCommand('workbench.action.focusActiveEditorGroup', /focus active editor group/i);
 	await delay(200);
-	await page.keyboard.press('Control+Z');
-	const undone = await waitFor('active tab no longer dirty after undo', x => !x.activeTabDirty, 5000).catch(e => e.probe);
+	await ui.press('Control+Z');
+	const undone = await waitFor('active tab no longer dirty after undo', x => !x.activeTabDirty, 5000).catch(unlessCancelled(e => e.probe));
 	sc.check('undo restores the saved content (tab not dirty)', undone && !undone.activeTabDirty, 'not dirty', compactProbe(undone)?.tabs);
 	await delay(500);
 	const u = await probe();
@@ -1415,30 +1589,48 @@ const SCENARIOS = [
 	[9, 'Edit while playing -> stale; undo + resume -> playing', scenario9],
 ];
 
-async function runScenario(id, name, fn) {
+let activeRun; // promise of the scenario currently executing (see settleActive)
+let unsettledScenario; // id of a cancelled scenario that did not stop within SETTLE_GRACE
+const TIMED_OUT = Symbol('timed out');
+
+/**
+ * Runs one scenario. `deadline` is the latest absolute time the scenario may still be driving the UI.
+ * On timeout the scenario is cancelled (terminal: every UI helper throws) and this function does not
+ * return until it has actually settled (bounded by SETTLE_GRACE), so the next scenario or the
+ * shutdown never runs concurrently with it.
+ */
+async function runScenario(id, name, fn, deadline = SCENARIO_CUTOFF - SETTLE_GRACE) {
 	const sc = new Scenario(id, name);
 	report.scenarios.push(sc.data);
 	log(`\n=== Scenario ${id}: ${name}`);
 	const t0 = Date.now();
 	current = sc;
+	const budget = Math.max(1000, Math.min(SCENARIO_TIMEOUT, remaining(deadline)));
+	const run = scenarioContext.run(sc, async () => fn(sc));
+	const settled = run.then(() => true, () => true); // never rejects
 	let timer;
+	const timeout = new Promise(resolve => { timer = setTimeout(() => resolve(TIMED_OUT), budget); });
 	try {
-		await Promise.race([
-			scenarioContext.run(sc, async () => fn(sc)),
-			new Promise((_, reject) => {
-				timer = setTimeout(() => {
-					sc.cancelled = true;
-					reject(new ScenarioFailure(`scenario exceeded ${SCENARIO_TIMEOUT / 1000}s`));
-				}, SCENARIO_TIMEOUT);
-			}),
-		]);
+		if (await Promise.race([run, timeout]) === TIMED_OUT) {
+			sc.cancelled = true;
+			throw new ScenarioFailure(`scenario exceeded its time budget of ${Math.round(budget / 1000)}s`);
+		}
 	} catch (e) {
-		sc.data.error = e instanceof ScenarioFailure ? e.message : String(e?.stack ?? e);
+		sc.data.error = (e instanceof ScenarioFailure || isCancelled(e)) ? e.message : String(e?.stack ?? e);
 		log(`[S${id}] ERROR ${sc.data.error}`);
 	} finally {
 		clearTimeout(timer);
 	}
-	if (sc.failed && id !== 10 && page && !page.isClosed()) {
+	let stopped = true;
+	if (sc.cancelled) {
+		stopped = await Promise.race([settled, sleep(SETTLE_GRACE).then(() => false)]);
+		if (!stopped) {
+			unsettledScenario = id;
+			sc.data.error += `; the cancelled scenario did not stop within ${SETTLE_GRACE / 1000}s`;
+			log(`[S${id}] ERROR cancelled scenario did not settle within ${SETTLE_GRACE / 1000}s`);
+		}
+	}
+	if (sc.failed && id !== 10 && !exiting && page && !page.isClosed()) {
 		sc.data.diagnostics = { ui: compactProbe(await probe().catch(() => undefined)), dom: await domSnippet() };
 		await screenshot(sc, 'FAIL');
 		log(`[S${id}] diagnostics: ${short(sc.data.diagnostics, 3000)}`);
@@ -1448,9 +1640,20 @@ async function runScenario(id, name, fn) {
 	sc.data.durationMs = Date.now() - t0;
 	log(`=== Scenario ${id}: ${sc.data.status.toUpperCase()} (${(sc.data.durationMs / 1000).toFixed(1)}s)`);
 	writeReport();
-	// Best effort: leave the UI usable for the next scenario.
-	if (sc.failed && page && !page.isClosed()) {
+	// Best effort: leave the UI usable for the next scenario (only once the scenario has stopped).
+	if (sc.failed && stopped && !exiting && page && !page.isClosed()) {
 		await closeQuickInput().catch(() => { });
+	}
+}
+
+/** Waits (at most `ms`) for the scenario in flight to finish; used before shutdown touches the page. */
+async function settleActive(ms) {
+	if (!activeRun || ms <= 0) {
+		return;
+	}
+	const ok = await Promise.race([activeRun.then(() => true, () => true), sleep(ms).then(() => false)]);
+	if (!ok) {
+		log(`warning: the active scenario had not finished ${Math.round(ms / 1000)}s after cancellation`);
 	}
 }
 
@@ -1472,7 +1675,7 @@ async function runIntegrity() {
 		return;
 	}
 	if (ctx.workspace && ctx.hashesBefore) {
-		await runScenario(10, INTEGRITY_NAME, scenario10);
+		await runScenario(10, INTEGRITY_NAME, scenario10, HARD_DEADLINE - 3000);
 	} else {
 		report.scenarios.push({ id: 10, name: INTEGRITY_NAME, status: 'fail', durationMs: 0, checks: [], notes: [], screenshots: [], error: 'not run: the workspace was never created/hashed' });
 	}
@@ -1529,11 +1732,11 @@ async function forceKill() {
 	}
 	log('process group still alive; SIGTERM then SIGKILL');
 	killGroup(app.pgid, 'SIGTERM');
-	for (let i = 0; i < 15 && processGroupAlive(app.pgid); i++) {
-		await delay(200);
+	for (let i = 0; i < 5 && processGroupAlive(app.pgid); i++) {
+		await sleep(200);
 	}
 	killGroup(app.pgid, 'SIGKILL');
-	await delay(300);
+	await sleep(300);
 }
 
 let exiting = false;
@@ -1547,8 +1750,10 @@ async function emergencyExit(reason, code) {
 	if (current) {
 		current.cancelled = true;
 	}
+	// Let the scenario in flight stop driving the UI before shutdown touches the page.
+	await settleActive(Math.min(SETTLE_GRACE, remaining(FORCED_KILL_AT) - 5000));
 	markNotRun(reason);
-	await withTimeout(shutdown(reason), 40_000, 'shutdown').catch(e => log(`shutdown error: ${e.message}`));
+	await withTimeout(shutdown(reason, FORCED_KILL_AT), Math.max(1000, remaining(FORCED_KILL_AT) + 1000), 'shutdown').catch(e => log(`shutdown error: ${e.message}`));
 	// shutdown() is a no-op if it was already running (e.g. waiting under --keep-open).
 	await forceKill();
 	await runIntegrity().catch(e => log(`integrity check error: ${e.message}`));
@@ -1565,8 +1770,21 @@ process.on('unhandledRejection', e => {
 	report.unhandledRejections.push(msg);
 	log(`unhandled rejection (ignored): ${msg}`);
 });
-const watchdog = setTimeout(() => { void emergencyExit(`global timeout ${GLOBAL_TIMEOUT / 1000}s exceeded`, 1); }, GLOBAL_TIMEOUT);
+// Watchdog: scenarios must be over by SCENARIO_CUTOFF; if not, cancel and shut down in the time that is left.
+const watchdog = setTimeout(() => { void emergencyExit(`run deadline: scenarios not finished ${Math.round((SCENARIO_CUTOFF - T0) / 1000)}s after start`, 1); }, Math.max(0, remaining(SCENARIO_CUTOFF)));
 watchdog.unref();
+// Hard stop: if graceful handling has not finished 3 s before HARD_DEADLINE, kill the app, write the report and exit.
+const hardStop = setTimeout(() => {
+	log(`hard deadline: forcing exit ${Math.round(remaining(HARD_DEADLINE) / 1000)}s before the ${Math.round((HARD_DEADLINE - T0) / 1000)}s limit`);
+	if (app) {
+		killGroup(app.pgid, 'SIGKILL');
+	}
+	report.harnessErrors.push('hard deadline reached; forced exit');
+	markNotRun('hard deadline reached');
+	finish();
+	process.exit(1);
+}, Math.max(0, remaining(HARD_DEADLINE - 3000)));
+hardStop.unref();
 
 async function main() {
 	log(`repo: ${REPO}`);
@@ -1603,7 +1821,18 @@ async function main() {
 		if (!app || app.exitInfo) {
 			throw new Error(`the app exited unexpectedly before scenario ${id}. launch.log tail:\n${readTail(report.launch.log)}`);
 		}
-		await runScenario(id, name, fn);
+		if (remaining(SCENARIO_CUTOFF) - SETTLE_GRACE < MIN_SCENARIO_BUDGET) {
+			const why = `run deadline: only ${Math.max(0, Math.round(remaining(SCENARIO_CUTOFF) / 1000))}s left for scenarios before scenario ${id}`;
+			log(why);
+			report.harnessErrors.push(why);
+			markNotRun(why);
+			return;
+		}
+		activeRun = runScenario(id, name, fn);
+		await activeRun;
+		if (unsettledScenario !== undefined) {
+			throw new Error(`scenario ${unsettledScenario} was cancelled but did not stop; aborting the run so nothing keeps driving the UI`);
+		}
 	}
 }
 
@@ -1622,13 +1851,15 @@ try {
 if (!exiting) {
 	if (opts['keep-open']) {
 		clearTimeout(watchdog); // the user decides when the app closes
+		clearTimeout(hardStop);
 	}
-	await withTimeout(shutdown('done'), opts['keep-open'] ? 2 ** 31 - 1 : 45_000, 'shutdown').catch(e => log(`shutdown error: ${e.message}`));
+	await withTimeout(shutdown('done', opts['keep-open'] ? Infinity : FORCED_KILL_AT), opts['keep-open'] ? 2 ** 31 - 1 : Math.max(1000, remaining(FORCED_KILL_AT) + 1000), 'shutdown').catch(e => log(`shutdown error: ${e.message}`));
 	await forceKill();
 	await runIntegrity();
 	exitCode = finish();
 	cleanupTemp();
 	clearTimeout(watchdog);
+	clearTimeout(hardStop);
 	harnessLog.end();
 	process.exit(exitCode);
 }
