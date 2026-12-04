@@ -4,10 +4,11 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
+import { DeferredPromise } from '../../../../../base/common/async.js';
 import { VSBuffer } from '../../../../../base/common/buffer.js';
 import { CancellationToken } from '../../../../../base/common/cancellation.js';
 import { Event } from '../../../../../base/common/event.js';
-import { DisposableStore } from '../../../../../base/common/lifecycle.js';
+import { combinedDisposable, DisposableStore, toDisposable } from '../../../../../base/common/lifecycle.js';
 import { hasKey } from '../../../../../base/common/types.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../base/test/common/utils.js';
@@ -25,7 +26,7 @@ import { EditorInput } from '../../../../common/editor/editorInput.js';
 import { FileEditorInput } from '../../../files/browser/editors/fileEditorInput.js';
 import { TextFileEditor } from '../../../files/browser/editors/textFileEditor.js';
 import { EditorService } from '../../../../services/editor/browser/editorService.js';
-import { IEditorGroupsService } from '../../../../services/editor/common/editorGroupsService.js';
+import { GroupDirection, IEditorGroupsService } from '../../../../services/editor/common/editorGroupsService.js';
 import { IEditorService } from '../../../../services/editor/common/editorService.js';
 import { ITextEditorService } from '../../../../services/textfile/common/textEditorService.js';
 import { ITextFileService } from '../../../../services/textfile/common/textfiles.js';
@@ -171,6 +172,71 @@ suite('Noesis walkthrough workbench service', () => {
 		assert.strictEqual(editors.activeEditor, input);
 		assert.deepStrictEqual(getCodeEditor(editors.activeTextEditorControl)?.getSelection(), selection);
 		assert.strictEqual(part.activeGroup.count, 3);
+	});
+
+	for (const source of ['keyboard', 'mouse']) {
+		test(`selection source ${source} pauses after starting with no open editor`, async () => {
+			await part.activeGroup.closeAllEditors();
+			assert.strictEqual(editors.activeEditor, undefined);
+			await service.start();
+			assert.strictEqual(service.view?.state, WalkthroughSessionState.Playing);
+			const editor = service.editor;
+			assert.ok(editor);
+			editor.setPosition({ lineNumber: 1, column: 2 }, source);
+			assert.strictEqual(service.view?.state, WalkthroughSessionState.Paused);
+		});
+	}
+
+	test('reuses a step tab in another group and restores the original group', async () => {
+		const originalGroup = part.activeGroup;
+		const otherGroup = part.addGroup(originalGroup, GroupDirection.RIGHT);
+		await editors.openEditor({ resource: first, options: { pinned: true } }, otherGroup.id);
+		part.activateGroup(originalGroup);
+		await service.start();
+		assert.strictEqual(service.view?.state, WalkthroughSessionState.Playing);
+		assert.strictEqual(part.activeGroup, otherGroup);
+		assert.strictEqual(editors.findEditors(first).length, 1);
+		await service.stop();
+		assert.strictEqual(part.activeGroup, originalGroup);
+		assert.strictEqual(editors.activeEditor?.resource?.toString(), original.toString());
+	});
+
+	test('successful diagnostic re-verification releases its model references', async () => {
+		const real = instantiation.invokeFunction(accessor => accessor.get(ITextModelService));
+		const released = new DeferredPromise<void>();
+		let diagnostic = false;
+		let liveReferences = 0;
+		instantiation.stub(ITextModelService, {
+			createModelReference: async (resource: URI) => {
+				const reference = await real.createModelReference(resource);
+				const isDiagnostic = diagnostic;
+				liveReferences++;
+				return Object.assign(combinedDisposable(reference, toDisposable(() => {
+					liveReferences--;
+					if (isDiagnostic) {
+						released.complete();
+					}
+				})), { object: reference.object });
+			},
+		});
+		service.dispose();
+		service = store.add(instantiation.createInstance(WalkthroughService));
+		// Count only verifier leases; editor inputs keep their normal resolver.
+		instantiation.stub(ITextModelService, real);
+		await service.openPlan(plan, CancellationToken.None);
+		await service.start();
+		assert.strictEqual(liveReferences, 1);
+		const text = service.editor!.getModel()!;
+		const snapshot = text.getValue();
+		diagnostic = true;
+		text.setValue('edited');
+		// Restore before the asynchronous verification reads the model: its
+		// hash matches, but the session must remain stale and retain no lease.
+		text.setValue(snapshot);
+		await released.p;
+		assert.strictEqual(liveReferences, 0);
+		assert.strictEqual(service.view?.state, WalkthroughSessionState.Stale);
+		assert.strictEqual(service.editor, undefined);
 	});
 
 	test('revealing a step never sets its selection', async () => {

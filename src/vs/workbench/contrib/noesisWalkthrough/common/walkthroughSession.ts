@@ -27,9 +27,10 @@ import { IWalkthroughPlan, IWalkthroughStep, WalkthroughAnchorStatus } from './w
 export interface IWalkthroughSessionHost {
 	/**
 	 * Verifies every reference of the step (primary, related, evidence). The
-	 * first failing status wins. Must not navigate.
+	 * first failing status wins. Must not navigate. When retainForReveal is false,
+	 * release verification resources immediately (diagnostic re-check only).
 	 */
-	verifyStep(step: IWalkthroughStep, token: CancellationToken): Promise<IWalkthroughAnchorView>;
+	verifyStep(step: IWalkthroughStep, token: CancellationToken, retainForReveal?: boolean): Promise<IWalkthroughAnchorView>;
 
 	/**
 	 * Opens and reveals an already verified step. Returns `ok`, or the reason
@@ -182,7 +183,7 @@ export class WalkthroughSession extends Disposable {
 		const { epoch, token } = this._beginAction();
 		this._set(WalkthroughSessionState.Stale, this._stepIndex, { status: WalkthroughAnchorStatus.HashMismatch, message: localize('noesisWalkthrough.citedDocumentEdited', "A cited document was edited during the walkthrough.") });
 		const step = this.steps[this._stepIndex];
-		const anchor = await this._call(() => this._host.verifyStep(step, token));
+		const anchor = await this._call(() => this._host.verifyStep(step, token, false));
 		if (!anchor || epoch !== this._epoch || anchor.status === WalkthroughAnchorStatus.Ok) {
 			// Edited back to the snapshot content: still stale until the user resumes or moves.
 			return;

@@ -102,11 +102,13 @@ export class WalkthroughService extends Disposable implements IWalkthroughServic
 	private _editor: ICodeEditor | undefined;
 
 	private _captured: ICapturedEditorState | undefined;
+	/** Navigation may be owned even when there was no editor to capture. */
+	private _started = false;
 	/** Set by a user-initiated selection change or editor switch; reset only at start. */
 	private _userTookOver = false;
 
 	private readonly _host: IWalkthroughSessionHost = {
-		verifyStep: (step, token) => this._verifyStep(step, token),
+		verifyStep: (step, token, retainForReveal) => this._verifyStep(step, token, retainForReveal),
 		revealStep: (step, token) => this._revealStep(step, token),
 		checkStep: step => this._lease.value?.step === step && this._lease.value.isUnchanged() ? OK : changedAnchor(),
 	};
@@ -138,6 +140,7 @@ export class WalkthroughService extends Disposable implements IWalkthroughServic
 		this._navGeneration++;
 		this._loadId++;
 		this._session = undefined;
+		this._started = false;
 		super.dispose();
 	}
 
@@ -223,6 +226,7 @@ export class WalkthroughService extends Disposable implements IWalkthroughServic
 			return;
 		}
 		const generation = ++this._navGeneration;
+		this._started = true;
 		// Observe user takeover immediately, including while older navigation settles.
 		this._captured = this._captureEditorState();
 		this._userTookOver = false;
@@ -280,6 +284,7 @@ export class WalkthroughService extends Disposable implements IWalkthroughServic
 		this._revealed = undefined;
 		this._editor = undefined;
 		this._captured = undefined;
+		this._started = false;
 		this._planFolder = undefined;
 		this._userTookOver = false;
 		this._onDidChange.fire();
@@ -304,7 +309,7 @@ export class WalkthroughService extends Disposable implements IWalkthroughServic
 		return matches.length === 1 ? matches[0] : undefined;
 	}
 
-	private async _verifyStep(step: IWalkthroughStep, token: CancellationToken): Promise<IWalkthroughAnchorView> {
+	private async _verifyStep(step: IWalkthroughStep, token: CancellationToken, retainForReveal = true): Promise<IWalkthroughAnchorView> {
 		this._candidate.clear();
 		const { anchor, lease } = await this._verifier.verifyStep(step, token);
 		if (lease) {
@@ -312,7 +317,11 @@ export class WalkthroughService extends Disposable implements IWalkthroughServic
 				lease.dispose();
 				throw new CancellationError();
 			}
-			this._candidate.value = lease;
+			if (retainForReveal) {
+				this._candidate.value = lease;
+			} else {
+				lease.dispose();
+			}
 		}
 		return anchor;
 	}
@@ -349,7 +358,10 @@ export class WalkthroughService extends Disposable implements IWalkthroughServic
 			if (!lease.isUnchanged()) {
 				return changedAnchor();
 			}
-			const group = this._editorGroupsService.activeGroup;
+			// Resolve an existing group before committing navigation. Keep the typed
+			// input and explicit group so editor resolution cannot navigate late.
+			const existing = this._editorService.findEditors(resource)[0];
+			const group = (existing && this._editorGroupsService.getGroup(existing.groupId)) ?? this._editorGroupsService.activeGroup;
 			this._openingResource = resource;
 			this._revealing++;
 			let pane: IEditorPane | undefined;
@@ -378,6 +390,13 @@ export class WalkthroughService extends Disposable implements IWalkthroughServic
 			this._revealing++;
 			try {
 				// Reveal only: the selection is never set or changed.
+				this._editorGroupsService.activateGroup(group);
+				if (token.isCancellationRequested) {
+					throw new CancellationError();
+				}
+				if (!lease.isUnchanged()) {
+					return changedAnchor();
+				}
 				editor.revealRangeInCenterIfOutsideViewport(toEditorRange(step.primary.range), ScrollType.Smooth);
 			} finally {
 				this._revealing--;
@@ -424,7 +443,7 @@ export class WalkthroughService extends Disposable implements IWalkthroughServic
 	private _trackActiveSelection(): void {
 		const editor = getCodeEditor(this._editorService.activeTextEditorControl);
 		this._activeSelectionListener.value = editor?.onDidChangeCursorSelection(e => {
-			if (((this._session && this._captured) || this._restoringResource) && (e.source === 'keyboard' || e.source === 'mouse')) {
+			if (((this._session && this._started) || this._restoringResource) && (e.source === 'keyboard' || e.source === 'mouse')) {
 				this._onUserNavigation();
 			}
 		});
@@ -454,7 +473,7 @@ export class WalkthroughService extends Disposable implements IWalkthroughServic
 			if (active !== revealed.editor || !isEqual(revealed.editor.getModel()?.uri, revealed.resource)) {
 				this._onUserNavigation();
 			}
-		} else if (this._captured) {
+		} else if (this._started) {
 			this._onUserNavigation();
 		}
 		this._updateEditor();
