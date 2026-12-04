@@ -1,6 +1,6 @@
 # Noesis agent entry point
 
-Noesis is a personal engineering project intended as the founder's daily code editor. Read [Noesis rules](docs/noesis/AGENTS.md), [current task](docs/noesis/development/CURRENT_TASK.md) and [handoff](docs/noesis/development/HANDOFF.md). Phase 1 dependency setup, build and launch are authorized. Do not implement Noesis features or rebrand the product. Market validation is not a prerequisite.
+Noesis is a personal engineering project intended as the founder's daily code editor. Read [Noesis rules](docs/noesis/AGENTS.md), [current task](docs/noesis/development/CURRENT_TASK.md) and [handoff](docs/noesis/development/HANDOFF.md). The current authorization and its scope are defined only in [CURRENT_TASK](docs/noesis/development/CURRENT_TASK.md); do not implement features beyond it or rebrand the product. Market validation is not a prerequisite.
 
 The original upstream instructions follow unchanged and apply to the authorized engineering work.
 

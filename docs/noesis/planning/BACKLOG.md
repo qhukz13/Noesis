@@ -1,6 +1,6 @@
 # Noesis — engineering backlog
 
-Status: Current personal-project priorities · Updated: 2026-11-29
+Status: Current personal-project priorities · Updated: 2026-12-04
 
 [Current task](../development/CURRENT_TASK.md) · [Roadmap](ROADMAP.md)
 
@@ -10,8 +10,8 @@ Status: Current personal-project priorities · Updated: 2026-11-29
 | DOC-001 | P0 | Adopt personal daily-editor direction and remove commercial prerequisites | Updated in current task. |
 | P1-001 | P0 | Verify toolchain, install dependencies, build and launch existing host | Complete; pinned install/build, X11 launch, UI edit/save and shutdown verified. See STATUS/BUILD. |
 | P1-002 | Later | Check extensions/platform compatibility needed by founder | Practical follow-up; not a commercial distribution gate for P1-001. |
-| P2-001 | Next | Implement small validated fixture plan/session engine and source-linked playback | After working host; no model or feature work in current Phase 1 task. |
-| P2-002 | P0 | Native explanation UI, navigation ownership, pause/stop/restoration | Minimal engine; prefer isolated upstream integration. |
+| P2-001 | P0 | Implement small validated fixture plan/session engine and source-linked playback | In progress (v0.1, NW-01/NW-02); see [v0.1 plan](../development/V01_PLAN.md). No model integration. |
+| P2-002 | P0 | Native explanation UI, navigation ownership, pause/stop/restoration | In progress (v0.1, NW-03); isolated upstream integration. |
 | P3-001 | P1 | Provider adapter, scoped read tools and source-disclosure controls | Stable deterministic playback. |
 | P3-002 | P1 | Generate validated explanations and support bounded follow-up branches | Provider/read policy. |
 | P4-001 | P1 | Incremental freshness and language-agnostic retrieval with optional symbol adapters | Working basic retrieval; no mandatory vector database. |
