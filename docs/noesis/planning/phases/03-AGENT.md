@@ -1,8 +1,8 @@
 # Noesis — Phase 3: Model and agent integration
 
-Status: Proposed phase; see current state for completion · Updated: 2026-11-29
+Status: Engineering plan; see current state for completion · Updated: 2026-11-29
 
-[Phase index](README.md) · [Backlog](../BACKLOG.md) · [MVP gates](../MVP.md)
+[Phase index](README.md) · [Backlog](../BACKLOG.md) · [Engineering acceptance](../MVP.md)
 
 ## Objective and user value
 
@@ -14,7 +14,7 @@ Provider interface, one selected adapter, explicit source-disclosure flow, minim
 
 ## Dependencies
 
-Phase 2 stable engine; provider/privacy and usage-budget decisions (OQ-004), approved source corpus. Minimal retrieval is included here; Phase 4 is a refinement.
+Phase 2 stable engine; deliberate provider/source configuration, approved source corpus. Minimal retrieval is included here; Phase 4 is a refinement.
 
 ## Tasks
 
@@ -26,7 +26,7 @@ Adapter contract, end-to-end generated walkthrough, request/error diagnostics wi
 
 ## Acceptance criteria
 
-G4 and relevant G5 generation measurements; no model-supplied arbitrary command, source write or silent provider switch; malformed plans fail visibly.
+ENG-005 permission checks and practical responsiveness observations; no model-supplied arbitrary command, source write or silent provider switch; malformed plans fail visibly.
 
 ## Testing
 

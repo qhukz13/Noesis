@@ -1,8 +1,8 @@
 # Noesis — Phase 8: Live explanations and external agents
 
-Status: Proposed phase; see current state for completion · Updated: 2026-11-29
+Status: Engineering plan; see current state for completion · Updated: 2026-11-29
 
-[Phase index](README.md) · [Backlog](../BACKLOG.md) · [MVP gates](../MVP.md)
+[Phase index](README.md) · [Backlog](../BACKLOG.md) · [Engineering acceptance](../MVP.md)
 
 ## Objective and user value
 
@@ -14,7 +14,7 @@ Explicit opt-in file/event observation, coalesced changes and attributed externa
 
 ## Dependencies
 
-Phase 5 plus validated external interface/privacy contract; Phase 6 if producing diff explanations; independent demand gate.
+Stable core UI and documented external interface/privacy boundary; Phase 6 snapshot handling for diff explanations. No demand gate.
 
 ## Tasks
 

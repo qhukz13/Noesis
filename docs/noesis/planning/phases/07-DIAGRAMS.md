@@ -1,8 +1,8 @@
 # Noesis — Phase 7: Source-linked architecture exploration
 
-Status: Proposed phase; see current state for completion · Updated: 2026-11-29
+Status: Engineering plan; see current state for completion · Updated: 2026-11-29
 
-[Phase index](README.md) · [Backlog](../BACKLOG.md) · [MVP gates](../MVP.md)
+[Phase index](README.md) · [Backlog](../BACKLOG.md) · [Engineering acceptance](../MVP.md)
 
 ## Objective and user value
 
@@ -14,7 +14,7 @@ Bounded source-linked diagrams and text relationship list, node navigation and e
 
 ## Dependencies
 
-Phase 4 relationship provenance, Phase 5 stable UI and an approved diagram use case. Phase 6 is not mandatory.
+Validated engine/source anchors from Phase 2; enrich with Phase 4 provenance as available. Prioritize small useful diagrams alongside core refinement; Phase 6 is not required.
 
 ## Tasks
 

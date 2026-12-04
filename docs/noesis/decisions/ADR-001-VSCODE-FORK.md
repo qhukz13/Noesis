@@ -26,4 +26,4 @@ Revisit with founder if essential pilot workflows cannot be supported, maintenan
 
 ## Validation
 
-Phase 1 baseline and compatibility audit plus EXP-003 switching trial. Neither has run. Accepted direction does not mean accepted economics or approved launch.
+Phase 1 build/launch and practical compatibility checks support personal use. EXP-003 switching research is optional historical material, not a prerequisite (ADR-005). See the current build record for actual results.
