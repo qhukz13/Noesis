@@ -1,0 +1,278 @@
+{
+  "schemaVersion": 1,
+  "id": "order-flow",
+  "revision": 1,
+  "title": "From order validation to a local shipping label",
+  "scope": [
+    {
+      "workspaceRootId": ".",
+      "relativePath": "order.mjs",
+      "snapshot": {
+        "kind": "buffer",
+        "contentHash": "sha256:666c0163cad4ee0d42b97dcd6f689ad8b887d7131cef39a3e6b9a5147b69fc42"
+      },
+      "range": {
+        "startLine": 4,
+        "startColumn": 0,
+        "endLine": 12,
+        "endColumn": 1
+      }
+    },
+    {
+      "workspaceRootId": ".",
+      "relativePath": "pricing.mjs",
+      "snapshot": {
+        "kind": "buffer",
+        "contentHash": "sha256:7c09594da9534e826e964c7026e848992baf213c9c6f0caac54587ab5dfa07a8"
+      },
+      "range": {
+        "startLine": 3,
+        "startColumn": 0,
+        "endLine": 12,
+        "endColumn": 1
+      }
+    },
+    {
+      "workspaceRootId": ".",
+      "relativePath": "fulfillment.py",
+      "snapshot": {
+        "kind": "buffer",
+        "contentHash": "sha256:f5ea02095506fef2a97a02fe1bbb6d7eababd67988124042b1e77153b4852428"
+      },
+      "range": {
+        "startLine": 6,
+        "startColumn": 0,
+        "endLine": 14,
+        "endColumn": 59
+      }
+    }
+  ],
+  "coverageGaps": [
+    "No payment processing, authentication, inventory reservation, persistence, or network calls.",
+    "Input validation and aggregate integer overflow are intentionally incomplete.",
+    "The cross-language handoff is a shell pipeline, not an integrated runtime."
+  ],
+  "entryStepId": "validate",
+  "steps": [
+    {
+      "id": "validate",
+      "title": "Validate the order envelope",
+      "primary": {
+        "workspaceRootId": ".",
+        "relativePath": "order.mjs",
+        "snapshot": {
+          "kind": "buffer",
+          "contentHash": "sha256:666c0163cad4ee0d42b97dcd6f689ad8b887d7131cef39a3e6b9a5147b69fc42"
+        },
+        "range": {
+          "startLine": 4,
+          "startColumn": 0,
+          "endLine": 8,
+          "endColumn": 2
+        }
+      },
+      "claims": [
+        {
+          "text": "processOrder rejects a falsy id or an empty items array before calculating the total.",
+          "basis": "source-observation",
+          "evidence": [],
+          "limitations": [
+            "The caller must supply an object with an items array; this is not complete input validation."
+          ]
+        }
+      ],
+      "related": [],
+      "requires": [],
+      "next": "price"
+    },
+    {
+      "id": "price",
+      "title": "Calculate the total in cents",
+      "primary": {
+        "workspaceRootId": ".",
+        "relativePath": "pricing.mjs",
+        "snapshot": {
+          "kind": "buffer",
+          "contentHash": "sha256:7c09594da9534e826e964c7026e848992baf213c9c6f0caac54587ab5dfa07a8"
+        },
+        "range": {
+          "startLine": 3,
+          "startColumn": 0,
+          "endLine": 12,
+          "endColumn": 1
+        }
+      },
+      "claims": [
+        {
+          "text": "priceOrder sums quantity times unitCents, rejecting non-positive or non-integer quantities and negative or non-integer prices.",
+          "basis": "source-observation",
+          "evidence": [],
+          "limitations": [
+            "Safe integer checks apply to individual values, not the resulting products or sum."
+          ]
+        }
+      ],
+      "related": [
+        {
+          "workspaceRootId": ".",
+          "relativePath": "order.mjs",
+          "snapshot": {
+            "kind": "buffer",
+            "contentHash": "sha256:666c0163cad4ee0d42b97dcd6f689ad8b887d7131cef39a3e6b9a5147b69fc42"
+          },
+          "range": {
+            "startLine": 9,
+            "startColumn": 0,
+            "endLine": 9,
+            "endColumn": 44
+          }
+        }
+      ],
+      "requires": [
+        "validate"
+      ],
+      "next": "record"
+    },
+    {
+      "id": "record",
+      "title": "Build the handoff record",
+      "primary": {
+        "workspaceRootId": ".",
+        "relativePath": "missing.mjs",
+        "snapshot": {
+          "kind": "buffer",
+          "contentHash": "sha256:666c0163cad4ee0d42b97dcd6f689ad8b887d7131cef39a3e6b9a5147b69fc42"
+        },
+        "range": {
+          "startLine": 9,
+          "startColumn": 0,
+          "endLine": 11,
+          "endColumn": 62
+        }
+      },
+      "claims": [
+        {
+          "text": "The result includes the order id, totalCents, a French message containing an emoji, and the literal status paid. This suggests fulfillment expects payment to have been handled elsewhere.",
+          "basis": "inference",
+          "evidence": [
+            {
+              "workspaceRootId": ".",
+              "relativePath": "fulfillment.py",
+              "snapshot": {
+                "kind": "buffer",
+                "contentHash": "sha256:f5ea02095506fef2a97a02fe1bbb6d7eababd67988124042b1e77153b4852428"
+              },
+              "range": {
+                "startLine": 6,
+                "startColumn": 0,
+                "endLine": 10,
+                "endColumn": 67
+              }
+            }
+          ],
+          "limitations": [
+            "The fixture does not collect or verify payment; paid is only a literal value."
+          ]
+        }
+      ],
+      "related": [],
+      "requires": [
+        "price"
+      ],
+      "next": "handoff"
+    },
+    {
+      "id": "handoff",
+      "title": "Pass JSON to the local shipping script",
+      "primary": {
+        "workspaceRootId": ".",
+        "relativePath": "README.md",
+        "snapshot": {
+          "kind": "buffer",
+          "contentHash": "sha256:6a910249227d95daa840d39a9f435239807d6cb4ba997ef9890ed72c482323c5"
+        },
+        "range": {
+          "startLine": 3,
+          "startColumn": 0,
+          "endLine": 6,
+          "endColumn": 73
+        }
+      },
+      "claims": [
+        {
+          "text": "The sample is intended to pass a JSON record on standard input between JavaScript and Python, without a direct cross-language call.",
+          "basis": "documented-intent",
+          "evidence": [
+            {
+              "workspaceRootId": ".",
+              "relativePath": "README.md",
+              "snapshot": {
+                "kind": "buffer",
+                "contentHash": "sha256:6a910249227d95daa840d39a9f435239807d6cb4ba997ef9890ed72c482323c5"
+              },
+              "range": {
+                "startLine": 10,
+                "startColumn": 0,
+                "endLine": 12,
+                "endColumn": 3
+              }
+            }
+          ],
+          "limitations": []
+        }
+      ],
+      "related": [
+        {
+          "workspaceRootId": ".",
+          "relativePath": "fulfillment.py",
+          "snapshot": {
+            "kind": "buffer",
+            "contentHash": "sha256:f5ea02095506fef2a97a02fe1bbb6d7eababd67988124042b1e77153b4852428"
+          },
+          "range": {
+            "startLine": 13,
+            "startColumn": 0,
+            "endLine": 14,
+            "endColumn": 59
+          }
+        }
+      ],
+      "requires": [
+        "record"
+      ],
+      "next": "ship"
+    },
+    {
+      "id": "ship",
+      "title": "Prepare a shipping label",
+      "primary": {
+        "workspaceRootId": ".",
+        "relativePath": "fulfillment.py",
+        "snapshot": {
+          "kind": "buffer",
+          "contentHash": "sha256:f5ea02095506fef2a97a02fe1bbb6d7eababd67988124042b1e77153b4852428"
+        },
+        "range": {
+          "startLine": 6,
+          "startColumn": 0,
+          "endLine": 14,
+          "endColumn": 59
+        }
+      },
+      "claims": [
+        {
+          "text": "shipping_label rejects a status other than paid and returns orderId plus a PACK- label. When invoked as a script, it reads JSON from standard input and prints the resulting JSON.",
+          "basis": "source-observation",
+          "evidence": [],
+          "limitations": [
+            "No carrier is contacted and no label is persisted."
+          ]
+        }
+      ],
+      "related": [],
+      "requires": [
+        "handoff"
+      ]
+    }
+  ]
+}
