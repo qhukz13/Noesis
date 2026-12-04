@@ -62,7 +62,16 @@ const PROBLEM_WORDS = Object.freeze({
 
 const STATE_TIMEOUT = 12_000;
 const SCENARIO_TIMEOUT = 100_000;
-const GLOBAL_TIMEOUT = 9 * 60_000 + 30_000;
+// One absolute deadline bounds the whole run, shutdown and reporting included
+// (see "Deadlines" in README.md). Offsets are from process start (T0, below):
+//   545 s  SCENARIO_CUTOFF  no scenario may still be driving the UI; the watchdog fires here
+//   575 s  FORCED_KILL_AT   graceful shutdown ends; leftover processes are killed
+//   585 s  HARD_DEADLINE    report written and process exiting (15 s below the 10 minute limit)
+const RUN_LIMIT = 9 * 60_000 + 45_000;
+const KILL_RESERVE = 10_000; // forced cleanup + integrity check + report, after FORCED_KILL_AT
+const SHUTDOWN_RESERVE = 30_000; // graceful shutdown window, after SCENARIO_CUTOFF
+const SETTLE_GRACE = 12_000; // a cancelled scenario must stop within this (in-flight Playwright calls time out at 5-10 s)
+const MIN_SCENARIO_BUDGET = 10_000; // do not start a scenario with less time than this
 
 // ---------------------------------------------------------------------------
 // Options
@@ -104,6 +113,10 @@ if (opts.help) {
 
 const REPO = fs.realpathSync(path.resolve(opts.repo ?? DEFAULT_REPO));
 const T0 = Date.now();
+const HARD_DEADLINE = T0 + RUN_LIMIT;
+const FORCED_KILL_AT = HARD_DEADLINE - KILL_RESERVE;
+const SCENARIO_CUTOFF = FORCED_KILL_AT - SHUTDOWN_RESERVE;
+const remaining = at => at - Date.now();
 
 function isInside(child, parent) {
 	const rel = path.relative(parent, child);
@@ -181,6 +194,24 @@ const short = (v, n = 600) => {
 };
 
 class ScenarioFailure extends Error { }
+/**
+ * Cancellation is terminal: it is thrown by every helper that drives the UI (and by
+ * Scenario.check/note) once the scenario timed out or the run was aborted, and every
+ * `.catch` that swallows errors rethrows it (see unlessCancelled).
+ */
+class ScenarioCancelled extends Error {
+	constructor() {
+		super('scenario cancelled (timed out or the run was aborted)');
+	}
+}
+const isCancelled = e => e instanceof ScenarioCancelled;
+/** Wraps a `.catch` handler so that cancellation is never swallowed. */
+const unlessCancelled = handler => e => {
+	if (isCancelled(e)) {
+		throw e;
+	}
+	return handler(e);
+};
 
 class Scenario {
 	constructor(id, name) {
@@ -190,8 +221,9 @@ class Scenario {
 		this.data = { id, name, status: 'running', durationMs: 0, checks: [], notes: [], screenshots: [], error: undefined, diagnostics: undefined };
 	}
 	get failed() { return this.data.checks.some(c => !c.ok) || !!this.data.error; }
-	/** Records a check; does not stop the scenario. */
+	/** Records a check; does not stop the scenario (a cancelled scenario records nothing and stops). */
 	check(name, ok, expected, actual) {
+		this.throwIfCancelled();
 		this.data.checks.push({ name, ok: !!ok, expected, actual: ok ? undefined : actual });
 		log(`[S${this.id}] ${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : `\n          expected: ${short(expected)}\n          actual:   ${short(actual)}`}`);
 		return !!ok;
@@ -202,22 +234,64 @@ class Scenario {
 			throw new ScenarioFailure(`${name}: expected ${short(expected, 200)}, actual ${short(actual, 300)}`);
 		}
 	}
+	throwIfCancelled() {
+		if (this.cancelled) {
+			throw new ScenarioCancelled();
+		}
+	}
 	note(msg) {
+		this.throwIfCancelled();
 		this.data.notes.push(msg);
 		log(`[S${this.id}] note: ${msg}`);
 	}
 }
 
 let current; // active Scenario (for attributing console messages)
-// Each scenario runs in its own async context so that work abandoned by a
-// timed-out scenario stops at its next wait instead of driving the UI later.
+// Each scenario runs in its own async context so that a timed-out scenario stops
+// at its next UI helper or wait instead of driving the UI later. Code running
+// outside any scenario (launch, shutdown reporting, integrity) has no store and is
+// never cancelled; shutdown's own page commands run in a private cancellable context.
 const scenarioContext = new AsyncLocalStorage();
 function throwIfCancelled() {
 	if (scenarioContext.getStore()?.cancelled) {
-		throw new ScenarioFailure('scenario timed out or the run was aborted');
+		throw new ScenarioCancelled();
 	}
 }
-const delay = ms => new Promise(r => setTimeout(r, ms));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+/** Cancellation-aware sleep for scenario code. */
+const delay = async ms => {
+	throwIfCancelled();
+	await sleep(ms);
+	throwIfCancelled();
+};
+
+// Guarded input primitives: the only way scenarios and helpers mutate the UI.
+const ui = {
+	async press(key) {
+		throwIfCancelled();
+		await page.keyboard.press(key);
+	},
+	async type(text) {
+		throwIfCancelled();
+		await page.keyboard.type(text);
+	},
+	async click(x, y) {
+		throwIfCancelled();
+		await page.mouse.click(x, y);
+	},
+	async fill(selector, value) {
+		throwIfCancelled();
+		await page.fill(selector, value);
+	},
+	async waitForSelector(selector, options) {
+		throwIfCancelled();
+		await page.waitForSelector(selector, options);
+	},
+	async clickLocator(locator, options) {
+		throwIfCancelled();
+		await locator.click(options);
+	},
+};
 
 // ---------------------------------------------------------------------------
 // Process / launch helpers
