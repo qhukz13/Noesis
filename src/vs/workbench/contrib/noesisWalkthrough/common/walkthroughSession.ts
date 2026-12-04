@@ -36,6 +36,9 @@ export interface IWalkthroughSessionHost {
 	 * the step could not be shown. Must not change the selection.
 	 */
 	revealStep(step: IWalkthroughStep, token: CancellationToken): Promise<IWalkthroughAnchorView>;
+
+	/** Synchronous freshness check at publication, after all asynchronous host calls. */
+	checkStep?(step: IWalkthroughStep): IWalkthroughAnchorView;
 }
 
 const OK: IWalkthroughAnchorView = Object.freeze({ status: WalkthroughAnchorStatus.Ok });
@@ -52,6 +55,7 @@ export class WalkthroughSession extends Disposable {
 	private _stopped = false;
 	private _epoch = 0;
 	private _cts: CancellationTokenSource | undefined;
+	private _pendingEpoch: number | undefined;
 	private _view: IWalkthroughView | undefined;
 
 	/**
@@ -133,14 +137,29 @@ export class WalkthroughSession extends Disposable {
 		return this._display(this._stepIndex - 1);
 	}
 
-	/** `playing` → `paused`. Cancels any pending movement. Returns whether the state changed. */
+	/** Whether a start/next/previous/resume is in flight. */
+	get hasPendingMovement(): boolean {
+		return this._pendingEpoch !== undefined && this._pendingEpoch === this._epoch;
+	}
+
+	/**
+	 * Cancels any pending movement (whatever the current state) and moves
+	 * `playing` → `paused`. Returns whether the state changed.
+	 */
 	pause(): boolean {
-		if (this._stopped || this._state !== WalkthroughSessionState.Playing) {
+		if (this._stopped) {
 			return false;
 		}
-		this._beginAction();
-		this._set(WalkthroughSessionState.Paused, this._stepIndex, this._anchor);
-		return true;
+		if (this._state === WalkthroughSessionState.Playing) {
+			this._beginAction();
+			this._set(WalkthroughSessionState.Paused, this._stepIndex, this._anchor);
+			return true;
+		}
+		if (this.hasPendingMovement) {
+			// E.g. a delayed resume or next from `paused`: the user took over, it must not land.
+			this._beginAction();
+		}
+		return false;
 	}
 
 	/** From `paused` or `stale`: revalidate and re-reveal the current step. */
@@ -205,6 +224,17 @@ export class WalkthroughSession extends Disposable {
 
 	private async _display(index: number): Promise<void> {
 		const { epoch, token } = this._beginAction();
+		this._pendingEpoch = epoch;
+		try {
+			await this._doDisplay(index, epoch, token);
+		} finally {
+			if (this._pendingEpoch === epoch) {
+				this._pendingEpoch = undefined;
+			}
+		}
+	}
+
+	private async _doDisplay(index: number, epoch: number, token: CancellationToken): Promise<void> {
 		const step = this.steps[index];
 
 		const verified = await this._call(() => this._host.verifyStep(step, token));
@@ -224,7 +254,8 @@ export class WalkthroughSession extends Disposable {
 			this._set(WalkthroughSessionState.Stale, index, revealed);
 			return;
 		}
-		this._set(WalkthroughSessionState.Playing, index, OK);
+		const finalAnchor = this._host.checkStep?.(step) ?? OK;
+		this._set(finalAnchor.status === WalkthroughAnchorStatus.Ok ? WalkthroughSessionState.Playing : WalkthroughSessionState.Stale, index, finalAnchor);
 	}
 
 	/** Runs a host call; errors other than cancellation become `unreadable`, cancellation yields `undefined`. */

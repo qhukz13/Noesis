@@ -3,18 +3,19 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { CancellationToken } from '../../../../base/common/cancellation.js';
+import { Sequencer } from '../../../../base/common/async.js';
+import { CancellationToken, CancellationTokenSource } from '../../../../base/common/cancellation.js';
 import { CancellationError } from '../../../../base/common/errors.js';
 import { Emitter } from '../../../../base/common/event.js';
-import { Disposable, DisposableStore, IReference, MutableDisposable } from '../../../../base/common/lifecycle.js';
-import { ResourceMap } from '../../../../base/common/map.js';
+import { Disposable, DisposableStore, MutableDisposable } from '../../../../base/common/lifecycle.js';
 import { isEqual, joinPath } from '../../../../base/common/resources.js';
 import { URI } from '../../../../base/common/uri.js';
 import { ICodeEditor, getCodeEditor } from '../../../../editor/browser/editorBrowser.js';
 import { ICodeEditorViewState, ScrollType } from '../../../../editor/common/editorCommon.js';
-import { EndOfLinePreference, ITextModel } from '../../../../editor/common/model.js';
-import { IResolvedTextEditorModel, ITextModelService } from '../../../../editor/common/services/resolverService.js';
+import { ITextModel } from '../../../../editor/common/model.js';
+import { ITextModelService } from '../../../../editor/common/services/resolverService.js';
 import { localize } from '../../../../nls.js';
+import { EditorActivation } from '../../../../platform/editor/common/editor.js';
 import { FileOperationResult, IFileService, toFileOperationResult } from '../../../../platform/files/common/files.js';
 import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
 import { IWorkspaceContextService, IWorkspaceFolder } from '../../../../platform/workspace/common/workspace.js';
@@ -22,26 +23,16 @@ import { EditorInput } from '../../../common/editor/editorInput.js';
 import { GroupIdentifier, IEditorPane } from '../../../common/editor.js';
 import { IEditorGroupsService } from '../../../services/editor/common/editorGroupsService.js';
 import { IEditorService } from '../../../services/editor/common/editorService.js';
+import { ITextEditorService } from '../../../services/textfile/common/textEditorService.js';
 import { IWalkthroughAnchorView, IWalkthroughView, WalkthroughSessionState } from '../common/walkthrough.js';
-import { computeWalkthroughContentHash, isWalkthroughRangeInBounds, toEditorRange } from '../common/walkthroughAnchor.js';
-import { IWalkthroughPlanIssue, IWalkthroughSourceRef, IWalkthroughStep, WALKTHROUGH_PLAN_ROOT_SELF, WalkthroughAnchorStatus, WalkthroughPlanIssueCode, WalkthroughPlanLimits } from '../common/walkthroughPlan.js';
+import { toEditorRange } from '../common/walkthroughAnchor.js';
+import { changedAnchor, unknownRootAnchor, WalkthroughAnchorVerifier, WalkthroughStepLease } from '../common/walkthroughAnchorVerifier.js';
+import { IWalkthroughPlanIssue, IWalkthroughStep, WALKTHROUGH_PLAN_ROOT_SELF, WalkthroughAnchorStatus, WalkthroughPlanIssueCode, WalkthroughPlanLimits } from '../common/walkthroughPlan.js';
 import { validateWalkthroughPlan } from '../common/walkthroughPlanValidator.js';
 import { IWalkthroughSessionHost, WalkthroughSession } from '../common/walkthroughSession.js';
 import { IWalkthroughService, WalkthroughOpenResult } from './walkthroughService.js';
 
 const OK: IWalkthroughAnchorView = Object.freeze({ status: WalkthroughAnchorStatus.Ok });
-
-function unknownRoot(workspaceRootId: string): IWalkthroughAnchorView {
-	return { status: WalkthroughAnchorStatus.UnknownRoot, message: localize('noesisWalkthrough.unknownRoot', "'{0}' is not an open workspace folder.", workspaceRootId) };
-}
-
-function unreadable(path: string): IWalkthroughAnchorView {
-	return { status: WalkthroughAnchorStatus.Unreadable, message: localize('noesisWalkthrough.unreadable', "'{0}' could not be read.", path) };
-}
-
-function tooLarge(path: string): IWalkthroughAnchorView {
-	return { status: WalkthroughAnchorStatus.TooLarge, message: localize('noesisWalkthrough.tooLarge', "'{0}' is larger than {1} bytes.", path, WalkthroughPlanLimits.maxSourceFileBytes) };
-}
 
 /** Editor state captured at `start()`, restored on `stop()` (guarantee 6). */
 interface ICapturedEditorState {
@@ -62,6 +53,15 @@ interface IRevealedEditor {
 /**
  * Walkthrough service: plan loading, anchor verification, navigation and
  * restoration. Owns no visuals; see {@link IWalkthroughService}.
+ *
+ * Ordering rules:
+ * - Plan loads carry a load id; `stop()` and newer loads cancel them, and an
+ *   obsolete load never installs its session.
+ * - Every editor navigation (step reveal and stop restoration)
+ *   runs on one sequencer and is skipped if it became obsolete before it
+ *   started; restoration is tied to the navigation generation of its `stop()`.
+ * - Cited models are observed from acquisition (see {@link WalkthroughStepLease});
+ *   an edit before the step is published makes it stale.
  */
 export class WalkthroughService extends Disposable implements IWalkthroughService {
 
@@ -76,34 +76,51 @@ export class WalkthroughService extends Disposable implements IWalkthroughServic
 	/** Workspace folder containing the plan file (root `"."`). */
 	private _planFolder: IWorkspaceFolder | undefined;
 
-	/** Model references and content listeners of the last verified step. */
-	private readonly _stepResources = this._register(new MutableDisposable<DisposableStore>());
-	private _stepResourcesFor: IWalkthroughStep | undefined;
+	private _loadId = 0;
+	private _loadCts: CancellationTokenSource | undefined;
+
+	/** Advanced by start, stop and navigation takeover; guards restoration. */
+	private _navGeneration = 0;
+	private readonly _navQueue = new Sequencer();
+	private _restoration: Promise<void> = Promise.resolve();
+
+	private readonly _verifier: WalkthroughAnchorVerifier;
+	/** Lease of the last verification that has not been shown yet. */
+	private readonly _candidate = this._register(new MutableDisposable<WalkthroughStepLease>());
+	/** Lease of the shown step; its edits make the step stale. */
+	private readonly _lease = this._register(new MutableDisposable<WalkthroughStepLease>());
+	private readonly _leaseListener = this._register(new MutableDisposable());
 
 	private _revealed: IRevealedEditor | undefined;
+	private readonly _activeSelectionListener = this._register(new MutableDisposable());
 	private readonly _revealedListeners = this._register(new MutableDisposable<DisposableStore>());
-	/** > 0 while the service itself opens or reveals; events then are not the user's. */
+	/** > 0 while the service itself opens, reveals or restores; events then are not the user's. */
 	private _revealing = 0;
+	private _openingResource: URI | undefined;
+	private _restoringResource: URI | undefined;
 
 	private _editor: ICodeEditor | undefined;
 
 	private _captured: ICapturedEditorState | undefined;
-	/** Set by a user-initiated selection change or editor switch; reset by every service reveal. */
+	/** Set by a user-initiated selection change or editor switch; reset only at start. */
 	private _userTookOver = false;
 
 	private readonly _host: IWalkthroughSessionHost = {
 		verifyStep: (step, token) => this._verifyStep(step, token),
 		revealStep: (step, token) => this._revealStep(step, token),
+		checkStep: step => this._lease.value?.step === step && this._lease.value.isUnchanged() ? OK : changedAnchor(),
 	};
 
 	constructor(
 		@IFileService private readonly _fileService: IFileService,
 		@IWorkspaceContextService private readonly _workspaceContextService: IWorkspaceContextService,
-		@ITextModelService private readonly _textModelService: ITextModelService,
+		@ITextModelService textModelService: ITextModelService,
 		@IEditorService private readonly _editorService: IEditorService,
 		@IEditorGroupsService private readonly _editorGroupsService: IEditorGroupsService,
+		@ITextEditorService private readonly _textEditorService: ITextEditorService,
 	) {
 		super();
+		this._verifier = new WalkthroughAnchorVerifier(_fileService, textModelService, id => this._resolveRoot(id)?.uri);
 		this._register(this._editorService.onDidActiveEditorChange(() => this._onDidActiveEditorChange()));
 	}
 
@@ -115,33 +132,58 @@ export class WalkthroughService extends Disposable implements IWalkthroughServic
 		return this._editor;
 	}
 
+	override dispose(): void {
+		this._loadCts?.dispose(true);
+		this._loadCts = undefined;
+		this._navGeneration++;
+		this._loadId++;
+		this._session = undefined;
+		super.dispose();
+	}
+
 	//#region Plan
 
 	async openPlan(resource: URI, token: CancellationToken): Promise<WalkthroughOpenResult> {
-		const read = await this._readPlanText(resource, token);
-		if (typeof read !== 'string') {
-			return { ok: false, issues: [read] };
-		}
-		if (token.isCancellationRequested) {
-			return { ok: false, issues: [{ code: WalkthroughPlanIssueCode.ParseError, message: 'Opening the plan was cancelled.' }] };
-		}
-		const result = validateWalkthroughPlan(read);
-		if (result.issues) {
-			return { ok: false, issues: result.issues };
-		}
+		const loadId = ++this._loadId;
+		this._loadCts?.dispose(true);
+		const cts = this._loadCts = new CancellationTokenSource(token);
+		try {
+			const read = await this._readPlanText(resource, cts.token);
+			if (loadId !== this._loadId || cts.token.isCancellationRequested) {
+				return { ok: false, issues: [{ code: WalkthroughPlanIssueCode.ParseError, message: 'Opening the plan was cancelled.' }] };
+			}
+			if (typeof read !== 'string') {
+				return { ok: false, issues: [read] };
+			}
+			const result = validateWalkthroughPlan(read);
+			if (result.issues) {
+				return { ok: false, issues: result.issues };
+			}
 
-		this.stop();
+			// This load is complete; replacing the current session stops it first.
+			this._loadCts = undefined;
+			this.stop();
+			// stop fires synchronously; listeners may themselves stop or open a plan.
+			if (this._loadId !== loadId + 1 || cts.token.isCancellationRequested) {
+				return { ok: false, issues: [{ code: WalkthroughPlanIssueCode.ParseError, message: 'Opening the plan was cancelled.' }] };
+			}
 
-		const store = new DisposableStore();
-		const session = store.add(new WalkthroughSession(result.plan, result.orderedSteps, this._host));
-		store.add(session.onDidChange(() => this._onSessionChange()));
-		this._sessionStore.value = store;
-		this._session = session;
-		this._planFolder = this._workspaceContextService.getWorkspaceFolder(resource) ?? undefined;
-		this._userTookOver = false;
-		this._captured = undefined;
-		this._onDidChange.fire();
-		return { ok: true };
+			const store = new DisposableStore();
+			const session = store.add(new WalkthroughSession(result.plan, result.orderedSteps, this._host));
+			store.add(session.onDidChange(() => this._onSessionChange(session)));
+			this._sessionStore.value = store;
+			this._session = session;
+			this._planFolder = this._workspaceContextService.getWorkspaceFolder(resource) ?? undefined;
+			this._userTookOver = false;
+			this._captured = undefined;
+			this._onDidChange.fire();
+			return { ok: true };
+		} finally {
+			if (this._loadCts === cts) {
+				this._loadCts = undefined;
+			}
+			cts.dispose();
+		}
 	}
 
 	private async _readPlanText(resource: URI, token: CancellationToken): Promise<string | IWalkthroughPlanIssue> {
@@ -154,7 +196,13 @@ export class WalkthroughService extends Disposable implements IWalkthroughServic
 			if (stat.size > maxBytes) {
 				return { code: WalkthroughPlanIssueCode.LimitExceeded, message: `The plan is ${stat.size} bytes; the limit is ${maxBytes} bytes.` };
 			}
+			if (token.isCancellationRequested) {
+				return '';
+			}
 			const content = await this._fileService.readFile(resource, { limits: { size: maxBytes } }, token);
+			if (content.value.byteLength > maxBytes) {
+				return { code: WalkthroughPlanIssueCode.LimitExceeded, message: `The plan exceeds the limit of ${maxBytes} bytes.` };
+			}
 			// Strict UTF-8; a BOM is removed by the decoder.
 			return new TextDecoder('utf-8', { fatal: true }).decode(content.value.buffer);
 		} catch (e) {
@@ -171,11 +219,21 @@ export class WalkthroughService extends Disposable implements IWalkthroughServic
 
 	async start(): Promise<void> {
 		const session = this._session;
-		if (!session || session.state !== WalkthroughSessionState.Preview) {
+		if (!session || session.state !== WalkthroughSessionState.Preview || session.hasPendingMovement) {
 			return;
 		}
+		const generation = ++this._navGeneration;
+		// Observe user takeover immediately, including while older navigation settles.
 		this._captured = this._captureEditorState();
 		this._userTookOver = false;
+		this._trackActiveSelection();
+		await this._navQueue.queue(async () => { });
+		if (generation !== this._navGeneration || this._session !== session || session.state !== WalkthroughSessionState.Preview) {
+			return;
+		}
+		// A pending setInput can temporarily pair the new input with the old model.
+		// Capture the settled pair before this session starts navigating.
+		this._captured = this._captureEditorState();
 		await session.start();
 	}
 
@@ -188,6 +246,7 @@ export class WalkthroughService extends Disposable implements IWalkthroughServic
 	}
 
 	pause(): void {
+		this._navGeneration++;
 		this._session?.pause();
 	}
 
@@ -195,20 +254,28 @@ export class WalkthroughService extends Disposable implements IWalkthroughServic
 		await this._session?.resume();
 	}
 
-	stop(): void {
+	/** Clears the session synchronously; the returned promise joins queued restoration. */
+	stop(): Promise<void> {
+		// A pending plan load must not install its session after stop.
+		this._loadId++;
+		this._loadCts?.dispose(true);
+		this._loadCts = undefined;
+
 		const session = this._session;
 		if (!session) {
-			return;
+			return this._restoration;
 		}
-		const captured = this._captured;
-		const restore = !!captured && !this._userTookOver;
+		const generation = ++this._navGeneration;
+		const captured = this._userTookOver ? undefined : this._captured;
 
 		// Disposing the session cancels pending work and advances its epoch.
 		this._session = undefined;
 		this._sessionStore.clear();
-		this._stepResources.clear();
-		this._stepResourcesFor = undefined;
+		this._candidate.clear();
+		this._lease.clear();
+		this._leaseListener.clear();
 		this._revealedListeners.clear();
+		this._activeSelectionListener.clear();
 		this._revealed = undefined;
 		this._editor = undefined;
 		this._captured = undefined;
@@ -216,46 +283,16 @@ export class WalkthroughService extends Disposable implements IWalkthroughServic
 		this._userTookOver = false;
 		this._onDidChange.fire();
 
-		if (captured && restore) {
-			this._restoreEditorState(captured).catch(() => { /* best effort, never fatal */ });
+		if (captured) {
+			// Queued behind any in-flight reveal, so the restoration is the last navigation.
+			return this._restoration = this._navQueue.queue(() => this._restoreEditorState(captured, generation)).catch(() => { /* best effort, never fatal */ });
 		}
+		return this._restoration = this._navQueue.queue(async () => { });
 	}
 
 	//#endregion
 
-	//#region Session host: verification
-
-	private async _verifyStep(step: IWalkthroughStep, token: CancellationToken): Promise<IWalkthroughAnchorView> {
-		const store = new DisposableStore();
-		const models = new ResourceMap<ITextModel>();
-		try {
-			const refs: IWalkthroughSourceRef[] = [step.primary, ...step.related];
-			for (const claim of step.claims) {
-				refs.push(...claim.evidence);
-			}
-			for (const ref of refs) {
-				const anchor = await this._verifyRef(ref, store, models, token);
-				if (token.isCancellationRequested) {
-					throw new CancellationError();
-				}
-				if (anchor.status !== WalkthroughAnchorStatus.Ok) {
-					store.dispose();
-					this._stepResources.clear();
-					this._stepResourcesFor = undefined;
-					return anchor;
-				}
-			}
-			for (const model of models.values()) {
-				store.add(model.onDidChangeContent(() => this._onCitedContentChanged(step)));
-			}
-			this._stepResources.value = store;
-			this._stepResourcesFor = step;
-			return OK;
-		} catch (e) {
-			store.dispose();
-			throw e;
-		}
-	}
+	//#region Session host
 
 	private _resolveRoot(workspaceRootId: string): IWorkspaceFolder | undefined {
 		if (workspaceRootId === WALKTHROUGH_PLAN_ROOT_SELF) {
@@ -266,106 +303,58 @@ export class WalkthroughService extends Disposable implements IWalkthroughServic
 		return matches.length === 1 ? matches[0] : undefined;
 	}
 
-	private _resolveRef(ref: IWalkthroughSourceRef): URI | undefined {
-		const folder = this._resolveRoot(ref.workspaceRootId);
-		return folder ? joinPath(folder.uri, ...ref.relativePath.split('/')) : undefined;
+	private async _verifyStep(step: IWalkthroughStep, token: CancellationToken): Promise<IWalkthroughAnchorView> {
+		this._candidate.clear();
+		const { anchor, lease } = await this._verifier.verifyStep(step, token);
+		if (lease) {
+			if (token.isCancellationRequested) {
+				lease.dispose();
+				throw new CancellationError();
+			}
+			this._candidate.value = lease;
+		}
+		return anchor;
 	}
 
-	private async _verifyRef(ref: IWalkthroughSourceRef, store: DisposableStore, models: ResourceMap<ITextModel>, token: CancellationToken): Promise<IWalkthroughAnchorView> {
-		const path = ref.relativePath;
-		const folder = this._resolveRoot(ref.workspaceRootId);
-		if (!folder) {
-			return unknownRoot(ref.workspaceRootId);
-		}
+	private _revealStep(step: IWalkthroughStep, token: CancellationToken): Promise<IWalkthroughAnchorView> {
+		return this._navQueue.queue(() => this._doRevealStep(step, token));
+	}
 
-		// Stat every segment below the root: no symbolic link may be traversed.
-		let resource = folder.uri;
-		let isFile = false;
-		let size = 0;
-		for (const segment of path.split('/')) {
-			resource = joinPath(resource, segment);
-			try {
-				const stat = await this._fileService.stat(resource);
-				if (stat.isSymbolicLink) {
-					return { status: WalkthroughAnchorStatus.Symlink, message: localize('noesisWalkthrough.symlink', "'{0}' goes through a symbolic link.", path) };
-				}
-				isFile = stat.isFile;
-				size = stat.size;
-			} catch (e) {
-				const result = e instanceof Error ? toFileOperationResult(e) : FileOperationResult.FILE_OTHER_ERROR;
-				if (result === FileOperationResult.FILE_NOT_FOUND || result === FileOperationResult.FILE_NOT_DIRECTORY) {
-					return { status: WalkthroughAnchorStatus.MissingFile, message: localize('noesisWalkthrough.missingFile', "'{0}' does not exist.", path) };
-				}
-				return unreadable(path);
-			}
-			if (token.isCancellationRequested) {
-				throw new CancellationError();
-			}
-		}
-		if (!isFile) {
-			return { status: WalkthroughAnchorStatus.Unreadable, message: localize('noesisWalkthrough.notAFile', "'{0}' is not a file.", path) };
-		}
-		if (size > WalkthroughPlanLimits.maxSourceFileBytes) {
-			return tooLarge(path);
-		}
-
-		// Resolve the text model so that open (possibly dirty) buffers are what is checked.
-		let model = models.get(resource);
-		if (!model) {
-			let reference: IReference<IResolvedTextEditorModel>;
-			try {
-				reference = await this._textModelService.createModelReference(resource);
-			} catch {
-				return unreadable(path);
-			}
-			store.add(reference);
-			if (token.isCancellationRequested) {
-				throw new CancellationError();
-			}
-			model = reference.object.textEditorModel;
-			models.set(resource, model);
-		}
-		if (model.getValueLength() > WalkthroughPlanLimits.maxSourceFileBytes) {
-			return tooLarge(path);
-		}
-
-		// Text models drop the BOM and treat CR, LF and CRLF as line breaks.
-		const hash = await computeWalkthroughContentHash(model.getValue(EndOfLinePreference.LF));
+	private async _doRevealStep(step: IWalkthroughStep, token: CancellationToken): Promise<IWalkthroughAnchorView> {
 		if (token.isCancellationRequested) {
 			throw new CancellationError();
 		}
-		if (hash !== ref.snapshot.contentHash) {
-			return { status: WalkthroughAnchorStatus.HashMismatch, message: localize('noesisWalkthrough.hashMismatch', "'{0}' changed since this walkthrough was written.", path) };
+		const lease = this._candidate.value;
+		if (!lease || lease.step !== step || !lease.isUnchanged()) {
+			return changedAnchor();
 		}
-		const textModel = model;
-		const inBounds = isWalkthroughRangeInBounds(ref.range, {
-			getLineCount: () => textModel.getLineCount(),
-			getLineLength: line => textModel.getLineLength(line + 1),
-		});
-		if (!inBounds) {
-			return { status: WalkthroughAnchorStatus.RangeOutOfBounds, message: localize('noesisWalkthrough.outOfBounds', "The cited range is outside of '{0}'.", path) };
+		const root = this._resolveRoot(step.primary.workspaceRootId);
+		if (!root) {
+			return unknownRootAnchor(step.primary.workspaceRootId);
 		}
-		return OK;
-	}
+		const resource = joinPath(root.uri, ...step.primary.relativePath.split('/'));
 
-	//#endregion
-
-	//#region Session host: navigation
-
-	private async _revealStep(step: IWalkthroughStep, token: CancellationToken): Promise<IWalkthroughAnchorView> {
-		const resource = this._resolveRef(step.primary);
-		const notShown = { status: WalkthroughAnchorStatus.Unreadable, message: localize('noesisWalkthrough.notShown', "'{0}' could not be shown in a text editor.", step.primary.relativePath) };
-		if (!resource) {
-			return unknownRoot(step.primary.workspaceRootId);
+		// Input resolution can run arbitrary asynchronous work. Finish it before
+		// the guarded navigation commit. Typed inputs and an explicit existing
+		// group bypass the editor resolver and asynchronous group creation.
+		const input = await this._textEditorService.resolveTextEditor({ resource });
+		if (token.isCancellationRequested) {
+			throw new CancellationError();
 		}
-
+		if (!lease.isUnchanged()) {
+			return changedAnchor();
+		}
+		const group = this._editorGroupsService.activeGroup;
+		this._openingResource = resource;
 		this._revealing++;
 		let pane: IEditorPane | undefined;
 		try {
-			// No selection option: opening must not change the selection.
-			pane = await this._editorService.openEditor({ resource, options: { revealIfOpened: true } });
+			// Pinned: never replace (close) the user's preview tab. No selection
+			// option: opening must not change the selection.
+			pane = await this._editorService.openEditor(input, { pinned: true, preserveFocus: true, activation: EditorActivation.PRESERVE }, group.id);
 		} finally {
 			this._revealing--;
+			this._openingResource = undefined;
 		}
 		if (token.isCancellationRequested) {
 			throw new CancellationError();
@@ -374,7 +363,11 @@ export class WalkthroughService extends Disposable implements IWalkthroughServic
 		const editor = getCodeEditor(pane?.getControl());
 		const model = editor?.getModel();
 		if (!editor || !model || !isEqual(model.uri, resource)) {
-			return notShown;
+			return { status: WalkthroughAnchorStatus.Unreadable, message: localize('noesisWalkthrough.notShown', "'{0}' could not be shown in a text editor.", step.primary.relativePath) };
+		}
+		// Edited while the editor was opening: never highlight unverified content.
+		if (this._candidate.value !== lease || lease.getModel(resource) !== model || !lease.isUnchanged()) {
+			return changedAnchor();
 		}
 
 		this._revealing++;
@@ -385,24 +378,24 @@ export class WalkthroughService extends Disposable implements IWalkthroughServic
 			this._revealing--;
 		}
 
+		// The session checks this lease again immediately before publishing playing.
+		this._candidate.clearAndLeak();
+		this._lease.value = lease;
+		this._leaseListener.value = lease.onDidChangeContent(() => this._onCitedContentChanged(lease));
 		this._setRevealed({ editor, resource, step });
-		this._userTookOver = false;
+		this._trackActiveSelection();
 		return OK;
 	}
+
+	//#endregion
+
+	//#region Editor tracking
 
 	private _setRevealed(revealed: IRevealedEditor): void {
 		this._revealed = revealed;
 		const store = new DisposableStore();
 		const editor = revealed.editor;
-		store.add(editor.onDidChangeCursorSelection(e => {
-			if (this._revealing > 0) {
-				return;
-			}
-			// Only keyboard and mouse are the user; api, model, restoreState etc. are not.
-			if (e.source === 'keyboard' || e.source === 'mouse') {
-				this._onUserNavigation();
-			}
-		}));
+
 		store.add(editor.onDidChangeModel(() => this._updateEditor()));
 		store.add(editor.onDidDispose(() => {
 			if (this._revealed?.editor === editor) {
@@ -414,13 +407,40 @@ export class WalkthroughService extends Disposable implements IWalkthroughServic
 		this._revealedListeners.value = store;
 	}
 
+	private _trackActiveSelection(): void {
+		const editor = getCodeEditor(this._editorService.activeTextEditorControl);
+		this._activeSelectionListener.value = editor?.onDidChangeCursorSelection(e => {
+			if (((this._session && this._captured) || this._restoringResource) && (e.source === 'keyboard' || e.source === 'mouse')) {
+				this._onUserNavigation();
+			}
+		});
+	}
+
 	private _onDidActiveEditorChange(): void {
-		const revealed = this._revealed;
-		if (this._revealing > 0 || !this._session || !revealed) {
+		this._trackActiveSelection();
+		if (this._restoringResource && !isEqual(this._editorService.activeEditor?.resource, this._restoringResource)) {
+			this._onUserNavigation();
+		}
+		if (!this._session) {
 			return;
 		}
-		const active = getCodeEditor(this._editorService.activeTextEditorControl);
-		if (active !== revealed.editor || !isEqual(revealed.editor.getModel()?.uri, revealed.resource)) {
+		// An asynchronous open must not mask a user switching to another file.
+		if (this._openingResource) {
+			if (!isEqual(this._editorService.activeEditor?.resource, this._openingResource)) {
+				this._onUserNavigation();
+			}
+			return;
+		}
+		if (this._revealing > 0) {
+			return;
+		}
+		const revealed = this._revealed;
+		if (revealed) {
+			const active = getCodeEditor(this._editorService.activeTextEditorControl);
+			if (active !== revealed.editor || !isEqual(revealed.editor.getModel()?.uri, revealed.resource)) {
+				this._onUserNavigation();
+			}
+		} else if (this._captured) {
 			this._onUserNavigation();
 		}
 		this._updateEditor();
@@ -429,23 +449,28 @@ export class WalkthroughService extends Disposable implements IWalkthroughServic
 	/** The user moved the selection or switched editors: they own navigation now. */
 	private _onUserNavigation(): void {
 		this._userTookOver = true;
+		this._navGeneration++;
+		// Pauses when playing; cancels any pending movement in every state.
 		if (!this._session?.pause()) {
 			this._updateEditor();
 		}
 	}
 
-	private _onCitedContentChanged(step: IWalkthroughStep): void {
+	private _onCitedContentChanged(lease: WalkthroughStepLease): void {
 		const session = this._session;
-		if (session && session.isVerified && session.step === step && this._stepResourcesFor === step) {
+		if (session && this._lease.value === lease && session.isVerified && session.step === lease.step) {
 			session.citedContentChanged();
 		}
 	}
 
-	private _onSessionChange(): void {
-		const session = this._session;
-		if (session && !session.isVerified && session.state === WalkthroughSessionState.Completed) {
-			this._stepResources.clear();
-			this._stepResourcesFor = undefined;
+	private _onSessionChange(session: WalkthroughSession): void {
+		if (session !== this._session) {
+			return;
+		}
+		if (!session.isVerified) {
+			// Only a shown, verified step needs its cited models observed.
+			this._lease.clear();
+			this._leaseListener.clear();
 		}
 		this._computeEditor();
 		this._onDidChange.fire();
@@ -498,18 +523,33 @@ export class WalkthroughService extends Disposable implements IWalkthroughServic
 	}
 
 	/** Reopens the captured editor in its group. Never closes tabs or touches documents. */
-	private async _restoreEditorState(captured: ICapturedEditorState): Promise<void> {
+	private async _restoreEditorState(captured: ICapturedEditorState, generation: number): Promise<void> {
+		if (generation !== this._navGeneration) {
+			return;
+		}
 		const group = this._editorGroupsService.getGroup(captured.groupId);
 		if (!group || captured.input.isDisposed() || !group.contains(captured.input) || !this._isCapturedDocumentUnchanged(captured)) {
 			return;
 		}
-		const pane = await group.openEditor(captured.input);
-		if (!captured.viewState || !captured.model || (this._session && this._session.state !== WalkthroughSessionState.Preview)) {
+		this._restoringResource = captured.input.resource;
+		this._trackActiveSelection();
+		this._revealing++;
+		let pane: IEditorPane | undefined;
+		try {
+			pane = await this._editorService.openEditor(captured.input, { preserveFocus: true, activation: EditorActivation.PRESERVE }, group.id);
+		} finally {
+			this._revealing--;
+			this._restoringResource = undefined;
+		}
+		if (generation !== this._navGeneration || !captured.viewState || !captured.model) {
 			return;
 		}
 		const editor = getCodeEditor(pane?.getControl());
 		if (editor && editor.getModel() === captured.model && this._isCapturedDocumentUnchanged(captured)) {
 			editor.restoreViewState(captured.viewState);
+			if (generation === this._navGeneration) {
+				this._editorGroupsService.activateGroup(group);
+			}
 		}
 	}
 
