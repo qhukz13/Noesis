@@ -79,6 +79,24 @@ export interface IWalkthroughService {
 	 */
 	openPlan(resource: URI, token: CancellationToken): Promise<WalkthroughOpenResult>;
 
+	/**
+	 * Validates walkthrough plan text that is not stored in a file (e.g. a plan
+	 * compiled from model output) exactly like {@link openPlan}: same validator,
+	 * same limits (including the UTF-8 byte size limit), same outcome (`preview`
+	 * on success; issues and an untouched session on failure). Nothing is
+	 * written to disk.
+	 *
+	 * @param origin Synthetic URI (e.g. scheme `noesis-explain`) identifying the
+	 * plan's origin for labels and diagnostics. It is never read or written.
+	 * @param workspaceFolder Must be the URI of an open workspace folder; plan
+	 * root `"."` resolves to it.
+	 *
+	 * Shares the load generation of {@link openPlan}: a newer `openPlan`,
+	 * `openPlanFromText` or {@link stop} cancels a pending one, and vice versa.
+	 * The result is always delivered asynchronously.
+	 */
+	openPlanFromText(text: string, origin: URI, workspaceFolder: URI, token: CancellationToken): Promise<WalkthroughOpenResult>;
+
 	/** From `preview`: capture editor state, verify and reveal the entry step. */
 	start(): Promise<void>;
 
