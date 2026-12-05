@@ -8,9 +8,16 @@ import { IInstantiationService } from '../../../../../platform/instantiation/com
 import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../../common/contributions.js';
 import { IExplainProviderRegistry } from '../explainProvider.js';
 import { FixtureExplainProvider } from './fixtureProvider.js';
+import { LanguageModelExplainProvider } from './languageModelProvider.js';
+import { NoesisFixtureLanguageModelVendor } from './nativeFixtureVendor.js';
 import { OpenAICompatibleProvider } from './openAICompatibleProvider.js';
 
-/** Registers the `openaiCompatible` and `fixture` explain providers. The `browser` contribution file only has to import this module. */
+/**
+ * Registers the `openaiCompatible`, `fixture` and `languageModel` explain
+ * providers, and the native `noesis-fixture` language model vendor (which only
+ * registers itself while `noesis.explain.fixture.responseFile` is set). The
+ * `browser` contribution file only has to import this module.
+ */
 export class ExplainProvidersContribution extends Disposable implements IWorkbenchContribution {
 
 	static readonly ID = 'noesis.explain.providers';
@@ -22,6 +29,8 @@ export class ExplainProvidersContribution extends Disposable implements IWorkben
 		super();
 		this._register(registry.register(instantiationService.createInstance(OpenAICompatibleProvider, {})));
 		this._register(registry.register(instantiationService.createInstance(FixtureExplainProvider)));
+		const fixtureVendor = this._register(instantiationService.createInstance(NoesisFixtureLanguageModelVendor));
+		this._register(registry.register(instantiationService.createInstance(LanguageModelExplainProvider, fixtureVendor)));
 	}
 }
 

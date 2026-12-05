@@ -23,7 +23,14 @@ const CONSENT_TARGET = StorageTarget.MACHINE;
 /** Builds the consent dialog detail: model, files with line ranges and bytes, totals. Contains no file content. */
 export function explainConsentDetail(summary: IExplainDisclosureSummary): string {
 	const lines: string[] = [];
-	if (summary.endpoint) {
+	const native = summary.endpoint?.native;
+	if (summary.endpoint && native) {
+		// A native language model: the identity consent is bound to is vendor + providing extension + model.
+		lines.push(localize('noesisExplain.consent.nativeVendor', "Language model provider: {0} (vendor {1})", native.vendorDisplayName, native.vendor));
+		lines.push(localize('noesisExplain.consent.nativeExtension', "Provided by extension: {0}", native.extensionId));
+		lines.push(localize('noesisExplain.consent.nativeModel', "Model: {0} ({1})", native.modelName, summary.endpoint.model));
+		lines.push(localize('noesisExplain.consent.nativeRemote', "The extension decides where the code is sent; treat it as remote."));
+	} else if (summary.endpoint) {
 		lines.push(localize('noesisExplain.consent.origin', "Endpoint: {0}", summary.endpoint.origin));
 		lines.push(localize('noesisExplain.consent.model', "Model: {0}", summary.endpoint.model));
 	}

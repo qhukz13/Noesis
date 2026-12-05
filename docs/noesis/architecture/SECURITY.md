@@ -29,6 +29,17 @@ Opening a workspace is not consent to upload it. Grant source disclosure per wor
 
 Default allowed operations: read approved source, render validated annotations, maintain local session data. No source modifications, staging, commits, shell, arbitrary network tools or automated acceptance of generated changes. Normal user editing in the editor remains possible and invalidates affected explanation state.
 
+## Native AI integration
+
+Since v0.2.1 (see [ADR-006](../decisions/ADR-006-NATIVE-AI-BRIDGE.md)), Explain can use models from the upstream `ILanguageModelsService` through the `languageModel` provider. The rules below were verified in source at ad941fc.
+
+- **What is reused:** the model registry and the request path (`selectLanguageModels`, `lookupLanguageModel`, `sendChatRequest` streaming `{ stream, result }`). Extensions contribute vendors through `languageModelChatProviders` and `vscode.lm.registerLanguageModelChatProvider`.
+- **What stays custom, and why:** the prompt builder, the context collector and redaction, the draft parser, the trusted compiler, consent, and the size and time limits. These are what make an explanation bounded, source-linked and safe to open. The `openaiCompatible` and `fixture` providers also stay, as the fallback and the internal test provider.
+- **What is sent:** one system and one user text message, with no tools, no tool definitions and no attachments. Streamed text parts are joined under the 1 MiB limit. A tool call, data, thinking or unknown part fails the run as `malformedOutput` and is never executed.
+- **Remote by default:** every native model is remote except Noesis' in-process `noesis-fixture` test vendor, and that vendor counts as local only while Noesis' own provider serves it. An extension decides where its model sends data, so a "local" vendor such as Ollama cannot be verified. Native sign-in or authentication never implies disclosure consent.
+- **Consent identity:** workspace folder + origin `lm:<vendor>/<extension id>` (lower-cased) + native model identifier. The dialog names the vendor, the providing extension and the model. The pre-dispatch re-check sends nothing if the vendor, the extension or the model changed. An unknown or removed model gives `noProvider` before anything is read.
+- **Copilot:** the built-in `extensions/copilot` BYOK providers register only while `isClientBYOKAllowed(hasGitHubSession, copilotToken)` is true. That is true when there is no GitHub session. With a session it requires a Copilot token that is internal, individual or BYOK-enabled. Third-party extensions do not depend on Copilot. Whether the Copilot extension is built and activated in Noesis has not been verified.
+
 ## Accuracy and incident response
 
 A source-resolved badge means the location exists at a version; it is not a security or correctness guarantee. Label inferred claims and incomplete coverage. Do not reproduce private reasoning from external agents; use only documented accessible outputs. Explanations must not replace tests or human accountability.

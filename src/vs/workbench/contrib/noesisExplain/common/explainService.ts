@@ -6,7 +6,7 @@
 import { CancellationToken } from '../../../../base/common/cancellation.js';
 import { Event } from '../../../../base/common/event.js';
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
-import { IExplainProgress, IExplainRequest, IExplainResult } from './explain.js';
+import { IExplainLanguageModel, IExplainProgress, IExplainRequest, IExplainResult } from './explain.js';
 
 export const IExplainService = createDecorator<IExplainService>('noesisExplainService');
 
@@ -37,6 +37,15 @@ export interface IExplainService {
 	readonly busy: boolean;
 
 	explain(request: IExplainRequest, onProgress: (progress: IExplainProgress) => void, token: CancellationToken): Promise<IExplainResult>;
+
+	/**
+	 * The selectable native language models (`ILanguageModelsService`) an
+	 * explanation can use, via `noesis.explain.languageModel.id` or
+	 * {@link IExplainRequest.modelId}. Resolves the native model list (which may
+	 * activate model-providing extensions); sends nothing. Empty if the native
+	 * bridge is not available. Never rejects except for cancellation.
+	 */
+	getLanguageModels(token: CancellationToken): Promise<readonly IExplainLanguageModel[]>;
 
 	/** Forgets every recorded remote disclosure consent. */
 	revokeConsent(): Promise<void>;

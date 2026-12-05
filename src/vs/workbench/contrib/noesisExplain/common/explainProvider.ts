@@ -13,7 +13,7 @@ import { CancellationToken } from '../../../../base/common/cancellation.js';
 import { Event } from '../../../../base/common/event.js';
 import { IDisposable } from '../../../../base/common/lifecycle.js';
 import { createDecorator } from '../../../../platform/instantiation/common/instantiation.js';
-import { ExplainErrorCode } from './explain.js';
+import { ExplainErrorCode, IExplainLanguageModel, IExplainNativeModelInfo } from './explain.js';
 
 export interface IExplainPrompt {
 	/** Instructions, output schema and rules. Contains no workspace content. */
@@ -36,6 +36,14 @@ export interface IExplainEndpoint {
 	/** Host name (no credentials, path or query), e.g. `127.0.0.1` or `api.example.com`. */
 	readonly host: string;
 	readonly model: string;
+	/** Present for native language models: vendor, providing extension and model name for the consent dialog. */
+	readonly native?: IExplainNativeModelInfo;
+}
+
+/** Per-request options the service passes to every provider call of one explanation. */
+export interface IExplainProviderRequestOptions {
+	/** Native model override (`IExplainRequest.modelId`); only the `languageModel` provider reads it. */
+	readonly modelId?: string;
 }
 
 /** Error codes a provider may fail with. */
@@ -71,15 +79,23 @@ export interface IExplainModelProvider {
 	 * True unless the endpoint host is loopback (`localhost`, `127.0.0.0/8`,
 	 * `::1`). Remote providers require explicit disclosure consent.
 	 */
-	isRemote(): boolean;
+	isRemote(options?: IExplainProviderRequestOptions): boolean;
 	/** Endpoint for the consent prompt; `undefined` if not configured or local-only (fixture). */
-	describeEndpoint(): IExplainEndpoint | undefined;
+	describeEndpoint(options?: IExplainProviderRequestOptions): IExplainEndpoint | undefined;
 	/**
 	 * Sends the prompt and returns the raw text. Must honour `token`, enforce
 	 * the configured timeout and a response size limit, and reject with
 	 * {@link ExplainProviderError}. Has no side effects beyond the request.
 	 */
-	generate(prompt: IExplainPrompt, token: CancellationToken): Promise<IExplainProviderResponse>;
+	generate(prompt: IExplainPrompt, token: CancellationToken, options?: IExplainProviderRequestOptions): Promise<IExplainProviderResponse>;
+	/**
+	 * Optional asynchronous preparation, called once per explanation before the
+	 * endpoint is first read and before anything is collected (e.g. resolving
+	 * the native model list). Must not read workspace content or send anything.
+	 */
+	prepare?(options: IExplainProviderRequestOptions, token: CancellationToken): Promise<void>;
+	/** Optional: the selectable models of a provider backed by a model catalogue (the native bridge). */
+	listModels?(token: CancellationToken): Promise<readonly IExplainLanguageModel[]>;
 }
 
 export const IExplainProviderRegistry = createDecorator<IExplainProviderRegistry>('noesisExplainProviderRegistry');

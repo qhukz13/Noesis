@@ -40,6 +40,15 @@ export class FixtureExplainProvider implements IExplainModelProvider {
 	}
 
 	async generate(_prompt: IExplainPrompt, token: CancellationToken): Promise<IExplainProviderResponse> {
+		return { text: await this.readResponse(token) };
+	}
+
+	/**
+	 * Reads the fixture response file (size-limited, cancellable). Also used by
+	 * the native `noesis-fixture` language model vendor. Rejects with
+	 * {@link ExplainProviderError}.
+	 */
+	async readResponse(token: CancellationToken): Promise<string> {
 		throwIfCancelled(token);
 
 		const resource = this.resolveResponseFile();
@@ -64,7 +73,7 @@ export class FixtureExplainProvider implements IExplainModelProvider {
 			throw new ExplainProviderError(ExplainErrorCode.NoProvider, missing ? 'The fixture response file does not exist.' : 'The fixture response file could not be read.');
 		}
 		throwIfCancelled(token);
-		return { text };
+		return text;
 	}
 
 	private resolveResponseFile(): URI {

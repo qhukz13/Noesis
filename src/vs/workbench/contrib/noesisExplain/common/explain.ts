@@ -64,6 +64,41 @@ export interface IExplainRequest {
 	/** The user's question; may be empty (then "explain the selection"). At most {@link EXPLAIN_MAX_QUESTION_LENGTH}. */
 	readonly question: string;
 	readonly depth: ExplainDepth;
+	/**
+	 * Optional per-request native language model (an identifier returned by
+	 * `IExplainService.getLanguageModels`). When set, this explanation uses the
+	 * `languageModel` provider with this model, whatever `noesis.explain.provider`
+	 * and `noesis.explain.languageModel.id` say. It is validated against the
+	 * current native model list before anything is read; an unknown model gives
+	 * `noProvider`. Consent rules are unchanged.
+	 */
+	readonly modelId?: string;
+}
+
+//#endregion
+
+//#region Native language models
+
+/** Vendor of the deterministic native test model; registered only while `noesis.explain.fixture.responseFile` is set. */
+export const NOESIS_FIXTURE_LM_VENDOR = 'noesis-fixture';
+
+/** Identity of a native (`ILanguageModelsService`) model, shown in the consent dialog. Never contains credentials. */
+export interface IExplainNativeModelInfo {
+	/** Language model vendor id, e.g. `copilot` or a third-party vendor. */
+	readonly vendor: string;
+	readonly vendorDisplayName: string;
+	/** Lower-cased identifier of the extension that provides the model. */
+	readonly extensionId: string;
+	/** Human readable model name. */
+	readonly modelName: string;
+}
+
+/** A selectable native model, as listed by `IExplainService.getLanguageModels`. */
+export interface IExplainLanguageModel extends IExplainNativeModelInfo {
+	/** Native model identifier: the value for `noesis.explain.languageModel.id` and `IExplainRequest.modelId`. */
+	readonly id: string;
+	/** False only for the native fixture model; every other native model is remote and needs consent. */
+	readonly remote: boolean;
 }
 
 //#endregion
@@ -99,7 +134,13 @@ export interface IExplainDisclosureSummary {
 	readonly providerDisplayName: string;
 	/** True if the endpoint is not a loopback host; requires consent. */
 	readonly remote: boolean;
-	readonly endpoint?: { readonly host: string; readonly origin: string; readonly model: string };
+	readonly endpoint?: {
+		readonly host: string;
+		readonly origin: string;
+		readonly model: string;
+		/** Present for native language models (`languageModel` provider). */
+		readonly native?: IExplainNativeModelInfo;
+	};
 	/**
 	 * Workspace folder of the request. Remembered consent is keyed by this
 	 * folder, the endpoint host and the model; without it consent can only be
@@ -226,14 +267,16 @@ export type IExplainResult = IExplainSuccess | IExplainFailure;
 /** URI scheme of synthetic plan origins (labels and issues only; never read or written). */
 export const EXPLAIN_ORIGIN_SCHEME = 'noesis-explain';
 
-export type ExplainProviderSetting = 'none' | 'openaiCompatible' | 'fixture';
+export type ExplainProviderSetting = 'none' | 'openaiCompatible' | 'fixture' | 'languageModel';
 
-export const EXPLAIN_PROVIDER_SETTINGS: readonly ExplainProviderSetting[] = ['none', 'openaiCompatible', 'fixture'];
+export const EXPLAIN_PROVIDER_SETTINGS: readonly ExplainProviderSetting[] = ['none', 'openaiCompatible', 'fixture', 'languageModel'];
 
 /** Provider ids; equal to the `noesis.explain.provider` values except `none`. */
 export const ExplainProviderIds = Object.freeze({
 	openaiCompatible: 'openaiCompatible',
 	fixture: 'fixture',
+	/** Bridge to the native language model infrastructure (`ILanguageModelsService`). */
+	languageModel: 'languageModel',
 } as const);
 
 /**
@@ -242,8 +285,10 @@ export const ExplainProviderIds = Object.freeze({
  * deferred (see the module README).
  */
 export const ExplainSettings = Object.freeze({
-	/** `none` (default) | `openaiCompatible` | `fixture`. */
+	/** `none` (default) | `openaiCompatible` | `fixture` | `languageModel`. */
 	provider: 'noesis.explain.provider',
+	/** Native model identifier used by the `languageModel` provider (see `IExplainService.getLanguageModels`). */
+	languageModelId: 'noesis.explain.languageModel.id',
 	/** Base URL of an OpenAI-compatible endpoint, e.g. `http://127.0.0.1:11434/v1`. */
 	openaiCompatibleBaseUrl: 'noesis.explain.openaiCompatible.baseUrl',
 	/** Model name sent to the OpenAI-compatible endpoint. */
