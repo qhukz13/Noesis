@@ -1,4 +1,35 @@
 <!-- Copyright (c) Microsoft Corporation. All rights reserved. Licensed under the MIT License. -->
+# Explain end-to-end verification (V2-05b)
+
+`explain.e2e.mjs` exercises the real Explain pipeline with local deterministic provider responses. It uses copied launch, CDP connection, portable settings, command-palette and DOM helpers from `walkthrough.e2e.mjs`; the existing walkthrough harness is unchanged. No model, API key or endpoint is needed. It drives native inputs and walkthrough commands through the UI, never private application services.
+
+## Run Explain
+
+Use the same compiled-build prerequisites listed below: Node 22+, installed checkout dependencies with Playwright, `.build/electron`, compiled `out/` including the Explain contribution, and an X11 display. The harness sets `VSCODE_SKIP_PRELAUNCH=1`; it does not install or compile anything. The app must use its default English UI for the documented-message assertions.
+
+```sh
+node test/noesis/e2e/explain.e2e.mjs
+node test/noesis/e2e/explain.e2e.mjs --repo /path/to/built/checkout --out /tmp/noesis-explain-e2e
+```
+
+`--repo` supplies both the built app and fixtures. `--out` must be outside both the script checkout and built checkout; its default is a fresh temp directory. Optional `--port` chooses the CDP port (otherwise a free loopback port); `--keep-temp` retains disposable profiles and workspace copies. Extensions are always disabled. Unlike the walkthrough harness, Explain has no `--keep-open` or `--enable-extensions` option.
+
+Each of a–c launches a fresh app/profile against a separate copy of the complete `walkthrough-sample` tree. Only that app's isolated `portable/user-data/User/settings.json` receives `noesis.explain.provider: "fixture"` and an absolute `noesis.explain.fixture.responseFile`. Portable mode, explicit user-data/extensions directories, and removal of inherited editor environment variables prevent reuse of the real profile. There are no mid-run settings reloads. Startup overlays are dismissed before observation starts; no dialogs are accepted or dismissed during an Explain request.
+
+| Scenario | Assertions |
+| --- | --- |
+| a | Open `order.mjs`, select lines 6–12 using the keyboard, verify the selection count and Explain's selected-code prompt, enter a question and accept the focused default Standard depth. Observe no disclosure consent dialog. Require the expected preview with no highlight; Start and check all three generated step ids, full claim text, active filenames and exact highlighted line sets against the explicit expected table. Next through completion, Stop, and require no surface/highlight. |
+| b | With `malformed.draft.json`, require “The provider response was not a valid walkthrough. No preview was opened.” Observe the DOM throughout the request and a further second after the error; fail if any walkthrough surface or highlight appears. |
+| c | With `all-invalid.draft.json`, require “No walkthrough steps had usable source references. No preview was opened.” Apply the same continuous no-walkthrough observation as b. |
+| d | After all app process groups have exited, compare SHA-256 snapshots of every file (including hidden fixtures), directory and symlink in all three workspace copies and the original sample tree. Fail on additions, removals or changes. |
+| e | **Permitted network-check fallback:** assert all three isolated user settings still select `fixture`, point to the expected absolute response file, and have no workspace settings override. This asserts local-provider configuration, not whole-app network silence. |
+
+Renderer CDP network events cannot observe Electron main/shared-process requests or traffic before attachment. The provider uses the platform request service, so an empty renderer trace would not establish that no network request left the app. Scenario e therefore uses the task's explicit fixture-setting fallback instead of claiming complete network observation. The fixture provider reads local response text and has no endpoint or network transport. Telemetry, updates, experiments and extensions are disabled as in the walkthrough harness.
+
+Line ranges are checked using decoration rectangles against the midpoints of visible Monaco line-number rows, with word wrap off. Every step must match the entire expected line set, not just contain a decoration. Fixture line choices and exact source quotes are documented in [the Explain fixture README](../fixtures/explain/README.md).
+
+Output includes a per-scenario PASS/FAIL summary, `report.json`, `harness.log`, one launch log per app, step screenshots and failure screenshots when the renderer is reachable. Any scenario failure, missing scenario or harness error exits non-zero. A 585-second watchdog kills the current process group and reports incomplete scenarios as failures. Ordinary shutdown disconnects CDP and terminates the isolated process group, escalating to SIGKILL if needed, before checking workspace integrity. Signals also kill the process group and exit non-zero; interrupted runs retain temp files for diagnosis. Temporary data is otherwise removed unless `--keep-temp` is supplied; reports remain.
+
 # Walkthrough end-to-end verification (NW-05)
 
 `walkthrough.e2e.mjs` launches the **real built** Code - OSS dev app through
