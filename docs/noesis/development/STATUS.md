@@ -1,10 +1,15 @@
 # Noesis — current state
 
-Updated: 2026-12-04
+Updated: 2026-12-05 · **v0.2 checkpoint `noesis-v0.2` at `ad941fc45ec` (`ad941fc`, orch/integration)**
 
-- **v0.1 complete on `066441e` (orch/integration)**. P2-001/P2-002 complete for the Interactive Walkthrough Prototype.
-- Verified on integrated revision `066441e` (2026-12-05): NW-01 + NW-04c fixtures + NW-02b engine head `995f09e` + NW-03 UI head `6058ee3` + NW-05/05b/05c harness.
-- Full client typecheck, contribution oxlint and fast transpile pass. Node unit tests: 100 passing; Electron renderer tests: 31 passing, 0 failing; fixture oracle: 22 passing; real-app e2e: 10/10 scenarios pass. See [testing](TESTING.md) for coverage and limits.
-- Full compile: `gulp compile` finished with 0 errors (2.17 min). The Copilot extension compile (`pnpm -C extensions/copilot run compile`) passed. `pnpm run compile` itself is not usable here because a nested pnpm v11.8.0 is on PATH; the gulp entry point was run directly under Node 24.22.3.
-- Founder instruction 2026-12-04: complete v0.1, then begin v0.2 **AI-powered Walkthrough**. [CURRENT_TASK](CURRENT_TASK.md) defines authorization, exclusions and the pending real provider/endpoint/key decision.
-- Verified on Void Linux X11 only; no screen-reader test yet. [Handoff](HANDOFF.md) records known limitations and the demo.
+v0.1 Interactive Walkthrough Prototype is checkpointed as `noesis-v0.1`; v0.2 Explain with Noesis is checkpointed as `noesis-v0.2`. Both are integration checkpoints, not stable releases.
+
+The orchestrator verified exact revision `ad941fc45ec` on 2026-12-05: `gulp compile` 0 errors; typecheck, oxlint and transpile passed; 239 Node and 109 Electron unit tests passed; Explain real-app e2e 5/5 and walkthrough real-app e2e 10/10 passed. Explain covered selection → question/depth → preview → three highlighted steps across two files, malformed/all-invalid response errors, a byte-identical workspace and no consent prompt for the local fixture.
+
+Only the deterministic fixture provider has been exercised. **Real-model integration is unverified; no real AI-generated explanation has been produced.** The OpenAI-compatible adapter is untested against a real endpoint.
+
+**v0.2.1 Native AI & Extension Integration is in progress:** native language model bridge (NA-01), Agent Host investigation (NA-04), model picker UI and extension smoke tests. [CURRENT_TASK](CURRENT_TASK.md) defines authorization and security constraints.
+
+Manual VSIX installation exists; no gallery is configured, Open VSX is unconfigured/untested, and extension smoke tests are pending. Verification is limited to Void Linux X11; no screen-reader test yet.
+
+See [TESTING](TESTING.md), [HANDOFF](HANDOFF.md) and [release workflow](RELEASING.md).

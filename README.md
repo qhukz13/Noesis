@@ -1,84 +1,85 @@
 # Noesis
 
-Noesis is the founder's personal Code - OSS fork, intended to become a useful daily editor with interactive walkthroughs, source-linked explanations, diagrams and eventually live coding-agent change explanations.
+**AI writes code. Humans should still understand it.**
 
-Read [project overview](NOESIS.md), [handoff](docs/noesis/development/HANDOFF.md), [documentation](docs/noesis/README.md) and [agent instructions](AGENTS.md). The original upstream README and legal context follow unchanged. Noesis feature work and product rebranding are outside the current Phase 1 task.
+Noesis is a code editor built on Code - OSS, focused on interactive AI-powered code comprehension.
 
----
+## Overview and philosophy
 
-# Visual Studio Code - Open Source ("Code - OSS")
-[![Feature Requests](https://img.shields.io/github/issues/microsoft/vscode/feature-request.svg)](https://github.com/microsoft/vscode/issues?q=is%3Aopen+is%3Aissue+label%3Afeature-request+sort%3Areactions-%2B1-desc)
-[![Bugs](https://img.shields.io/github/issues/microsoft/vscode/bug.svg)](https://github.com/microsoft/vscode/issues?utf8=✓&q=is%3Aissue+is%3Aopen+label%3Abug)
+Noesis is a personal engineering project intended to become the founder's daily editor. Explanations belong beside the source: navigate at your own pace, inspect the evidence, and keep control of the editor. A valid source location does not prove that an explanation is correct.
 
-## The Repository
+## Working features
 
-This repository ("`Code - OSS`") is where we (Microsoft) develop the [Visual Studio Code](https://code.visualstudio.com) product together with the community. Not only do we work on code and issues here, but we also publish our [roadmap](https://github.com/microsoft/vscode/wiki/Roadmap), [monthly iteration plans](https://github.com/microsoft/vscode/wiki/Iteration-Plans), and our [endgame plans](https://github.com/microsoft/vscode/wiki/Running-the-Endgame). This source code is available to everyone under the standard [MIT license](https://github.com/microsoft/vscode/blob/main/LICENSE.txt).
+- **v0.1 — Interactive Walkthrough Prototype:** preview local plans, follow highlighted steps across files, move backward and forward, pause/resume, and stop. Freshness checks prevent stale references from being highlighted.
+- **v0.2 — Explain with Noesis:** selection → question and depth → walkthrough preview → source-linked playback. The pipeline is verified with a deterministic fixture provider, including malformed and all-invalid response errors. Fixture output is not AI-generated.
 
-## Visual Studio Code
+## Status
 
-<p align="center">
-  <img alt="VS Code in action" src="https://github.com/user-attachments/assets/56af271c-949d-454c-a3ea-16188c063414">
-</p>
+`noesis-v0.1` and `noesis-v0.2` are **integration checkpoints, not stable releases**. The v0.2 checkpoint is `ad941fc45ec` on `orch/integration`, verified by the orchestrator on 2026-12-05: full compile with 0 errors; typecheck, oxlint and transpile passed; 239 Node and 109 Electron unit tests passed; Explain e2e 5/5 and walkthrough e2e 10/10 passed.
 
-[Visual Studio Code](https://code.visualstudio.com) is a distribution of the `Code - OSS` repository with Microsoft-specific customizations released under a traditional [Microsoft product license](https://code.visualstudio.com/License/).
+**Real-model integration is unverified. No real AI-generated explanation has been produced yet.** Only the deterministic fixture provider has been exercised end to end. See [verification](docs/noesis/development/TESTING.md) and [changelog](CHANGELOG.md).
 
-[Visual Studio Code](https://code.visualstudio.com) combines the simplicity of a code editor with what developers need for their core edit-build-debug cycle. It provides comprehensive code editing, navigation, and understanding support along with lightweight debugging, a rich extensibility model, and lightweight integration with existing tools.
+## Screenshots
 
-Visual Studio Code is updated monthly with new features and bug fixes. You can download it for Windows, macOS, and Linux on the [Visual Studio Code website](https://code.visualstudio.com/Download). To get the latest releases every day, install the [Insiders build](https://code.visualstudio.com/insiders).
+Real app captures from the e2e harness at `ad941fc45ec`; the app retains its Code - OSS identity.
 
-## Contributing
+![Local walkthrough showing a highlighted source step and inline navigation](docs/noesis/media/v02-walkthrough.png)
 
-There are many ways in which you can participate in this project, for example:
+*v0.1 walkthrough playback at the v0.2 checkpoint, using a local fixture plan.*
 
-* [Submit bugs and feature requests](https://github.com/microsoft/vscode/issues), and help us verify them as they are checked in
-* Review [source code changes](https://github.com/microsoft/vscode/pulls)
-* Review the [documentation](https://github.com/microsoft/vscode-docs) and make pull requests for anything from typos to new content.
+![Explain fixture result showing the first of three source-linked steps](docs/noesis/media/v02-explain-fixture.png)
 
-If you are interested in fixing issues and contributing directly to the codebase, please see the document [How to Contribute](https://github.com/microsoft/vscode/wiki/How-to-Contribute), which covers the following:
+*Explain with Noesis: deterministic fixture response compiled into a walkthrough, not AI-generated output.*
 
-* [How to build and run from source](https://github.com/microsoft/vscode/wiki/How-to-Contribute)
-* [The development workflow, including debugging and running tests](https://github.com/microsoft/vscode/wiki/How-to-Contribute#debugging)
-* [Coding guidelines](https://github.com/microsoft/vscode/wiki/Coding-Guidelines)
-* [Submitting pull requests](https://github.com/microsoft/vscode/wiki/How-to-Contribute#pull-requests)
-* [Finding an issue to work on](https://github.com/microsoft/vscode/wiki/How-to-Contribute#where-to-contribute)
-* [Contributing to translations](https://aka.ms/vscodeloc)
+## Planned / not yet working
 
-## Feedback
+- **v0.2.1 — Native AI & Extension Integration (in progress):** a thin bridge to the native Code - OSS language model service, model picker, Agent Host investigation, and extension install/activation smoke tests.
+- **v0.3 — Interactive understanding (next):** follow-up questions, explanation branching and source-linked diagrams.
+- Live Mode is not implemented. Product branding is a later small task.
 
-* Ask a question on [Stack Overflow](https://stackoverflow.com/questions/tagged/vscode)
-* [Request a new feature](CONTRIBUTING.md)
-* Upvote [popular feature requests](https://github.com/microsoft/vscode/issues?q=is%3Aopen+is%3Aissue+label%3Afeature-request+sort%3Areactions-%2B1-desc)
-* [File an issue](https://github.com/microsoft/vscode/issues)
-* Connect with the extension author community on [GitHub Discussions](https://github.com/microsoft/vscode-discussions/discussions) or [Slack](https://aka.ms/vscode-dev-community)
-* Follow [@code](https://x.com/code) and let us know what you think!
+See the [roadmap](docs/noesis/planning/ROADMAP.md) and [current authorization](docs/noesis/development/CURRENT_TASK.md).
 
-See our [wiki](https://github.com/microsoft/vscode/wiki/Feedback-Channels) for a description of each of these channels and information on some other available community-driven channels.
+## Build and launch
 
-## Related Projects
+Use the pinned toolchain and host prerequisites in [BUILD](docs/noesis/development/BUILD.md). After dependency setup, its verified sequential build lanes are:
 
-Many of the core components and extensions to VS Code live in their own repositories on GitHub. For example, the [node debug adapter](https://github.com/microsoft/vscode-node-debug) and the [mono debug adapter](https://github.com/microsoft/vscode-mono-debug) repositories are separate from each other. For a complete list, please visit the [Related Projects](https://github.com/microsoft/vscode/wiki/Related-Projects) page on our [wiki](https://github.com/microsoft/vscode/wiki).
+```bash
+corepack pnpm run build-fast --client-only
+corepack pnpm run gulp transpile-extensions compile-extension-media
+corepack pnpm -C extensions/copilot run compile
+./scripts/code.sh --user-data-dir /tmp/noesis-demo/profile --extensions-dir /tmp/noesis-demo/extensions
+```
 
-## Bundled Extensions
+Fast build lanes transpile; they are not a full typecheck. BUILD records the full-compile workaround and walkthrough demo commands. Launch verification is limited to Void Linux X11.
 
-VS Code includes a set of built-in extensions located in the [extensions](extensions) folder, including grammars and snippets for many languages. Extensions that provide rich language support (inline suggestions, Go to Definition) for a language have the suffix `language-features`. For example, the `json` extension provides coloring for `JSON` and the `json-language-features` extension provides rich language support for `JSON`.
+## Extension compatibility
 
-## Development Container
+Manual VSIX installation exists. No extension gallery is configured; Open VSX is not configured or tested. Extension install/activation smoke tests are pending in v0.2.1, so compatibility with particular extensions is not yet established. See the [extension audit](docs/noesis/research/EXTENSIONS_AND_PRODUCT.md).
 
-This repository includes a Visual Studio Code Dev Containers / GitHub Codespaces development container.
+## AI providers and limitations
 
-* For [Dev Containers](https://aka.ms/vscode-remote/download/containers), use the **Dev Containers: Clone Repository in Container Volume...** command, which creates a Docker volume for better disk I/O on macOS and Windows.
-  * If you already have VS Code and Docker installed, you can also click [here](https://vscode.dev/redirect?url=vscode://ms-vscode-remote.remote-containers/cloneInVolume?url=https://github.com/microsoft/vscode) to get started. This will cause VS Code to automatically install the Dev Containers extension if needed, clone the source code into a container volume, and spin up a dev container for use.
+No provider, endpoint or credentials are configured by default. The fixture provider reads a deterministic local response without network access. An OpenAI-compatible provider exists but is untested against a real endpoint. Native model selection is v0.2.1 work, not a verified capability.
 
-* For Codespaces, install the [GitHub Codespaces](https://marketplace.visualstudio.com/items?itemName=GitHub.codespaces) extension in VS Code, and use the **Codespaces: Create New Codespace** command.
+The v0.2 checkpoint uses bounded context and best-effort redaction. Settings are intended to be application-scoped, but registration is deferred, so application scope is **not enforced**: a trusted workspace's `.vscode/settings.json` can currently set the provider and endpoint. Remote endpoints still require consent, which names the host; see the [settings-registration caveat](src/vs/workbench/contrib/noesisExplain/README.md#settings).
 
-Docker / the Codespace should have at least **4 cores and 6 GB of RAM (8 GB recommended)** to run a full build. See the [development container README](.devcontainer/README.md) for more information.
+Every non-loopback endpoint requires explicit disclosure consent, remembered only for the workspace folder + origin (scheme/host/port) + model and revocable. API keys stay in secret storage and are sent only over HTTPS or to loopback. The adapter makes one request, follows no redirects and limits responses to 1 MiB. Redaction is not a guarantee; the question itself is not redacted. See [provider and security details](src/vs/workbench/contrib/noesisExplain/README.md) and the checkpoint record in [HANDOFF](docs/noesis/development/HANDOFF.md).
 
-## Code of Conduct
+## Architecture
 
-This project has adopted the [Microsoft Open Source Code of Conduct](https://opensource.microsoft.com/codeofconduct/). For more information, see the [Code of Conduct FAQ](https://opensource.microsoft.com/codeofconduct/faq/) or contact [opencode@microsoft.com](mailto:opencode@microsoft.com) with any additional questions or comments.
+Noesis adds native workbench contributions to Code - OSS. The context collector feeds a provider that returns untrusted draft claims. A trusted compiler derives UTF-16 ranges, SHA-256 hashes, step IDs and the next-step chain; the validator and walkthrough engine check and present the result. The explanation path is read-only: no shell, file writes, Git operations or editor-command execution. See the [architecture overview](docs/noesis/architecture/OVERVIEW.md).
+
+## Documentation
+
+[Project overview](NOESIS.md) · [Documentation index](docs/noesis/README.md) · [Status](docs/noesis/development/STATUS.md) · [Handoff](docs/noesis/development/HANDOFF.md) · [Release workflow](docs/noesis/development/RELEASING.md)
+
+## Upstream acknowledgement
+
+Built on Microsoft's [Code - OSS](https://github.com/microsoft/vscode), available under the MIT license. Noesis is not affiliated with or endorsed by Microsoft. “Visual Studio Code” is Microsoft's distribution of Code - OSS with Microsoft-specific customizations and its own product license.
+
+The upstream [Microsoft Open Source Code of Conduct](https://opensource.microsoft.com/codeofconduct/) remains applicable.
 
 ## License
 
-Copyright (c) Microsoft Corporation. All rights reserved.
+Copyright (c) Microsoft Corporation. All rights reserved. Upstream copyright notices are retained.
 
-Licensed under the [MIT](LICENSE.txt) license.
+See [LICENSE.txt](LICENSE.txt) for the MIT license and [ThirdPartyNotices.txt](ThirdPartyNotices.txt) for third-party notices.
