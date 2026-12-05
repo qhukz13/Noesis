@@ -56,8 +56,8 @@ function completion(content: unknown, finishReason?: unknown): string {
 }
 
 interface ISetup {
-	readonly baseUrl?: string;
-	readonly model?: string;
+	readonly baseUrl?: string | null;
+	readonly model?: string | null;
 	readonly apiKey?: string;
 	readonly timeoutMs?: number;
 	readonly jsonResponseFormat?: boolean;
@@ -68,8 +68,8 @@ suite('Noesis explain OpenAI-compatible provider', () => {
 
 	function create(handler: Handler, setup: ISetup = {}) {
 		const settings: Record<string, unknown> = {
-			[ExplainSettings.openaiCompatibleBaseUrl]: 'baseUrl' in setup ? setup.baseUrl : 'http://127.0.0.1:11434/v1',
-			[ExplainSettings.openaiCompatibleModel]: 'model' in setup ? setup.model : 'test-model',
+			[ExplainSettings.openaiCompatibleBaseUrl]: setup.baseUrl === undefined ? 'http://127.0.0.1:11434/v1' : (setup.baseUrl ?? undefined),
+			[ExplainSettings.openaiCompatibleModel]: setup.model === undefined ? 'test-model' : (setup.model ?? undefined),
 		};
 		if (setup.timeoutMs !== undefined) {
 			settings[ExplainSettings.requestTimeoutMs] = setup.timeoutMs;
@@ -143,22 +143,38 @@ suite('Noesis explain OpenAI-compatible provider', () => {
 		test('sends the bearer key only when one is stored', async () => {
 			const { provider, requestService } = create(() => respond(200, completion('x')), { apiKey: API_KEY });
 			await provider.generate(PROMPT, CancellationToken.None);
-			assert.strictEqual(requestService.requests[0].headers?.['Authorization'], `Bearer ${API_KEY}`);
+			assert.strictEqual(requestService.requests[0].headers?.Authorization, `Bearer ${API_KEY}`);
 			assert.ok(!requestService.requests[0].data!.includes(API_KEY));
 		});
 
 		test('response_format is only sent when the option is on', async () => {
 			const off = create(() => respond(200, completion('x')));
 			await off.provider.generate(PROMPT, CancellationToken.None);
-			assert.ok(!('response_format' in JSON.parse(off.requestService.requests[0].data!)));
+			assert.strictEqual(JSON.parse(off.requestService.requests[0].data!).response_format, undefined);
 
 			const on = create(() => respond(200, completion('x')), { jsonResponseFormat: true });
 			await on.provider.generate(PROMPT, CancellationToken.None);
 			assert.deepStrictEqual(JSON.parse(on.requestService.requests[0].data!).response_format, { type: 'json_object' });
 		});
 
+		test('an unreadable secret store is noProvider, with no request and no leak', async () => {
+			const secrets = store.add(new TestSecretStorageService());
+			secrets.get = () => Promise.reject(new Error(`keychain failure for ${API_KEY}`));
+			const requestService = new FakeRequestService(() => respond(200, completion('x')));
+			const configuration = new TestConfigurationService({
+				[ExplainSettings.openaiCompatibleBaseUrl]: 'http://127.0.0.1:11434/v1',
+				[ExplainSettings.openaiCompatibleModel]: 'test-model',
+			});
+			const provider = new OpenAICompatibleProvider({}, configuration, requestService, secrets);
+			const error = await providerError(provider.generate(PROMPT, CancellationToken.None));
+			assert.strictEqual(error.code, ExplainErrorCode.NoProvider);
+			assert.strictEqual(requestService.requests.length, 0);
+			assertNoKey(error);
+			assert.ok(!error.message.includes('keychain'));
+		});
+
 		test('not configured: no request and noProvider', async () => {
-			for (const setup of [{ baseUrl: '' }, { model: '' }, { baseUrl: undefined }, { model: undefined }]) {
+			for (const setup of [{ baseUrl: '' }, { model: '' }, { baseUrl: null }, { model: null }]) {
 				const { provider, requestService } = create(() => respond(200, completion('x')), setup);
 				const error = await providerError(provider.generate(PROMPT, CancellationToken.None));
 				assert.strictEqual(error.code, ExplainErrorCode.NoProvider);
@@ -177,6 +193,7 @@ suite('Noesis explain OpenAI-compatible provider', () => {
 				assert.strictEqual(provider.describeEndpoint(), undefined, baseUrl);
 			}
 		});
+
 		test('cleartext http to a remote host is rejected before any request', async () => {
 			for (const baseUrl of ['http://example.com', 'http://example.com/v1', 'http://10.0.0.1:8080/v1', 'http://localhost.evil.com/v1', 'http://127.0.0.1@evil.com/v1']) {
 				const { provider, requestService } = create(() => respond(200, completion('x')), { baseUrl, apiKey: API_KEY });
@@ -186,6 +203,7 @@ suite('Noesis explain OpenAI-compatible provider', () => {
 				assert.strictEqual(requestService.requests.length, 0, baseUrl);
 				assertNoKey(error);
 				assert.strictEqual(provider.isRemote(), true, baseUrl);
+				assert.strictEqual(provider.describeEndpoint(), undefined, baseUrl);
 			}
 		});
 

@@ -7,7 +7,7 @@ import { disposableTimeout } from '../../../../../base/common/async.js';
 import { VSBuffer, VSBufferReadableStream } from '../../../../../base/common/buffer.js';
 import { CancellationError, isCancellationError } from '../../../../../base/common/errors.js';
 import { CancellationToken, CancellationTokenSource } from '../../../../../base/common/cancellation.js';
-import { DisposableStore, IDisposable } from '../../../../../base/common/lifecycle.js';
+import { DisposableStore } from '../../../../../base/common/lifecycle.js';
 import { URI } from '../../../../../base/common/uri.js';
 import { IHeaders, IRequestOptions } from '../../../../../base/parts/request/common/request.js';
 import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
@@ -111,7 +111,6 @@ interface IResolvedEndpoint {
 	readonly baseUrl: string;
 	readonly model: string;
 	readonly host: string;
-	readonly secure: boolean;
 	readonly loopback: boolean;
 }
 
@@ -155,11 +154,6 @@ export class OpenAICompatibleProvider implements IExplainModelProvider {
 			throw new ExplainProviderError(ExplainErrorCode.NoProvider, 'The OpenAI-compatible provider needs a base URL and a model.');
 		}
 
-		// Source and the API key must never cross the network in cleartext.
-		if (!endpoint.secure && !endpoint.loopback) {
-			throw new ExplainProviderError(ExplainErrorCode.NoProvider, 'Remote endpoints must use https.');
-		}
-
 		let apiKey: string | undefined;
 		try {
 			apiKey = (await this.secretStorageService.get(EXPLAIN_API_KEY_SECRET)) || undefined;
@@ -189,7 +183,7 @@ export class OpenAICompatibleProvider implements IExplainModelProvider {
 			'Accept': 'application/json',
 		};
 		if (apiKey) {
-			headers['Authorization'] = `Bearer ${apiKey}`;
+			headers.Authorization = `Bearer ${apiKey}`;
 		}
 		const requestOptions: IRequestOptions = {
 			type: 'POST',
@@ -248,7 +242,13 @@ export class OpenAICompatibleProvider implements IExplainModelProvider {
 		if (parsed.scheme !== 'http' && parsed.scheme !== 'https') {
 			throw new ExplainProviderError(ExplainErrorCode.NoProvider, 'The OpenAI-compatible base URL must use http or https.');
 		}
-		return { baseUrl: baseUrl.replace(/\/+$/, ''), model, host: parsed.host, secure: parsed.scheme === 'https', loopback: isLoopbackHost(parsed.host) };
+		const loopback = isLoopbackHost(parsed.host);
+		// Source and the API key must never cross the network in cleartext. Such an endpoint counts as not usable:
+		// isRemote() is true, describeEndpoint() is undefined and generate() fails before any request.
+		if (parsed.scheme === 'http' && !loopback) {
+			throw new ExplainProviderError(ExplainErrorCode.NoProvider, 'Remote endpoints must use https.');
+		}
+		return { baseUrl: baseUrl.replace(/\/+$/, ''), model, host: parsed.host, loopback };
 	}
 
 	private readString(key: string): string {
@@ -371,11 +371,11 @@ function readBody(stream: VSBufferReadableStream, limit: number, token: Cancella
 		let size = 0;
 		let settled = false;
 
-		let cancellation: IDisposable | undefined;
+		const cancellation = new DisposableStore();
 		const finish = (action: () => void) => {
 			if (!settled) {
 				settled = true;
-				cancellation?.dispose();
+				cancellation.dispose();
 				action();
 			}
 		};
@@ -388,7 +388,7 @@ function readBody(stream: VSBufferReadableStream, limit: number, token: Cancella
 			cancel();
 			return;
 		}
-		cancellation = token.onCancellationRequested(cancel);
+		cancellation.add(token.onCancellationRequested(cancel));
 
 		stream.on('error', error => finish(() => reject(error)));
 		stream.on('end', () => finish(() => resolve(VSBuffer.concat(chunks, size).toString())));
