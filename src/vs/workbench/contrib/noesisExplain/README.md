@@ -132,7 +132,8 @@ This provider uses a model from the editor's own language model service (`ILangu
 
 - **Default model:** run **Noesis: Select Explain Model**. It lists `getLanguageModels()` in a quick pick: the model name, the vendor, and the providing extension with "Remote: Noesis asks before sending code" or "Local test model". The current default is marked and preselected. Accepting writes `noesis.explain.languageModel.id` and sets `noesis.explain.provider` to `languageModel`, both in **user** settings (`ConfigurationTarget.USER`, never the workspace). Escape changes nothing. If no model is available, a notification explains that models come from installed extensions (installed manually from a VSIX) and that the `fixture` and `openaiCompatible` providers remain available.
 - **Per explanation:** when the provider is `languageModel` and more than one model is available, **Explain with Noesis** adds a step after the depth. Its first, preselected item is "Use default model (<name>)"; choosing another model sets `IExplainRequest.modelId` for that explanation only and writes no settings. Escape cancels the explanation.
-- **Unknown or removed model:** the `noProvider` notification additionally offers **Select Model** when the provider is `languageModel` or the request had a `modelId`.
+- **Loading models:** extension activation can take time. Cancel the loading notification to stop either flow without changing settings or starting an explanation.
+- **Unknown or removed model:** the `noProvider` notification shows the service's explanation and additionally offers **Select Model** when the provider is `languageModel` or the request had a `modelId`.
 
 ## Pipeline
 

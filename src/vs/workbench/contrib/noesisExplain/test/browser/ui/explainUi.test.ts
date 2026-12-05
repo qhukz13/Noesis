@@ -5,9 +5,11 @@
 
 import assert from 'assert';
 import { spy } from 'sinon';
+import { DeferredPromise } from '../../../../../../base/common/async.js';
 import { CancellationToken } from '../../../../../../base/common/cancellation.js';
 import { Emitter, Event } from '../../../../../../base/common/event.js';
 import { DisposableStore } from '../../../../../../base/common/lifecycle.js';
+import { hasKey } from '../../../../../../base/common/types.js';
 import { URI } from '../../../../../../base/common/uri.js';
 import { upcastPartial } from '../../../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
@@ -528,6 +530,28 @@ suite('Noesis Explain UI', () => {
 			} finally { logged.restore(); }
 		});
 
+		for (const flow of ['command', 'explanation'] as const) {
+			test(`cancelling model loading in the ${flow} ignores late results`, async () => {
+				await useLanguageModel('a');
+				const started = new DeferredPromise<CancellationToken>();
+				const loaded = new DeferredPromise<readonly IExplainLanguageModel[]>();
+				explain.getLanguageModels = token => {
+					void started.complete(token);
+					return loaded.p;
+				};
+				const running = flow === 'command' ? selectModel() : run();
+				const token = await started.p;
+				cancel?.();
+				assert.strictEqual(token.isCancellationRequested, true);
+				await running;
+				await loaded.complete(models);
+				assert.strictEqual(quick.pickers.length, flow === 'command' ? 0 : 1);
+				assert.deepStrictEqual(explain.requests, []);
+				assert.deepStrictEqual(configuration.writes, []);
+				assert.deepStrictEqual(notifications.entries, []);
+			});
+		}
+
 		test('override step: default first and preselected; another model sets modelId for that request only', async () => {
 			explain.models = models;
 			await useLanguageModel('a');
@@ -540,7 +564,7 @@ suite('Noesis Explain UI', () => {
 			assert.deepStrictEqual(configuration.writes, []);
 			quick.choose = undefined;
 			await run();
-			assert.ok(!('modelId' in explain.requests[1]));
+			assert.ok(!hasKey(explain.requests[1], { modelId: true }));
 			assert.deepStrictEqual(configuration.writes, []);
 		});
 
@@ -566,7 +590,7 @@ suite('Noesis Explain UI', () => {
 			await run();
 			assert.strictEqual(quick.pickers.length, 2);
 			assert.strictEqual(explain.listed, 1);
-			assert.ok(explain.requests.every(request => !('modelId' in request)));
+			assert.ok(explain.requests.every(request => !hasKey(request, { modelId: true })));
 		});
 
 		test('Escape at the model step cancels the whole flow', async () => {
@@ -585,6 +609,7 @@ suite('Noesis Explain UI', () => {
 			await run();
 			const notification = notifications.entries[0];
 			assert.strictEqual(notification.severity, Severity.Warning);
+			assert.strictEqual(notification.message, 'The language model "removed" is not available.');
 			assert.deepStrictEqual(notification.choices.map(choice => choice.label), ['Select Model', 'Open Settings']);
 			await notification.choices[0].run();
 			assert.deepStrictEqual(executed, [EXPLAIN_SELECT_MODEL_COMMAND_ID]);

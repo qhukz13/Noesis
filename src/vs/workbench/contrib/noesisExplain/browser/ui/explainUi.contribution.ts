@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { raceCancellationError } from '../../../../../base/common/async.js';
 import { CancellationTokenSource } from '../../../../../base/common/cancellation.js';
 import { isCancellationError } from '../../../../../base/common/errors.js';
 import { Disposable, DisposableStore } from '../../../../../base/common/lifecycle.js';
@@ -135,11 +136,12 @@ function modelItem(model: IExplainLanguageModel, isDefault: boolean): IModelPick
 	};
 }
 
-/** Loads the native model list; a cancellation token source bounds the call and is always disposed. */
-async function loadModels(service: IExplainService): Promise<readonly IExplainLanguageModel[]> {
+/** Allows cancellation while model-providing extensions are being activated. */
+async function loadModels(service: IExplainService, progress: IProgressService): Promise<readonly IExplainLanguageModel[]> {
 	const cancellation = new CancellationTokenSource();
 	try {
-		return await service.getLanguageModels(cancellation.token);
+		return await progress.withProgress({ location: ProgressLocation.Notification, title: localize('loadingModels', "Loading Explain models…"), cancellable: true, delay: 500 },
+			() => raceCancellationError(service.getLanguageModels(cancellation.token), cancellation.token), () => cancellation.cancel());
 	} finally { cancellation.dispose(); }
 }
 
@@ -154,7 +156,7 @@ function showFailure(failure: IExplainFailure, notifications: INotificationServi
 			notifications.info(localize('denied', "Explanation cancelled. No source was sent to the provider.")); return;
 		case ExplainErrorCode.NoProvider:
 			// An unknown or removed native model is a noProvider failure; offer to choose another one.
-			notifications.prompt(Severity.Warning, localize('noProvider', "Choose an Explain provider and configure its endpoint, model and API key before generating an explanation."), nativeModel ? [selectModel, settings] : [settings]); return;
+			notifications.prompt(Severity.Warning, nativeModel ? failure.error.message : localize('noProvider', "Choose an Explain provider and configure its endpoint, model and API key before generating an explanation."), nativeModel ? [selectModel, settings] : [settings]); return;
 		case ExplainErrorCode.Network:
 			notifications.prompt(Severity.Error, localize('network', "Could not reach the Explain provider. Check your connection and provider endpoint."), [settings]); return;
 		case ExplainErrorCode.HttpStatus:
@@ -222,7 +224,7 @@ export class ExplainSelectionAction extends Action2 {
 		try {
 			if (service.busy) {
 				// Default to keeping the current result in flight. Replace cancels it only when
-				// explain() starts after both inputs, so Escape never discards ongoing work.
+				// explain() starts after all inputs, so Escape never discards ongoing work.
 				const keep = { label: localize('keep', "Keep Running Explanation") };
 				const replace = { label: localize('replace', "Replace Running Explanation") };
 				if (await pick(quick, localize('busy', "An Explanation Is Running"), [keep, replace], keep) !== replace) { return; }
@@ -238,7 +240,7 @@ export class ExplainSelectionAction extends Action2 {
 			if (!depth) { return; }
 			let modelId: string | undefined;
 			if (usesLanguageModel(configuration)) {
-				const models = await loadModels(service);
+				const models = await loadModels(service, progress);
 				if (models.length > 1) {
 					// Per-explanation override: never written to settings.
 					const configured = defaultModelId(configuration);
@@ -333,8 +335,9 @@ export class SelectExplainModelAction extends Action2 {
 		const configuration = accessor.get(IConfigurationService);
 		const notifications = accessor.get(INotificationService);
 		const log = accessor.get(ILogService);
+		const progress = accessor.get(IProgressService);
 		try {
-			const models = await loadModels(service);
+			const models = await loadModels(service, progress);
 			if (!models.length) {
 				notifications.info(localize('noModels', "No native language models are available. Models come from installed extensions; install a model-providing extension manually from a VSIX. The fixture and openaiCompatible Explain providers remain available."));
 				return;
