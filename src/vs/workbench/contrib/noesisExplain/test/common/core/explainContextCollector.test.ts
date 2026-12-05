@@ -1,0 +1,359 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+import assert from 'assert';
+import { VSBuffer } from '../../../../../../base/common/buffer.js';
+import { CancellationToken, CancellationTokenSource } from '../../../../../../base/common/cancellation.js';
+import { CancellationError } from '../../../../../../base/common/errors.js';
+import { DisposableStore, IReference, toDisposable } from '../../../../../../base/common/lifecycle.js';
+import { ResourceMap, ResourceSet } from '../../../../../../base/common/map.js';
+import { dirname } from '../../../../../../base/common/resources.js';
+import { URI } from '../../../../../../base/common/uri.js';
+import { mock, upcastPartial } from '../../../../../../base/test/common/mock.js';
+import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
+import { ITextModel } from '../../../../../../editor/common/model.js';
+import { IResolvedTextEditorModel, ITextModelService } from '../../../../../../editor/common/services/resolverService.js';
+import { createTextModel } from '../../../../../../editor/test/common/testTextModel.js';
+import { TestConfigurationService } from '../../../../../../platform/configuration/test/common/testConfigurationService.js';
+import { FileService } from '../../../../../../platform/files/common/fileService.js';
+import { FileType, IFileContent, IReadFileOptions, IStat } from '../../../../../../platform/files/common/files.js';
+import { InMemoryFileSystemProvider } from '../../../../../../platform/files/common/inMemoryFilesystemProvider.js';
+import { NullLogService } from '../../../../../../platform/log/common/log.js';
+import { computeWalkthroughContentHash } from '../../../../noesisWalkthrough/common/walkthroughAnchor.js';
+import { utf8ByteLength } from '../../../../noesisWalkthrough/common/walkthroughPlanValidator.js';
+import { ExplainDepth, ExplainDepthBudgets, IExplainRequest } from '../../../common/explain.js';
+import { ExplainExclusionReason, IExplainContext } from '../../../common/explainContext.js';
+import { ExplainContextCollector, findExplainImportCandidates, isExplainSensitivePath } from '../../../common/explainContextCollector.js';
+
+const ROOT = URI.parse('explain-test:/workspace');
+
+/** The memory provider has no symlink API; flag chosen resources as symbolic links in `stat`. */
+class SymlinkTestProvider extends InMemoryFileSystemProvider {
+	readonly symlinks = new ResourceSet();
+	override async stat(resource: URI): Promise<IStat> {
+		const stat = await super.stat(resource);
+		return this.symlinks.has(resource) ? { ...stat, type: stat.type | FileType.SymbolicLink } : stat;
+	}
+}
+
+/** Records every content read; nothing else is changed. */
+class RecordingFileService extends FileService {
+	readonly reads: string[] = [];
+	override async readFile(resource: URI, options?: IReadFileOptions, token?: CancellationToken): Promise<IFileContent> {
+		this.reads.push(resource.path);
+		return super.readFile(resource, options, token);
+	}
+}
+
+/** Open text models (possibly dirty); only model ownership is faked. */
+class TestModels extends mock<ITextModelService>() {
+	readonly models = new ResourceMap<ITextModel>();
+	liveReferences = 0;
+	readonly modelService = { getModel: (resource: URI) => this.models.get(resource) ?? null };
+	override async createModelReference(resource: URI): Promise<IReference<IResolvedTextEditorModel>> {
+		const model = this.models.get(resource);
+		if (!model) {
+			throw new Error('Unresolvable model');
+		}
+		this.liveReferences++;
+		return Object.assign(toDisposable(() => this.liveReferences--), {
+			object: upcastPartial<IResolvedTextEditorModel>({ textEditorModel: model }),
+		});
+	}
+}
+
+function lines(count: number, make: (i: number) => string): string {
+	return Array.from({ length: count }, (_, i) => make(i + 1)).join('\n');
+}
+
+suite('Noesis explain context collector', () => {
+
+	const store = new DisposableStore();
+	let provider: SymlinkTestProvider;
+	let files: RecordingFileService;
+	let models: TestModels;
+	let configuration: TestConfigurationService;
+
+	setup(() => {
+		provider = store.add(new SymlinkTestProvider());
+		files = store.add(new RecordingFileService(new NullLogService()));
+		store.add(files.registerProvider(ROOT.scheme, provider));
+		models = new TestModels();
+		configuration = new TestConfigurationService({ 'files.exclude': { '**/generated': true } });
+	});
+
+	teardown(() => {
+		assert.strictEqual(models.liveReferences, 0, 'every model reference is released');
+		store.clear();
+	});
+
+	async function write(path: string, content: string | VSBuffer): Promise<URI> {
+		const resource = URI.joinPath(ROOT, path);
+		await files.createFolder(dirname(resource));
+		await files.writeFile(resource, typeof content === 'string' ? VSBuffer.fromString(content) : content);
+		return resource;
+	}
+
+	function open(resource: URI, text: string): void {
+		models.models.set(resource, store.add(createTextModel(text, null, {}, resource)));
+	}
+
+	function collect(resource: URI, depth: ExplainDepth = 'standard', line = 0, token = CancellationToken.None): Promise<IExplainContext> {
+		const request: IExplainRequest = { workspaceFolder: ROOT, resource, selection: { startLine: line, startColumn: 0, endLine: line, endColumn: 0 }, question: '', depth };
+		return new ExplainContextCollector(files, models, models.modelService, configuration).collect(request, token);
+	}
+
+	function excluded(context: IExplainContext): { [reason: string]: number } {
+		return Object.fromEntries(context.excluded.map(e => [e.reason, e.count]));
+	}
+
+	test('F1: the selection plus depth context lines from one snapshot, hashed with the walkthrough helper', async () => {
+		const doc = lines(200, i => `line ${i};`);
+		const resource = await write('src/main.ts', doc);
+		const context = await collect(resource, 'standard', 99);
+		assert.strictEqual(context.files.length, 1);
+		const f1 = context.files[0];
+		assert.strictEqual(f1.id, 'F1');
+		assert.strictEqual(f1.relativePath, 'src/main.ts');
+		// Line 100 (1-based) with 30 lines on each side.
+		assert.strictEqual(f1.startLine, 70);
+		assert.strictEqual(f1.endLine, 130);
+		assert.strictEqual(f1.documentLineCount, 200);
+		assert.strictEqual(f1.sourceText, doc.split('\n').slice(69, 130).join('\n'));
+		assert.strictEqual(f1.text, f1.sourceText);
+		assert.strictEqual(f1.bytes, utf8ByteLength(f1.text));
+		assert.strictEqual(f1.contentHash, await computeWalkthroughContentHash(doc));
+		assert.strictEqual(f1.truncated, false);
+		assert.strictEqual(context.totalBytes, f1.bytes);
+		assert.deepStrictEqual(context.excluded, []);
+	});
+
+	test('a selection ending at column 0 of the next line does not include that line', async () => {
+		const resource = await write('a.ts', lines(100, i => `l${i}`));
+		const collector = new ExplainContextCollector(files, models, models.modelService, configuration);
+		// Zero-based lines 50 to 60 (column 0): lines 51-60 (1-based) are selected; overview adds 15 lines on each side.
+		const atColumn0 = await collector.collect({ workspaceFolder: ROOT, resource, selection: { startLine: 50, startColumn: 0, endLine: 60, endColumn: 0 }, question: '', depth: 'overview' }, CancellationToken.None);
+		assert.deepStrictEqual([atColumn0.files[0].startLine, atColumn0.files[0].endLine], [36, 75]);
+		const intoLine = await collector.collect({ workspaceFolder: ROOT, resource, selection: { startLine: 50, startColumn: 0, endLine: 60, endColumn: 1 }, question: '', depth: 'overview' }, CancellationToken.None);
+		assert.deepStrictEqual([intoLine.files[0].startLine, intoLine.files[0].endLine], [36, 76]);
+	});
+
+	test('an open (dirty) buffer is preferred over the file on disk, for F1 and for related files', async () => {
+		const main = await write('src/main.ts', 'import { x } from \'./dep\';\nconsole.log(x);');
+		const dep = await write('src/dep.ts', 'export const x = 1; // on disk');
+		const dirtyMain = 'import { x } from \'./dep\';\nconsole.log(x + 1); // edited\r\n';
+		open(main, dirtyMain);
+		open(dep, 'export const x = 2; // dirty');
+		files.reads.length = 0;
+		const context = await collect(main);
+		assert.deepStrictEqual(context.files.map(f => f.relativePath), ['src/main.ts', 'src/dep.ts']);
+		assert.strictEqual(context.files[0].sourceText, 'import { x } from \'./dep\';\nconsole.log(x + 1); // edited\n');
+		assert.strictEqual(context.files[0].contentHash, await computeWalkthroughContentHash(dirtyMain));
+		assert.strictEqual(context.files[1].text, 'export const x = 2; // dirty');
+		assert.strictEqual(context.files[1].contentHash, await computeWalkthroughContentHash('export const x = 2; // dirty'));
+		assert.deepStrictEqual(files.reads, [], 'open documents are not read from disk');
+	});
+
+	test('relative JS/TS imports resolve lexically below the workspace folder', async () => {
+		const main = await write('src/app/main.ts', [
+			'import { a } from \'./a\';',
+			'import b from \'../lib/b.js\';',
+			'const c = require(\'./c\');',
+			'export * from \'./dir\';',
+			'const lazy = import(\'./lazy.mjs\');',
+			'import \'./missing\';',
+			'import x from \'external\';',
+			'import y from \'../../../../outside\';',
+			'import { a as again } from \'./a\';',
+		].join('\n'));
+		await write('src/app/a.ts', 'export const a = 1;');
+		await write('src/lib/b.ts', 'export default 2;');
+		await write('src/app/c.js', 'module.exports = 3;');
+		await write('src/app/dir/index.ts', 'export const d = 4;');
+		await write('src/app/lazy.mts', 'export const l = 5;');
+		await write('outside.ts', 'not reachable through ../../../../');
+		const context = await collect(main, 'deep');
+		assert.deepStrictEqual(context.files.map(f => [f.id, f.relativePath]), [
+			['F1', 'src/app/main.ts'],
+			['F2', 'src/app/a.ts'],
+			['F3', 'src/lib/b.ts'],
+			['F4', 'src/app/c.js'],
+			['F5', 'src/app/dir/index.ts'],
+			['F6', 'src/app/lazy.mts'],
+		]);
+		assert.deepStrictEqual(excluded(context), { [ExplainExclusionReason.Unavailable]: 1 });
+		for (const file of context.files.slice(1)) {
+			assert.strictEqual(file.startLine, 1);
+			assert.strictEqual(file.truncated, false);
+		}
+	});
+
+	test('relative Python imports resolve to modules and packages', async () => {
+		const mod = await write('pkg/mod.py', [
+			'from .util import helper',
+			'from ..shared.core import thing',
+			'from . import sibling, other as alias',
+			'import os',
+		].join('\n'));
+		await write('pkg/util.py', 'def helper(): pass');
+		await write('shared/core/__init__.py', 'thing = 1');
+		await write('pkg/sibling.py', 'x = 1');
+		const context = await collect(mod);
+		assert.deepStrictEqual(context.files.map(f => f.relativePath), ['pkg/mod.py', 'pkg/util.py', 'shared/core/__init__.py', 'pkg/sibling.py']);
+	});
+
+	test('import candidate order prefers the exact file, then TS sources of .js specifiers, then extensions, then index files', () => {
+		const candidates = findExplainImportCandidates(URI.joinPath(ROOT, 'src/main.ts'), 'import a from \'./x.js\';');
+		assert.deepStrictEqual(candidates[0].slice(0, 4).map(u => u.path), ['/workspace/src/x.js', '/workspace/src/x.ts', '/workspace/src/x.tsx', '/workspace/src/x.js.ts']);
+		assert.ok(candidates[0].some(u => u.path === '/workspace/src/x.js/index.ts'));
+	});
+
+	test('exclusions: sensitive names, files.exclude, node_modules, binaries, symlinks, size; excluded content is never read', async () => {
+		const main = await write('main.ts', [
+			'import \'./.env.local\';',
+			'import \'./server.pem\';',
+			'import \'./keys/id_rsa\';',
+			'import \'./secretStore\';',
+			'import \'./awsCredentials.json\';',
+			'import \'./node_modules/pkg/index.js\';',
+			'import \'./generated/gen\';',
+			'import \'./blob.js\';',
+			'import \'./link\';',
+			'import \'./linkdir/inner\';',
+			'import \'./big\';',
+			'import \'./ok\';',
+		].join('\n'));
+		await write('.env.local', 'TOKEN=1');
+		await write('server.pem', 'pem');
+		await write('keys/id_rsa', 'key');
+		await write('secretStore.ts', 'export {}');
+		await write('awsCredentials.json', '{}');
+		await write('node_modules/pkg/index.js', 'module.exports = 1;');
+		await write('generated/gen.ts', 'export {}');
+		await write('blob.js', VSBuffer.wrap(new Uint8Array([0x61, 0x00, 0x62])));
+		provider.symlinks.add(await write('link.ts', 'export {}'));
+		await write('linkdir/inner.ts', 'export {}');
+		provider.symlinks.add(URI.joinPath(ROOT, 'linkdir'));
+		await write('big.ts', 'a'.repeat(2 * 1024 * 1024 + 1));
+		await write('ok.ts', 'export const ok = true;');
+
+		files.reads.length = 0;
+		const context = await collect(main, 'deep');
+		assert.deepStrictEqual(context.files.map(f => f.relativePath), ['main.ts', 'ok.ts']);
+		assert.deepStrictEqual(excluded(context), {
+			[ExplainExclusionReason.Sensitive]: 7,
+			[ExplainExclusionReason.Binary]: 1,
+			[ExplainExclusionReason.TooLarge]: 1,
+			[ExplainExclusionReason.Unavailable]: 2,
+		});
+		assert.deepStrictEqual(context.excluded.map(e => e.reason), [ExplainExclusionReason.Sensitive, ExplainExclusionReason.Binary, ExplainExclusionReason.TooLarge, ExplainExclusionReason.Unavailable]);
+		// Only the disclosed files and the binary probe were read; no sensitive, symlinked or oversized content.
+		assert.deepStrictEqual(files.reads, ['/workspace/main.ts', '/workspace/blob.js', '/workspace/ok.ts']);
+	});
+
+	test('sensitive name rules', () => {
+		for (const path of ['.env', '.env.production', 'a/.ENV', 'cert.pem', 'tls/server.key', 'id_ed25519', 'my_secret.ts', 'Credentials.ts', '.git/config', 'a/node_modules/b.js']) {
+			assert.ok(isExplainSensitivePath(path), path);
+		}
+		for (const path of ['src/environment.ts', 'keyboard.ts', 'src/identity.ts', 'docs/env.md']) {
+			assert.ok(!isExplainSensitivePath(path), path);
+		}
+	});
+
+	test('the selected file itself: excluded, binary, outside the folder or a symlink gives an empty context', async () => {
+		const env = await write('.env', 'SECRET=1');
+		assert.deepStrictEqual((await collect(env)).files, []);
+		assert.deepStrictEqual(excluded(await collect(env)), { [ExplainExclusionReason.Sensitive]: 1 });
+
+		const outside = URI.parse('explain-test:/elsewhere/x.ts');
+		await files.createFolder(dirname(outside));
+		await files.writeFile(outside, VSBuffer.fromString('x'));
+		assert.deepStrictEqual(excluded(await collect(outside)), { [ExplainExclusionReason.Unavailable]: 1 });
+
+		const traversal = URI.joinPath(ROOT, '../elsewhere/x.ts');
+		assert.deepStrictEqual(excluded(await collect(traversal)), { [ExplainExclusionReason.Unavailable]: 1 });
+
+		const link = await write('linked.ts', 'x');
+		provider.symlinks.add(link);
+		assert.deepStrictEqual(excluded(await collect(link)), { [ExplainExclusionReason.Unavailable]: 1 });
+
+		const binary = await write('data.ts', VSBuffer.wrap(new Uint8Array([0x00, 0x01])));
+		assert.deepStrictEqual(excluded(await collect(binary)), { [ExplainExclusionReason.Binary]: 1 });
+
+		const invalidUtf8 = await write('latin1.ts', VSBuffer.wrap(new Uint8Array([0x63, 0xe9, 0x74])));
+		assert.deepStrictEqual(excluded(await collect(invalidUtf8)), { [ExplainExclusionReason.Binary]: 1 });
+	});
+
+	test('budgets: noesis.explain.maxContextBytes caps the depth budget; F1 is truncated on line boundaries around the selection', async () => {
+		configuration = new TestConfigurationService({ 'noesis.explain.maxContextBytes': 4096 });
+		// 400 lines of 99 bytes: 40 lines are 3999 bytes with separators, 41 are 4099.
+		const doc = lines(400, () => 'x'.repeat(99));
+		const main = await write('main.ts', `import './r1';\n${doc}`);
+		await write('r1.ts', lines(10, () => 'y'.repeat(99)));
+		const context = await collect(main, 'deep', 200);
+		const f1 = context.files[0];
+		assert.strictEqual(f1.bytes, 3999);
+		assert.ok(f1.bytes <= 4096);
+		assert.strictEqual(f1.endLine - f1.startLine + 1, 40);
+		assert.ok(f1.startLine <= 201 && 201 <= f1.endLine, 'the selected line is disclosed');
+		assert.deepStrictEqual([f1.startLine, f1.endLine], [181, 220]);
+		assert.strictEqual(f1.truncated, true);
+		assert.strictEqual(f1.sourceText, `import './r1';\n${doc}`.split('\n').slice(180, 220).join('\n'), 'whole lines only');
+		// The remaining 97 bytes cannot hold one line of r1.
+		assert.deepStrictEqual(context.files.length, 1);
+		assert.deepStrictEqual(excluded(context), { [ExplainExclusionReason.Budget]: 1 });
+	});
+
+	test('the setting is clamped to its documented bounds and never exceeds the depth budget', async () => {
+		configuration = new TestConfigurationService({ 'noesis.explain.maxContextBytes': 1 });
+		const main = await write('main.ts', lines(1000, () => 'z'.repeat(99)));
+		const tiny = await collect(main, 'deep', 500);
+		assert.ok(tiny.totalBytes <= 4 * 1024 && tiny.totalBytes > 3000, 'clamped up to the 4 KiB minimum');
+
+		configuration = new TestConfigurationService({ 'noesis.explain.maxContextBytes': 10_000_000 });
+		const huge = await collect(main, 'overview', 500);
+		assert.ok(huge.totalBytes <= ExplainDepthBudgets.overview.maxFileBytes);
+	});
+
+	test('related files: head window capped by lines, truncated; file count budget', async () => {
+		const main = await write('main.ts', ['import \'./r1\';', 'import \'./r2\';', 'import \'./r3\';', 'import \'./r4\';', 'import \'./r5\';'].join('\n'));
+		await write('r1.ts', lines(1000, i => `const v${i} = ${i};`));
+		for (const name of ['r2', 'r3', 'r4', 'r5']) {
+			await write(`${name}.ts`, `export const ${name} = 1;`);
+		}
+		const context = await collect(main, 'overview');
+		// Overview: at most 4 files, 80 head lines.
+		assert.deepStrictEqual(context.files.map(f => f.relativePath), ['main.ts', 'r1.ts', 'r2.ts', 'r3.ts']);
+		const r1 = context.files[1];
+		assert.deepStrictEqual([r1.startLine, r1.endLine, r1.truncated], [1, 80, true]);
+		assert.strictEqual(r1.sourceText, lines(80, i => `const v${i} = ${i};`));
+		assert.strictEqual(context.files[2].truncated, false);
+		assert.deepStrictEqual(excluded(context), { [ExplainExclusionReason.Budget]: 2 });
+		assert.strictEqual(context.totalBytes, context.files.reduce((n, f) => n + utf8ByteLength(f.text), 0));
+	});
+
+	test('redaction: the disclosed text is redacted line by line; the source text and hash are not', async () => {
+		const doc = 'const a = 1;\nconst apiToken = \'abc123\';\nconst b = 2;';
+		const main = await write('main.ts', doc);
+		const context = await collect(main);
+		const f1 = context.files[0];
+		assert.strictEqual(f1.text, 'const a = 1;\nconst apiToken = \'[REDACTED]\';\nconst b = 2;');
+		assert.strictEqual(f1.sourceText, doc);
+		assert.strictEqual(f1.redactions, 1);
+		assert.strictEqual(context.totalRedactions, 1);
+		assert.strictEqual(f1.bytes, utf8ByteLength(f1.text));
+		assert.strictEqual(f1.contentHash, await computeWalkthroughContentHash(doc));
+	});
+
+	test('cancellation rejects with a cancellation error', async () => {
+		const main = await write('main.ts', 'x');
+		const cts = new CancellationTokenSource();
+		cts.cancel();
+		await assert.rejects(collect(main, 'standard', 0, cts.token), (e: unknown) => e instanceof CancellationError);
+		cts.dispose();
+	});
+
+	ensureNoDisposablesAreLeakedInTestSuite();
+});
