@@ -1,8 +1,8 @@
 # Noesis — Phase 5: Complete walkthrough pilot
 
-Status: Proposed phase; see current state for completion · Updated: 2026-11-29
+Status: Engineering plan; see current state for completion · Updated: 2026-11-29
 
-[Phase index](README.md) · [Backlog](../BACKLOG.md) · [MVP gates](../MVP.md)
+[Phase index](README.md) · [Backlog](../BACKLOG.md) · [Engineering acceptance](../MVP.md)
 
 ## Objective and user value
 
@@ -14,23 +14,23 @@ Follow-up branches, explicit depth, session library, restart/delete/recovery, ac
 
 ## Dependencies
 
-Phases 2–4; safe fixtures and authorized recruitment; G1–G6/G8 before uncontrolled real-task use.
+Phases 2–4 and safe representative founder tasks. No recruitment or comparative cohort requirement.
 
 ## Tasks
 
-P5-001: complete experience and recoverability. EXP-002: comparison to chat and tour tools. EXP-003: switching/return behavior. EXP-004 only after useful trials and approved offers. Record false beliefs and failures.
+P5-001: complete experience/recovery/accessibility. Use the editor for real founder tasks and fix observed problems; record incorrect explanations and failures.
 
 ## Deliverables
 
-Limited pilot build, onboarding/limitations notes, scored comparison, user failure log, measured costs and go/narrow/stop recommendation.
+Working personal build, setup notes, known limitations and concise daily-use findings.
 
 ## Acceptance criteria
 
-G2–G8; no unresolved critical privacy/write defects; satisfy comparative comprehension criteria or explicitly record failed hypothesis. A failed experiment can complete research but cannot pass the product gate.
+Core ENG-002–006/008 work on representative tasks, with no known critical write/disclosure defect. Measure and repair actual usability problems.
 
 ## Testing
 
-Full core flows, accessibility, recovery, negative cases, cold/warm performance and blinded human task scoring with attrition reported.
+Full core flows, accessibility, recovery, negative cases, cold/warm performance and practical founder tasks.
 
 ## Risks
 
@@ -42,4 +42,4 @@ No automatic expansion to review/diagrams/live, no public reliability claims fro
 
 ## Definition of Done
 
-All pilot findings and decision recorded. Founder chooses continue/narrow/pivot/stop. MVP acceptance requires gates, not merely a completed build.
+Daily-use findings and remaining issues recorded. The editor is useful for actual work, without a required commercial decision.

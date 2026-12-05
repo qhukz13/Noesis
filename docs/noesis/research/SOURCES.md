@@ -1,5 +1,7 @@
 # Noesis — Source register
 
+> Historical/reference material: preserved from the original commercial framing. ADR-005 supersedes its development/investment gates. Interviews, monetization experiments and market validation are optional and do not block Noesis development. The primary criterion is usefulness as the founder’s daily editor.
+
 Status: Draft, inspected evidence · Access date for every row: **2026-11-29**
 
 [Research](MARKET_RESEARCH.md) · [Competitors](COMPETITORS.md) · [Index](../README.md)

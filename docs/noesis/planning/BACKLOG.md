@@ -1,39 +1,26 @@
-# Noesis — Prioritized backlog
+# Noesis — engineering backlog
 
-Status: Proposed backlog; documentation task completed · Updated: 2026-11-29
+Status: Current personal-project priorities · Updated: 2026-12-04
 
-[Roadmap](ROADMAP.md) · [Current task](../development/CURRENT_TASK.md)
+[Current task](../development/CURRENT_TASK.md) · [Roadmap](ROADMAP.md)
 
-Priority is ordering, not authorization. Done means its scoped deliverable exists; it does not imply the product hypothesis is validated. Proposed items require task authorization. Blocked items list their actual predecessor or decision.
+| ID | Priority | Work | State / technical dependency |
+|---|---|---|---|
+| FND-010 / FND-011 / FND-012 | Complete | Foundation, migration and separate docs publication | Published in c8678e0d2a3; historical work. |
+| DOC-001 | P0 | Adopt personal daily-editor direction and remove commercial prerequisites | Updated in current task. |
+| P1-001 | P0 | Verify toolchain, install dependencies, build and launch existing host | Complete; pinned install/build, X11 launch, UI edit/save and shutdown verified. See STATUS/BUILD. |
+| P1-002 | Later | Check extensions/platform compatibility needed by founder | Practical follow-up; not a commercial distribution gate for P1-001. |
+| P2-001 | P0 | Implement small validated fixture plan/session engine and source-linked playback | Complete for v0.1 on `066441e` (orch/integration) (NW-01/NW-02/NW-02b); see [v0.1 plan](../development/V01_PLAN.md). |
+| P2-002 | P0 | Native explanation UI, navigation ownership, pause/stop/restoration | Complete for v0.1 on `066441e` (orch/integration) (NW-03). |
+| P3-001 | P0 | Provider-independent interface, one provider adapter, bounded workspace context and explicit remote disclosure consent | Next: v0.2 AI-powered Walkthrough, authorized 2026-12-04; real provider/endpoint/key decision pending. |
+| P3-002 | P0 | Model-generated plans, strict validation and trusted reference resolution, read-only explanation agent; retain deterministic fixture playback | Next under v0.2; depends on provider/read policy. See [current scope](../development/CURRENT_TASK.md). |
+| P4-001 | P1 | Incremental freshness and language-agnostic retrieval with optional symbol adapters | Working basic retrieval; no mandatory vector database. |
+| P5-001 | P1 | Local sessions, recovery, keyboard/accessibility and daily-use repairs | Working core flows. |
+| POST-002 | P1 | Source-linked diagrams and accessible text relationships | Validated source/navigation model; prioritize alongside core refinement. |
+| POST-001 | P2 | Explain pinned local Git/agent changes | Snapshot/coverage handling; foundation for live mode. |
+| POST-003 | P2 | Live explanations using documented coding-agent outputs/change events | Stable snapshot/diff handling; no private reasoning. |
+| POST-004 | Later | Export/import tours if founder needs it | Privacy-safe schema and explicit export. |
+| DEBT-001 / DEBT-002 | Ongoing | Keep upstream integration small; maintain schema/cache compatibility | Address observed maintenance issues. |
+| REL-001 | Optional | Packaging/signing/distribution beyond local use | Only when wanted; no commercial prerequisite. |
 
-| ID | Priority / class | Task | State / dependency | Acceptance owner/source |
-|---|---|---|---|---|
-| FND-010 | P0 foundation | Research and produce linked foundation; audit it | Done, founder review pending | Foundation brief; HANDOFF validation |
-| FND-011 | P0 documentation | Migrate foundation into Noesis, reconcile upstream instructions and audit handoff | Done; originals retained, no implementation | MIGRATION.md and current user request |
-| FND-012 | P0 documentation | Save migrated docs as one separate commit and push to origin/main | Authorized; verify publication against Git history | Explicit subsequent user instruction |
-| RES-001 | P0 research | Run incident interviews and identify eligible trial repositories | Proposed; outreach not authorized here | EXP-001 |
-| RES-002 | P0 research | Hands-on comparison of Adaptive, VibeTour/MCP Walkthrough and chat | Proposed; install only in isolated test environment when authorized | Competitor capability/quality matrix and failure cases |
-| DEC-001 | P0 decision | Accept/revise MVP, pilot scope, budget and commercial experiment | Pending founder; depends on research review | OQ-001/002/003 |
-| EXP-001 | P0 experiment | Concrete pain and trial-task evidence | Proposed; RES-001 | VALIDATION.md |
-| P1-001 | P0 MVP host | Verify/pin existing Noesis checkout and establish pristine Linux development baseline | Blocked: G0 and explicit implementation authorization | Phase 1 spec; first implementation task |
-| P1-002 | P0 MVP host | Inventory distribution endpoints, licenses and essential extensions | Blocked: P1-001 | Phase 1 compatibility/risks report |
-| P2-001 | P0 MVP core | Typed fixture plan validator and deterministic session engine | Blocked: Phase 1 | REQ-002/004/006/007 |
-| P2-002 | P0 MVP UI | Native annotation, navigation lease and restoration | Blocked: P2-001 | REQ-003/004, NFR-004 |
-| P3-001 | P0 MVP agent | Provider interface, bounded tools and source disclosure | Blocked: Phase 2 + OQ-004 | REQ-008/009, security tests |
-| P3-002 | P0 MVP agent | Minimal lexical/provider retrieval and validated generation | Blocked: P3-001 | REQ-001/002/010 |
-| P4-001 | P1 MVP context | Incremental invalidation and source-to-claim dependency mapping | Blocked: Phase 3 | REQ-006/010 |
-| P5-001 | P1 MVP experience | Follow-up branch, depth, library, crash recovery and accessibility | Blocked: Phases 2–4 | REQ-005/007, G8 |
-| EXP-002 | P1 experiment | Compare measured comprehension and harm | Blocked: suitable fixtures; generated arm after Phase 5 | VALIDATION.md |
-| EXP-003 | P1 experiment | Measure fork switching and voluntary return | Blocked: G1–G6/G8 safety and usability gates | VALIDATION.md |
-| EXP-004 | P1 experiment | Paid-pilot and actual session-cost test | Blocked: useful trials and authorized offer | VALIDATION.md |
-| EXP-005 | P0 experiment | Reference/claim reliability and explanation-harm corpus | Proposed design; execution after engine exists | VALIDATION.md |
-| RES-003 | P1 research | Verify unclear competitor prices/licenses and benchmark current review tours | Proposed | SOURCES retrieval limitations |
-| DEBT-001 | P1 maintenance | Track upstream patch/conflict and security-update cost | Future recurring obligation; not existing code debt | VSCODE_FORK.md |
-| DEBT-002 | P2 maintenance | Review schema migrations and cache invalidation complexity | Future risk, no implementation debt yet | Engine compatibility tests |
-| POST-001 | P2 feature | Local Git diff tour with pinned before/after | Blocked: Phase 5 + renewed review demand | REQ-011; Phase 6 |
-| POST-002 | P2 feature | Source-linked diagrams | Blocked: Phase 4/5 + approved use case | REQ-012; Phase 7 |
-| POST-003 | P3 feature | External agent/live-change adapters | Blocked: provenance contract + demand | REQ-013; Phase 8 |
-| POST-004 | P2 feature | Explicit tour export/import/sharing | Blocked: privacy review | REQ-014 |
-| REL-001 | P1 release | Signed packages, updates, security response and public documentation | Blocked: selected feature set + Phase 5 value | Phase 9 |
-
-No tasks are In Progress at handoff. Future execution should move one authorized item into CURRENT_TASK.md with concrete evidence-based acceptance criteria, then update only affected documents.
+RES-001/002/003 and EXP-001–005 remain reference ideas in the preserved research. Customer interviews, monetization, willingness-to-pay and comparative cohort experiments are optional and not blockers. Useful reliability fixtures from those experiments can inform ordinary engineering tests. Market validation is not a prerequisite. [CURRENT_TASK](../development/CURRENT_TASK.md) defines v0.2 scope and exclusions; the real provider/endpoint/key decision remains pending.

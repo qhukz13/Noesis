@@ -347,6 +347,14 @@
 			"project": "vscode-workbench"
 		},
 		{
+			"name": "vs/workbench/contrib/noesisWalkthrough",
+			"project": "vscode-workbench"
+		},
+		{
+			"name": "vs/workbench/contrib/noesisExplain",
+			"project": "vscode-workbench"
+		},
+		{
 			"name": "vs/workbench/contrib/welcomeDialog",
 			"project": "vscode-workbench"
 		},

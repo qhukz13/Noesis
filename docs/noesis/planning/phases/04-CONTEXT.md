@@ -1,8 +1,8 @@
 # Noesis — Phase 4: Codebase understanding and retrieval
 
-Status: Proposed phase; see current state for completion · Updated: 2026-11-29
+Status: Engineering plan; see current state for completion · Updated: 2026-11-29
 
-[Phase index](README.md) · [Backlog](../BACKLOG.md) · [MVP gates](../MVP.md)
+[Phase index](README.md) · [Backlog](../BACKLOG.md) · [Engineering acceptance](../MVP.md)
 
 ## Objective and user value
 
@@ -26,7 +26,7 @@ Retrieval benchmark, selected strategy ADR, stale-cache tests, supported-languag
 
 ## Acceptance criteria
 
-G3 on pilot set; evidence misses and unsupported relations visible; changed dependencies invalidate affected claims. No claim of complete runtime graph.
+ENG-004 freshness checks on representative fixtures; evidence misses and unsupported relations visible; changed dependencies invalidate affected claims. No claim of complete runtime graph.
 
 ## Testing
 

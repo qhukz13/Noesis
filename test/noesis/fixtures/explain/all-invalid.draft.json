@@ -1,0 +1,15 @@
+{
+	"title": "References outside the disclosed window",
+	"coverageGaps": [],
+	"steps": [{
+		"title": "Unusable source reference",
+		"file": "F1",
+		"startLine": 1000,
+		"endLine": 1001,
+		"claims": [{
+			"text": "This claim deliberately refers to undisclosed lines.",
+			"basis": "code",
+			"evidence": [{ "file": "F1", "startLine": 1000, "endLine": 1001 }]
+		}]
+	}]
+}

@@ -1,12 +1,12 @@
 # Noesis — Phase 0: Foundation and decision
 
-Status: Proposed phase; see current state for completion · Updated: 2026-11-29
+Status: Engineering plan; see current state for completion · Updated: 2026-11-29
 
-[Phase index](README.md) · [Backlog](../BACKLOG.md) · [MVP gates](../MVP.md)
+[Phase index](README.md) · [Backlog](../BACKLOG.md) · [Engineering acceptance](../MVP.md)
 
 ## Objective and user value
 
-Create an evidence-based product/architecture foundation and decide whether a narrow prototype deserves investment. User value: avoid building a broad editor that duplicates existing tools.
+Record the personal-editor purpose, useful research and maintainable design. This phase is complete; research remains optional reference.
 
 ## Scope
 
@@ -14,19 +14,19 @@ Public research, competitor discovery, requirements, UX, architecture, experimen
 
 ## Dependencies
 
-Founder brief and workspace inspection. Further outreach needs explicit authorization; implementation requires G0 and a new user task.
+Founder brief, migration and accepted ADR-005. The current user instruction already authorizes Phase 1.
 
 ## Tasks
 
-FND-010: complete and audit docs. FND-011: migrate into Noesis and verify preservation (complete). RES-001/EXP-001: collect concrete incidents. RES-002: compare closest tools. DEC-001: record founder decisions without silently accepting recommendations.
+Foundation/migration/publication complete. Update current direction in ADR-005 and practical scope; keep original research.
 
 ## Deliverables
 
-Linked documents, dated source register, falsifiable MVP gates, proposed backlog, scoped handoff and founder decision record when provided.
+Linked documents, dated source register, practical engineering acceptance, proposed backlog, scoped handoff and founder decision record when provided.
 
 ## Acceptance criteria
 
-No unsupported novelty/adoption claims; source uncertainties explicit; every prompt topic has an owner; fresh agent can identify constraints and next task. Phase exit additionally requires the G0 decision.
+No unsupported novelty/adoption claims; source uncertainties explicit; every prompt topic has an owner; fresh agent can identify constraints and next task. No market decision is needed to proceed.
 
 ## Testing
 
@@ -42,4 +42,4 @@ No code, fork clone/build, dependencies, commits, pushes or outreach under the f
 
 ## Definition of Done
 
-Documentation audit passes and founder reviews the recommendation; Phase 0 as a whole stays open until the validation/investment gate is resolved.
+Foundation delivered and personal-project direction recorded; Phase 1 is authorized.

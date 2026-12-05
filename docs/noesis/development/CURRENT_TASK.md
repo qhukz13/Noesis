@@ -1,30 +1,37 @@
 # Noesis — current task
 
-Status: Documentation commit/push authorized; no implementation authorized · Updated: 2026-11-29
-Task ID: FND-012 (follows completed migration FND-011)
+Updated: 2026-12-05 · **v0.2 checkpoint `noesis-v0.2` at `ad941fc45ec` (`ad941fc`, orch/integration)**
 
 ## Authorization
 
-Latest user instruction: save and push the new documentation as a separate commit. Scope: the migrated Noesis documentation and its root entry points only. Stage that explicit set, create one documentation commit and push it to origin/main. No implementation or source changes are authorized. The migration scope below records the preceding completed task.
+Founder instructions of 2026-12-05, relayed by the orchestrator: v0.2 is checkpointed; begin **v0.2.1 Native AI & Extension Integration**; give the repository a Noesis README, changelog and release workflow. These tags are integration checkpoints, not stable releases. This V2-07 worker task is documentation only; the orchestrator handles commits. No source, `product.json` or product branding changes are authorized by V2-07.
 
-The user requested migration of the existing foundation into their local Noesis fork, project naming updates, preservation of upstream guidance/licenses, agent entry points, link/path audit and a self-contained handoff. Explicit limits: no VS Code source changes, no implementation, no commit/push, retain originals until verified, and stop after migration.
+## Verified checkpoint
 
-## Scope and acceptance
+The orchestrator verified exact revision `ad941fc45ec` on 2026-12-05: `gulp compile` 0 errors; typecheck, oxlint and transpile passed; 239 Node and 109 Electron unit tests passed; Explain real-app e2e 5/5 and walkthrough real-app e2e 10/10 passed. Explain covered selection → question/depth → preview → three highlighted steps across two files, malformed/all-invalid response errors, a byte-identical workspace and no consent prompt for the local fixture.
 
-All 45 foundation documents are mapped into the repository; category hierarchy and research findings are preserved. Noesis identity and current repository state supersede the original unnamed/no-checkout assumptions. Upstream README/AGENTS content is retained, upstream Copilot instructions and legal notices remain unchanged, and no source code is touched. The canonical handoff contains every requested section. Exact checks and remaining limitations are recorded in [MIGRATION.md](MIGRATION.md). Originals remain unchanged even after verification.
+Only the deterministic fixture provider has been exercised. **Real-model integration is unverified; no real AI-generated explanation has been produced.** The OpenAI-compatible adapter is untested against a real endpoint. See [TESTING](TESTING.md).
 
-## Exact next implementation task — specified, not authorized
+## v0.2.1 objectives
 
-**P1-001: Verify and pin the existing Noesis Code - OSS checkout as a reproducible Linux x64 development baseline, then build and launch the unmodified host.**
+- Reuse native Code - OSS AI infrastructure through `ILanguageModelsService` with a thin native bridge (NA-01).
+- Preserve the Noesis context collector, budgets, redaction, consent, draft schema, trusted compiler, validator and walkthrough engine; retain deterministic fixture playback.
+- Add native model selection and model picker UI; investigate Agent Host (NA-04).
+- Produce a real AI-generated walkthrough only subject to provider availability and founder authorization.
+- Smoke-test extension installation and activation. Manual VSIX exists; no gallery is configured and Open VSX remains unconfigured and untested.
 
-After founder review of G0, platform and budget and a new implementation instruction:
+## Security rules
 
-1. Read root AGENTS.md, its linked upstream instructions, the Noesis handoff and Phase 1 specification. Inspect Git status; preserve this uncommitted documentation and any later user work.
-2. Use the existing local Noesis repository and reverify origin. Evaluate observed HEAD `f37e18ef4e3ac13a1500ee8c7ef7c580aa032496` as the candidate; record and approve a baseline revision without silently switching branches/resetting the tree or creating another fork.
-3. Read `.nvmrc`, `package.json`, `pnpm-lock.yaml`, upstream contribution/build instructions and any relevant scoped instructions at that revision. Record actual toolchain prerequisites; do not rely on remembered versions. Install only necessary dependencies under the new task's authorization.
-4. Build and launch Code - OSS with no Noesis feature patches. Record exact commands, OS/hardware, elapsed time, failures and baseline smoke results. Follow upstream task reuse and targeted-validation guidance.
-5. Document source-distribution/extension compatibility concerns for P1-002 and update affected state and handoff files.
+Treat model output and workspace content as untrusted data. Models return draft claims only; trusted code derives UTF-16 ranges, SHA-256 hashes, IDs and the next chain. The explanation path stays read-only: no shell, writes, Git operations or editor commands. Preserve bounded context and best-effort redaction.
 
-Acceptance: reproducible clean baseline build/launch; revision/toolchain and relevant smoke evidence recorded; no walkthrough/provider feature implementation; upstream legal notices/source preserved; existing documentation changes retained. No commit/push/publish or product branding changes unless separately authorized. A revision record is not proof of redistribution readiness.
+Application-scoped settings remain a required security rule, but are **not yet enforced** because settings registration is deferred. A trusted workspace's `.vscode/settings.json` can currently choose the provider and endpoint; remote endpoints still require consent naming the host. Enforcing application scope is an open item for v0.2.1. See the [settings-registration caveat](../../../src/vs/workbench/contrib/noesisExplain/README.md#settings).
 
-The recommended immediate non-implementation step remains authorization of EXP-001 incident interviews and RES-002 competitor evaluation. Migration completion does not approve the MVP, architecture or implementation task.
+Require explicit consent for every non-loopback endpoint; remember it only per workspace folder + origin (scheme/host/port) + model, with revocation. Keep API keys only in secret storage and send them only over HTTPS or to loopback. Preserve no redirects, one request and the 1 MiB response limit. Location validity does not establish explanation correctness. Never treat development subscriptions as API access or send workspace context without the required authorization and disclosure consent.
+
+## Out of scope
+
+No second chat system, custom plugin system or marketplace. Live Mode is not implemented. Product branding is a later small task. Vector indexing, embeddings, diagrams, autonomous editing, cloud accounts and collaboration remain outside this milestone.
+
+## Pending founder decisions
+
+Choose the real provider path, authorize its use and any required source disclosure; confirm Git identity for agent commits; decide repository independence (fork detachment). See [HANDOFF](HANDOFF.md#pending-founder-decisions). Stable release merges and grouped branch/worktree deletions require explicit founder approval under [RELEASING](RELEASING.md).
