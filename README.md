@@ -60,7 +60,9 @@ Manual VSIX installation exists. No extension gallery is configured; Open VSX is
 
 No provider, endpoint or credentials are configured by default. The fixture provider reads a deterministic local response without network access. An OpenAI-compatible provider exists but is untested against a real endpoint. Native model selection is v0.2.1 work, not a verified capability.
 
-The v0.2 checkpoint uses bounded context, best-effort redaction and application-scoped settings. Every non-loopback endpoint requires explicit disclosure consent, remembered only for the workspace folder + origin (scheme/host/port) + model and revocable. API keys stay in secret storage and are sent only over HTTPS or to loopback. The adapter makes one request, follows no redirects and limits responses to 1 MiB. Redaction is not a guarantee; the question itself is not redacted. See [provider and security details](src/vs/workbench/contrib/noesisExplain/README.md) and the checkpoint record in [HANDOFF](docs/noesis/development/HANDOFF.md).
+The v0.2 checkpoint uses bounded context and best-effort redaction. Settings are intended to be application-scoped, but registration is deferred, so application scope is **not enforced**: a trusted workspace's `.vscode/settings.json` can currently set the provider and endpoint. Remote endpoints still require consent, which names the host; see the [settings-registration caveat](src/vs/workbench/contrib/noesisExplain/README.md#settings).
+
+Every non-loopback endpoint requires explicit disclosure consent, remembered only for the workspace folder + origin (scheme/host/port) + model and revocable. API keys stay in secret storage and are sent only over HTTPS or to loopback. The adapter makes one request, follows no redirects and limits responses to 1 MiB. Redaction is not a guarantee; the question itself is not redacted. See [provider and security details](src/vs/workbench/contrib/noesisExplain/README.md) and the checkpoint record in [HANDOFF](docs/noesis/development/HANDOFF.md).
 
 ## Architecture
 

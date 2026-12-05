@@ -10,7 +10,7 @@ The orchestrator verified exact revision `ad941fc45ec` on 2026-12-05: `gulp comp
 
 Only the deterministic fixture provider has been exercised. **Real-model integration is unverified; no real AI-generated explanation has been produced.** The OpenAI-compatible adapter is untested against a real endpoint. These are orchestrator-reported results for the checkpoint, not new runs by this documentation worker. [TESTING](TESTING.md) retains historical coverage and commands.
 
-The checkpoint security summary includes application-scoped settings. The [module README](../../../src/vs/workbench/contrib/noesisExplain/README.md) in this worker checkout still contains an older deferred-registration caveat; that historical text does not supersede the orchestrator's checkpoint report. Preserve bounded context, best-effort redaction, consent and the read-only compiler/validator boundary when adding the native bridge.
+**Known security gap — settings scope:** application scope is not enforced. The [module README caveat](../../../src/vs/workbench/contrib/noesisExplain/README.md#settings) is confirmed by `noesisExplain.contribution.ts`: settings registration is deferred and there is no `registerConfiguration` call. A trusted workspace's `.vscode/settings.json` can choose the provider and endpoint; remote endpoints still require consent naming the host. **Orchestrator correction:** the supplied checkpoint fact list overstates application-scope enforcement. Enforcing it is an open v0.2.1 item. Preserve bounded context, best-effort redaction, consent and the read-only compiler/validator boundary when adding the native bridge.
 
 ## Next work
 

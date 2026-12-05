@@ -22,7 +22,9 @@ Only the deterministic fixture provider has been exercised. **Real-model integra
 
 ## Security rules
 
-Treat model output and workspace content as untrusted data. Models return draft claims only; trusted code derives UTF-16 ranges, SHA-256 hashes, IDs and the next chain. The explanation path stays read-only: no shell, writes, Git operations or editor commands. Preserve bounded context, best-effort redaction and application-scoped settings.
+Treat model output and workspace content as untrusted data. Models return draft claims only; trusted code derives UTF-16 ranges, SHA-256 hashes, IDs and the next chain. The explanation path stays read-only: no shell, writes, Git operations or editor commands. Preserve bounded context and best-effort redaction.
+
+Application-scoped settings remain a required security rule, but are **not yet enforced** because settings registration is deferred. A trusted workspace's `.vscode/settings.json` can currently choose the provider and endpoint; remote endpoints still require consent naming the host. Enforcing application scope is an open item for v0.2.1. See the [settings-registration caveat](../../../src/vs/workbench/contrib/noesisExplain/README.md#settings).
 
 Require explicit consent for every non-loopback endpoint; remember it only per workspace folder + origin (scheme/host/port) + model, with revocation. Keep API keys only in secret storage and send them only over HTTPS or to loopback. Preserve no redirects, one request and the 1 MiB response limit. Location validity does not establish explanation correctness. Never treat development subscriptions as API access or send workspace context without the required authorization and disclosure consent.
 

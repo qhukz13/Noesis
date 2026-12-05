@@ -12,7 +12,7 @@ No GitFlow. Never force-push or move published tags.
 
 ## Release workflow
 
-1. Verify the exact integrated revision. Run full compile and regression suites: `scripts/noesis-check.sh typecheck lint transpile unit unit-browser`, Explain e2e and walkthrough e2e (commands in [TESTING](TESTING.md)). Record the revision and results.
+1. Verify the exact integrated revision. Run full compile, typecheck, lint, transpile, Node and Electron unit suites, Explain e2e and walkthrough e2e using the in-repo commands in [TESTING](TESTING.md#v02-verified-results). Record the revision and results.
 2. Update release notes in [CHANGELOG](../../../CHANGELOG.md), distinguishing verified, experimental and planned behavior.
 3. The orchestrator creates the release PR from `orch/integration` to `main`.
 4. Obtain explicit founder approval to merge. Use a merge commit, never squash; never force-push or move published tags.

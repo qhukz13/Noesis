@@ -10,10 +10,16 @@ The orchestrator verified exact revision `ad941fc45ec` on 2026-12-05: `gulp comp
 
 Only the deterministic fixture provider has been exercised. **Real-model integration is unverified; no real AI-generated explanation has been produced.** The OpenAI-compatible adapter is untested against a real endpoint. These results were supplied by the orchestrator, not rerun by the documentation worker. This is an integration checkpoint, not a stable release.
 
-Regression commands (with the build/toolchain prerequisites below):
+Equivalent in-repo regression commands (with the build/toolchain prerequisites below and dependencies installed). The previously cited `scripts/noesis-check.sh` is absent from this repository; these commands use the checked-in build entry points and test runners. They are reproduction instructions, not new verification results.
 
 ```bash
-scripts/noesis-check.sh typecheck lint transpile unit unit-browser
+node node_modules/gulp/bin/gulp.js compile
+corepack pnpm run typecheck-client
+corepack pnpm run oxlint src/vs/workbench/contrib/noesisExplain src/vs/workbench/contrib/noesisWalkthrough
+node build/next/index.ts transpile
+node node_modules/mocha/bin/mocha.js test/unit/node/index.ts --delay --ui=tdd --exit --runGlob '**/{noesisExplain,noesisWalkthrough}/test/{common,node}/**/*.test.js'
+VSCODE_SKIP_PRELAUNCH=1 ./scripts/test.sh --runGlob '**/{noesisExplain,noesisWalkthrough}/test/browser/**/*.test.js'
+node --test test/noesis/fixtures.test.mjs
 node test/noesis/e2e/explain.e2e.mjs --out /tmp/noesis-explain-e2e
 node test/noesis/e2e/walkthrough.e2e.mjs --out /tmp/noesis-e2e
 ```
