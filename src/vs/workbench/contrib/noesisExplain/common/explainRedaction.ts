@@ -41,8 +41,9 @@ export interface IExplainRedactedText {
 	readonly redactions: readonly IExplainRedaction[];
 }
 
-const PEM_BEGIN = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/;
-const PEM_END = /-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/;
+// Global so that searches can start at an offset (`lastIndex`) without copying the line.
+const PEM_BEGIN = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/g;
+const PEM_END = /-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/g;
 
 /**
  * Common token formats. Each pattern is anchored on a word boundary so that
@@ -261,62 +262,59 @@ export function redactExplainText(text: string): IExplainRedactedText {
 	const out: string[] = [];
 	const redactions: IExplainRedaction[] = [];
 
-	let i = 0;
-	while (i < lines.length) {
+	// Each line is split into segments: text outside a PEM block goes through
+	// assignment/token redaction, every BEGIN…END span (on one line, e.g. a
+	// string with `\n` escapes, or across lines) becomes one marker. After an
+	// END the scan continues on the same line, so a further key, single-line
+	// or the start of a multi-line block, is redacted too. Every character is
+	// scanned once: linear in the text length.
+	let blockStart = -1; // First line of the open PEM block, or -1.
+	for (let i = 0; i < lines.length; i++) {
 		const line = lines[i];
-		const begin = PEM_BEGIN.exec(line);
-		if (begin) {
-			const prefix = line.substring(0, begin.index);
-			const sameLineEnd = PEM_END.exec(line.substring(begin.index));
-			if (sameLineEnd) {
-				// Whole block on one line (e.g. a string literal with `\n` escapes).
-				const endIndex = begin.index + sameLineEnd.index + sameLineEnd[0].length;
-				const kinds: ExplainRedactionKind[] = [];
-				const rest = redactLine(line.substring(endIndex), kinds);
-				out.push(`${redactLine(prefix, kinds)}${EXPLAIN_REDACTED}${rest}`);
-				redactions.push({ kind: ExplainRedactionKind.PrivateKey, startLine: i, endLine: i });
-				for (const kind of kinds) {
-					redactions.push({ kind, startLine: i, endLine: i });
+		let result = '';
+		let p = 0;
+		const segment = (end: number) => {
+			const kinds: ExplainRedactionKind[] = [];
+			result += redactLine(line.substring(p, end), kinds);
+			for (const kind of kinds) {
+				redactions.push({ kind, startLine: i, endLine: i });
+			}
+		};
+		for (; ;) {
+			if (blockStart >= 0) {
+				const end = findPem(PEM_END, line, p);
+				result += EXPLAIN_REDACTED;
+				if (!end) {
+					break; // The block continues on the next line.
 				}
-				i++;
+				redactions.push({ kind: ExplainRedactionKind.PrivateKey, startLine: blockStart, endLine: i });
+				blockStart = -1;
+				p = end.end;
 				continue;
 			}
-			// Multi-line block: redact up to and including the END line, or to the end of the text.
-			// Text kept before BEGIN and after END is redacted like any other line.
-			const startLine = i;
-			const prefixKinds: ExplainRedactionKind[] = [];
-			out.push(`${redactLine(prefix, prefixKinds)}${EXPLAIN_REDACTED}`);
-			i++;
-			let suffixLine = -1;
-			const suffixKinds: ExplainRedactionKind[] = [];
-			while (i < lines.length) {
-				const end = PEM_END.exec(lines[i]);
-				if (end) {
-					out.push(`${EXPLAIN_REDACTED}${redactLine(lines[i].substring(end.index + end[0].length), suffixKinds)}`);
-					suffixLine = i;
-					i++;
-					break;
-				}
-				out.push(EXPLAIN_REDACTED);
-				i++;
+			const begin = findPem(PEM_BEGIN, line, p);
+			if (!begin) {
+				segment(line.length);
+				break;
 			}
-			for (const kind of prefixKinds) {
-				redactions.push({ kind, startLine, endLine: startLine });
-			}
-			redactions.push({ kind: ExplainRedactionKind.PrivateKey, startLine, endLine: i - 1 });
-			for (const kind of suffixKinds) {
-				redactions.push({ kind, startLine: suffixLine, endLine: suffixLine });
-			}
-			continue;
+			segment(begin.index);
+			blockStart = i;
+			p = begin.end;
 		}
-		const kinds: ExplainRedactionKind[] = [];
-		out.push(redactLine(line, kinds));
-		for (const kind of kinds) {
-			redactions.push({ kind, startLine: i, endLine: i });
-		}
-		i++;
+		out.push(result);
+	}
+	if (blockStart >= 0) {
+		// Unterminated: everything to the end of the text was redacted.
+		redactions.push({ kind: ExplainRedactionKind.PrivateKey, startLine: blockStart, endLine: lines.length - 1 });
 	}
 	return { text: out.join('\n'), redactions };
+}
+
+/** Finds `pattern` (a global PEM marker pattern) in `line` at or after `from`. */
+function findPem(pattern: RegExp, line: string, from: number): { readonly index: number; readonly end: number } | undefined {
+	pattern.lastIndex = from;
+	const match = pattern.exec(line);
+	return match ? { index: match.index, end: match.index + match[0].length } : undefined;
 }
 
 /** Number of redactions intersecting the zero-based inclusive line span. */

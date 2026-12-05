@@ -154,6 +154,67 @@ suite('Noesis explain redaction', () => {
 		assert.deepStrictEqual(open.redactions, [{ kind: ExplainRedactionKind.PrivateKey, startLine: 1, endLine: 3 }]);
 	});
 
+	test('several single-line PEM blocks on one line are all redacted', () => {
+		const input = [
+			'export const keys = [',
+			'\t"-----BEGIN PRIVATE KEY-----\\nKEYONEbody\\n-----END PRIVATE KEY-----", "-----BEGIN RSA PRIVATE KEY-----\\nKEYTWObody\\n-----END RSA PRIVATE KEY-----", password = "p4ss"',
+			'];',
+		].join('\n');
+		const result = redactExplainText(input);
+		assert.strictEqual(lineCount(result.text), lineCount(input));
+		assert.deepStrictEqual(result.text.split('\n'), [
+			'export const keys = [',
+			`\t"${EXPLAIN_REDACTED}", "${EXPLAIN_REDACTED}", password = "${EXPLAIN_REDACTED}"`,
+			'];',
+		]);
+		for (const secret of ['KEYONEbody', 'KEYTWObody', 'p4ss']) {
+			assert.ok(!result.text.includes(secret), secret);
+		}
+		assert.deepStrictEqual(result.redactions, [
+			{ kind: ExplainRedactionKind.PrivateKey, startLine: 1, endLine: 1 },
+			{ kind: ExplainRedactionKind.PrivateKey, startLine: 1, endLine: 1 },
+			{ kind: ExplainRedactionKind.Assignment, startLine: 1, endLine: 1 },
+		]);
+	});
+
+	test('a multi-line PEM block starting on the END line of another is redacted', () => {
+		const input = [
+			'const a = `-----BEGIN PRIVATE KEY-----',
+			'BODYONE',
+			'-----END PRIVATE KEY-----`, b = `-----BEGIN EC PRIVATE KEY-----',
+			'BODYTWO',
+			'-----END EC PRIVATE KEY-----`; "-----BEGIN PRIVATE KEY-----\\nBODYTHREE\\n-----END PRIVATE KEY-----"',
+			'after();',
+		].join('\n');
+		const result = redactExplainText(input);
+		assert.strictEqual(lineCount(result.text), lineCount(input));
+		assert.deepStrictEqual(result.text.split('\n'), [
+			`const a = \`${EXPLAIN_REDACTED}`,
+			EXPLAIN_REDACTED,
+			`${EXPLAIN_REDACTED}\`, b = \`${EXPLAIN_REDACTED}`,
+			EXPLAIN_REDACTED,
+			`${EXPLAIN_REDACTED}\`; "${EXPLAIN_REDACTED}"`,
+			'after();',
+		]);
+		for (const secret of ['BODYONE', 'BODYTWO', 'BODYTHREE']) {
+			assert.ok(!result.text.includes(secret), secret);
+		}
+		assert.deepStrictEqual(result.redactions, [
+			{ kind: ExplainRedactionKind.PrivateKey, startLine: 0, endLine: 2 },
+			{ kind: ExplainRedactionKind.PrivateKey, startLine: 2, endLine: 4 },
+			{ kind: ExplainRedactionKind.PrivateKey, startLine: 4, endLine: 4 },
+		]);
+		assert.strictEqual(countExplainRedactions(result.redactions, 2, 2), 2, 'the shared line counts both blocks');
+	});
+
+	test('many PEM blocks on one line are scanned in linear time', () => {
+		const block = '"-----BEGIN PRIVATE KEY-----\\nSECRETBODY\\n-----END PRIVATE KEY-----",';
+		const input = block.repeat(20_000);
+		const result = redactExplainText(input);
+		assert.strictEqual(result.text, `"${EXPLAIN_REDACTED}",`.repeat(20_000));
+		assert.strictEqual(result.redactions.length, 20_000);
+	});
+
 	test('ordinary code is unchanged', () => {
 		const input = [
 			'function getToken(name: string): string {',

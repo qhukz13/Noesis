@@ -481,6 +481,54 @@ suite('Noesis explain context collector', () => {
 		assert.strictEqual(f1.redactions, 3);
 	});
 
+	test('two escaped PEM keys on one line: neither body is disclosed and both are counted', async () => {
+		const doc = [
+			'export const keys = [',
+			'\t"-----BEGIN PRIVATE KEY-----\\nKEYONEbody\\n-----END PRIVATE KEY-----", "-----BEGIN RSA PRIVATE KEY-----\\nKEYTWObody\\n-----END RSA PRIVATE KEY-----",',
+			'];',
+		].join('\n');
+		const config = await write('config.ts', doc);
+		const context = await collect(config, 'standard', 1);
+		const f1 = context.files[0];
+		assert.strictEqual(f1.sourceText, doc);
+		assert.strictEqual(f1.contentHash, await computeWalkthroughContentHash(doc));
+		for (const secret of ['KEYONEbody', 'KEYTWObody']) {
+			assert.ok(!f1.text.includes(secret), secret);
+		}
+		assert.strictEqual(f1.text.split('\n')[1], '\t"[REDACTED]", "[REDACTED]",');
+		assert.strictEqual(f1.text.split('\n').length, 3);
+		assert.strictEqual(f1.redactions, 2);
+		assert.strictEqual(context.totalRedactions, 2);
+	});
+
+	test('a multi-line PEM block starting on the END line of another: neither body is disclosed and both are counted', async () => {
+		const doc = [
+			'const a = `-----BEGIN PRIVATE KEY-----',
+			'BODYONE',
+			'-----END PRIVATE KEY-----`, b = `-----BEGIN EC PRIVATE KEY-----',
+			'BODYTWO',
+			'-----END EC PRIVATE KEY-----`;',
+			'after();',
+		].join('\n');
+		const main = await write('main.ts', doc);
+		const context = await collect(main, 'standard', 2);
+		const f1 = context.files[0];
+		assert.strictEqual(f1.sourceText, doc);
+		for (const secret of ['BODYONE', 'BODYTWO']) {
+			assert.ok(!f1.text.includes(secret), secret);
+		}
+		assert.deepStrictEqual(f1.text.split('\n'), [
+			'const a = `[REDACTED]',
+			'[REDACTED]',
+			'[REDACTED]`, b = `[REDACTED]',
+			'[REDACTED]',
+			'[REDACTED]`;',
+			'after();',
+		]);
+		assert.strictEqual(f1.redactions, 2);
+		assert.strictEqual(context.totalRedactions, 2);
+	});
+
 	test('cancellation while a stat is stalled rejects promptly', async () => {
 		const main = await write('src/main.ts', 'x');
 		const gate = new Gate();
