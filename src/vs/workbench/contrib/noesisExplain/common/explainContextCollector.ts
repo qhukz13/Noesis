@@ -9,13 +9,16 @@
  *
  * - F1 is the selection (or cursor line) of the request's document plus a
  *   depth-dependent number of surrounding lines.
- * - F2… are files named by relative import specifiers in F1 (JS/TS `import …
+ * - F2… are files named by relative import specifiers in the disclosed F1
+ *   window (never elsewhere in the document) (JS/TS `import …
  *   from './x'`, `import('./x')`, `require('./x')`, Python `from .x import`),
  *   resolved lexically below the workspace folder (no index, no embeddings).
  *   Each window is the head of the file, capped.
  * - Budgets: `ExplainDepthBudgets` and `noesis.explain.maxContextBytes`, in
  *   UTF-8 bytes of the disclosed (redacted) text, truncated on line boundaries.
- * - Exclusions: `files.exclude`, `.git`/`node_modules`, secret-looking names,
+ * - Cancellation: every stat, read, model resolution and hash is raced against
+ *   the token, so a stalled call never keeps a cancelled collection pending.
+ * - Exclusions: `files.exclude` (including `when` sibling clauses), `.git`/`node_modules`, secret-looking names,
  *   binaries, symbolic links, paths outside the workspace folder and files
  *   over 2 MiB. No content of an excluded file is read.
  * - An open text model (including a dirty buffer) is preferred over the file
@@ -200,6 +203,44 @@ function throwIfCancelled(token: CancellationToken): void {
 	}
 }
 
+/**
+ * Races `promise` against `token`: rejects with a {@link CancellationError} as
+ * soon as the token is cancelled, even if `promise` never settles (a stalled
+ * stat, read or model resolution). A value that arrives after cancellation is
+ * handed to `disposeLate` (e.g. to release a model reference).
+ */
+export function raceExplainCancellation<T>(promise: Promise<T>, token: CancellationToken, disposeLate?: (value: T) => void): Promise<T> {
+	if (token.isCancellationRequested) {
+		promise.then(value => disposeLate?.(value), () => { /* ignored after cancellation */ });
+		return Promise.reject(new CancellationError());
+	}
+	return new Promise<T>((resolve, reject) => {
+		let settled = false;
+		const listener = token.onCancellationRequested(() => {
+			listener.dispose();
+			if (!settled) {
+				settled = true;
+				reject(new CancellationError());
+			}
+		});
+		promise.then(value => {
+			listener.dispose();
+			if (settled) {
+				disposeLate?.(value);
+			} else {
+				settled = true;
+				resolve(value);
+			}
+		}, error => {
+			listener.dispose();
+			if (!settled) {
+				settled = true;
+				reject(error);
+			}
+		});
+	});
+}
+
 /** Byte accounting of a window over redacted lines: lines plus `\n` separators. */
 function windowBytes(lineBytes: readonly number[], start: number, end: number): number {
 	let bytes = end - start;
@@ -255,9 +296,10 @@ export class ExplainContextCollector {
 		files.push(seedFile);
 		used += seedFile.bytes;
 
-		// F2…: relative imports of F1, resolved lexically.
+		// F2…: relative imports in the disclosed F1 window only, resolved lexically.
+		// Imports outside the window are not shown to the model and are not followed.
 		const visited = new ResourceSet([request.resource]);
-		const specifiers = findExplainImportCandidates(request.resource, seed.lines.join('\n'));
+		const specifiers = findExplainImportCandidates(request.resource, seedFile.sourceText);
 		for (const candidates of specifiers) {
 			throwIfCancelled(token);
 			const inRoot = candidates.filter(c => isEqualOrParent(c, root) && !isEqual(c, root));
@@ -297,8 +339,11 @@ export class ExplainContextCollector {
 		for (const candidate of candidates) {
 			let exists = false;
 			try {
-				exists = (await this._fileService.stat(candidate)).isFile;
-			} catch {
+				exists = (await raceExplainCancellation(this._fileService.stat(candidate), token)).isFile;
+			} catch (e) {
+				if (e instanceof CancellationError) {
+					throw e;
+				}
 				exists = false;
 			}
 			throwIfCancelled(token);
@@ -322,7 +367,7 @@ export class ExplainContextCollector {
 		if (!relativePath || getForbiddenPathReason(relativePath) || hasControlCharacter(relativePath)) {
 			return ExplainExclusionReason.Unavailable;
 		}
-		if (isExplainSensitivePath(relativePath) || this._isFilesExcluded(resource, relativePath)) {
+		if (isExplainSensitivePath(relativePath) || await this._isFilesExcluded(root, resource, relativePath, token)) {
 			return ExplainExclusionReason.Sensitive;
 		}
 
@@ -333,8 +378,7 @@ export class ExplainContextCollector {
 		try {
 			for (const segment of relativePath.split('/')) {
 				current = joinPath(current, segment);
-				const stat = await this._fileService.stat(current);
-				throwIfCancelled(token);
+				const stat = await raceExplainCancellation(this._fileService.stat(current), token);
 				if (stat.isSymbolicLink) {
 					return ExplainExclusionReason.Unavailable;
 				}
@@ -357,8 +401,8 @@ export class ExplainContextCollector {
 			// The open (possibly dirty) buffer is what the user sees.
 			let reference: IReference<IResolvedTextEditorModel> | undefined;
 			try {
-				reference = await this._textModelService.createModelReference(resource);
-				throwIfCancelled(token);
+				// A reference that resolves after cancellation is released immediately.
+				reference = await raceExplainCancellation(this._textModelService.createModelReference(resource), token, late => late.dispose());
 				// Text models drop the BOM and treat CR, LF and CRLF as line breaks.
 				text = reference.object.textEditorModel.getValue(EndOfLinePreference.LF);
 			} catch (e) {
@@ -381,9 +425,12 @@ export class ExplainContextCollector {
 			}
 			let bytes: Uint8Array;
 			try {
-				const content = await this._fileService.readFile(resource, { limits: { size: EXPLAIN_MAX_SOURCE_FILE_BYTES } }, token);
+				const content = await raceExplainCancellation(this._fileService.readFile(resource, { limits: { size: EXPLAIN_MAX_SOURCE_FILE_BYTES } }, token), token);
 				bytes = content.value.buffer;
-			} catch {
+			} catch (e) {
+				if (e instanceof CancellationError) {
+					throw e;
+				}
 				throwIfCancelled(token);
 				return ExplainExclusionReason.Unavailable;
 			}
@@ -403,8 +450,7 @@ export class ExplainContextCollector {
 
 		// One snapshot: lines, redaction and hash all derive from `normalized`.
 		const normalized = normalizeWalkthroughText(text);
-		const contentHash = await computeWalkthroughContentHash(normalized);
-		throwIfCancelled(token);
+		const contentHash = await raceExplainCancellation(computeWalkthroughContentHash(normalized), token);
 		const redacted = redactExplainText(normalized);
 		return {
 			relativePath,
@@ -415,18 +461,39 @@ export class ExplainContextCollector {
 		};
 	}
 
-	private _isFilesExcluded(resource: URI, relativePath: string): boolean {
+	/**
+	 * Applies `files.exclude`, including conditional (`when: $(basename).ts`)
+	 * clauses: siblings are checked with a stat in the matched entry's own
+	 * folder. Every ancestor folder is matched too, so an excluded folder
+	 * excludes everything below it.
+	 */
+	private async _isFilesExcluded(root: URI, resource: URI, relativePath: string, token: CancellationToken): Promise<boolean> {
 		const expression = this._configurationService.getValue<IExpression>('files.exclude', { resource });
 		if (!expression || typeof expression !== 'object') {
 			return false;
 		}
 		const matcher = parseGlob(expression);
-		// A pattern such as `**/build` excludes everything below that folder too.
 		const segments = relativePath.split('/');
 		for (let i = 1; i <= segments.length; i++) {
-			if (matcher(segments.slice(0, i).join('/'), segments[i - 1])) {
+			const parent = joinPath(root, ...segments.slice(0, i - 1));
+			const hasSibling = async (name: string): Promise<boolean> => {
+				// A sibling is a plain name in the same folder; anything else never matches.
+				if (!name || name.includes('/') || name.includes('\\') || name === '.' || name === '..') {
+					return false;
+				}
+				try {
+					return await raceExplainCancellation(this._fileService.exists(joinPath(parent, name)), token);
+				} catch (e) {
+					if (e instanceof CancellationError) {
+						throw e;
+					}
+					return false;
+				}
+			};
+			if (await matcher(segments.slice(0, i).join('/'), segments[i - 1], hasSibling)) {
 				return true;
 			}
+			throwIfCancelled(token);
 		}
 		return false;
 	}

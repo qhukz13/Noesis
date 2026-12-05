@@ -65,12 +65,27 @@ const TOKEN_PATTERNS: readonly RegExp[] = [
 /**
  * `password = "…"`, `apiKey: '…'`, `client_secret := "…"` and similar. The
  * name may carry a prefix or suffix (`DB_PASSWORD`, `tokenValue`) and a type
- * annotation (`secret: string = '…'`); only the quoted value is replaced.
+ * annotation (`secret: string = '…'`).
+ *
+ * The value is the string literal opened by the first quote after the
+ * operator and closed by the same, unescaped, quote character: other quote
+ * types and escaped quotes inside it (`"can't"`, `'a\'b'`) belong to the value.
+ * The WHOLE value is replaced, whatever it contains.
  */
-const ASSIGNMENT_PATTERN = /\b([A-Za-z0-9_$.-]*(?:password|passwd|secret|token|api[_-]?key)[A-Za-z0-9_$]*)(['"]?\s*(?::\s*[A-Za-z_][\w.<>[\]| ]*?)?\s*(?::=|=|:)\s*)(["'`])([^"'`\n]+)\3/gi;
+const ASSIGNMENT_PATTERN = /\b([A-Za-z0-9_$.-]*(?:password|passwd|secret|token|api[_-]?key)[A-Za-z0-9_$]*)(['"]?\s*(?::\s*[A-Za-z_][\w.<>[\]| ]*?)?\s*(?::=|=|:)\s*)(["'`])((?:\\.|(?!\3)[^\\\n])+)\3/gi;
 
 /** Redacts one line (no PEM handling); returns the line and the redaction kinds applied. */
 function redactLine(line: string, kinds: ExplainRedactionKind[]): string {
+	// Assignments first, so a value is replaced as a whole even if it also
+	// contains a token or a literal redaction marker.
+	ASSIGNMENT_PATTERN.lastIndex = 0;
+	line = line.replace(ASSIGNMENT_PATTERN, (match: string, name: string, op: string, quote: string, value: string) => {
+		if (value === EXPLAIN_REDACTED) {
+			return match; // Nothing secret left to hide.
+		}
+		kinds.push(ExplainRedactionKind.Assignment);
+		return `${name}${op}${quote}${EXPLAIN_REDACTED}${quote}`;
+	});
 	for (const pattern of TOKEN_PATTERNS) {
 		pattern.lastIndex = 0;
 		line = line.replace(pattern, () => {
@@ -78,14 +93,6 @@ function redactLine(line: string, kinds: ExplainRedactionKind[]): string {
 			return EXPLAIN_REDACTED;
 		});
 	}
-	ASSIGNMENT_PATTERN.lastIndex = 0;
-	line = line.replace(ASSIGNMENT_PATTERN, (match: string, name: string, op: string, quote: string, value: string) => {
-		if (value.includes(EXPLAIN_REDACTED)) {
-			return match; // Already redacted as a token.
-		}
-		kinds.push(ExplainRedactionKind.Assignment);
-		return `${name}${op}${quote}${EXPLAIN_REDACTED}${quote}`;
-	});
 	return line;
 }
 

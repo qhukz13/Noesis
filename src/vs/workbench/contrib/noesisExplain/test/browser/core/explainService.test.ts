@@ -106,9 +106,20 @@ class FakeConsent implements IExplainConsentService {
 
 class RecordingFileService extends FileService {
 	readonly reads: string[] = [];
+	/** One-shot: the next stat of `resource` signals `reached` and waits for `release`. */
+	statGate: { resource: URI; reached: DeferredPromise<void>; release: DeferredPromise<void> } | undefined;
 	override async readFile(resource: URI, options?: IReadFileOptions, token?: CancellationToken): Promise<IFileContent> {
 		this.reads.push(resource.path);
 		return super.readFile(resource, options, token);
+	}
+	override async stat(resource: URI) {
+		const gate = this.statGate;
+		if (gate && gate.resource.toString() === resource.toString()) {
+			this.statGate = undefined;
+			gate.reached.complete();
+			await gate.release.p;
+		}
+		return super.stat(resource);
 	}
 }
 
@@ -361,6 +372,48 @@ suite('Noesis explain service', () => {
 		first.complete({ text: VALID_DRAFT }); // a late answer has no effect
 		assert.deepStrictEqual(busy, [true, false]);
 		assert.strictEqual(service.busy, false);
+	});
+
+	function blockCollection() {
+		const gate = { resource: main, reached: new DeferredPromise<void>(), release: new DeferredPromise<void>() };
+		files.statGate = gate;
+		return gate;
+	}
+
+	test('cancellation while collection is stalled resolves cancelled promptly; busy returns to false', async () => {
+		const provider = register(new FakeProvider('fixture', respondWith(VALID_DRAFT)));
+		const gate = blockCollection();
+		const busy: boolean[] = [];
+		store.add(service.onDidChange(() => busy.push(service.busy)));
+		const cts = new CancellationTokenSource();
+		const pending = explain(request(), cts.token);
+		await gate.reached.p;
+		assert.strictEqual(service.busy, true);
+		cts.cancel();
+		const { result, progress } = await pending; // settles while the stat is still blocked
+		assert.strictEqual(failure(result).error.code, ExplainErrorCode.Cancelled);
+		assert.strictEqual(service.busy, false);
+		assert.deepStrictEqual(busy, [true, false]);
+		assert.deepStrictEqual(progress.map(p => p.phase), [ExplainPhase.Collecting, ExplainPhase.Done]);
+		gate.release.complete();
+		assert.strictEqual(provider.prompts.length, 0, 'nothing is sent');
+		cts.dispose();
+	});
+
+	test('a new explain replaces one whose collection is stalled', async () => {
+		const provider = register(new FakeProvider('fixture', respondWith(VALID_DRAFT)));
+		const gate = blockCollection();
+		const busy: boolean[] = [];
+		store.add(service.onDidChange(() => busy.push(service.busy)));
+		const p1 = explain();
+		await gate.reached.p;
+		const p2 = explain(); // the gate is one-shot: this run is not blocked
+		assert.strictEqual(failure((await p1).result).error.code, ExplainErrorCode.Cancelled);
+		const r2 = (await p2).result;
+		assert.ok(r2.ok);
+		assert.strictEqual(provider.prompts.length, 1, 'only the second run reached the provider');
+		assert.deepStrictEqual(busy, [true, false]);
+		gate.release.complete();
 	});
 
 	test('malformed output: parse issues are reported', async () => {

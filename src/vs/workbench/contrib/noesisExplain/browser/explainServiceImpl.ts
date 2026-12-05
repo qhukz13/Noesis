@@ -196,7 +196,9 @@ export class ExplainService extends Disposable implements IExplainService {
 			: request;
 
 		report(ExplainPhase.Collecting);
-		const context = await this._collector.collect(normalizedRequest, token);
+		// The collector races its own I/O against the token; racing here as well
+		// guarantees a cancelled or replaced run settles even if any step stalls.
+		const context = await raceCancellationError(this._collector.collect(normalizedRequest, token), token);
 		checkCancelled();
 		const disclosure = this._summary(provider, remote, endpoint, context, request);
 		setDisclosure(disclosure);

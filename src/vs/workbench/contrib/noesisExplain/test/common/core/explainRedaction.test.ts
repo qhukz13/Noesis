@@ -50,6 +50,41 @@ suite('Noesis explain redaction', () => {
 		assert.ok(result.redactions.every(r => r.kind === ExplainRedactionKind.Assignment));
 	});
 
+	test('assignment values containing the other quote type or escaped quotes are redacted completely', () => {
+		const input = [
+			'password = "can\'tguess"',
+			'secret = \'it\\\'s-hidden\'',
+			'const apiKey = `back"tick\'mix`;',
+			'{ "token": "a\\"quoted\\"secret", "user": "bob" }',
+		].join('\n');
+		const result = redactExplainText(input);
+		assert.deepStrictEqual(result.text.split('\n'), [
+			'password = "[REDACTED]"',
+			'secret = \'[REDACTED]\'',
+			'const apiKey = `[REDACTED]`;',
+			'{ "token": "[REDACTED]", "user": "bob" }',
+		]);
+		for (const secret of ['tguess', 'hidden', 'tick', 'mix', 'quoted', 'secret"']) {
+			assert.ok(!result.text.includes(secret), secret);
+		}
+		assert.strictEqual(result.redactions.length, 4);
+		assert.strictEqual(lineCount(result.text), lineCount(input));
+	});
+
+	test('partially redacted values are still redacted as a whole', () => {
+		const withToken = redactExplainText(`password = "${GITHUB}-and-more-secret"`);
+		assert.strictEqual(withToken.text, `password = "${EXPLAIN_REDACTED}"`);
+		assert.strictEqual(withToken.redactions.length, 1);
+
+		const withMarker = redactExplainText('password = "[REDACTED]realsecret"');
+		assert.strictEqual(withMarker.text, `password = "${EXPLAIN_REDACTED}"`);
+		assert.strictEqual(withMarker.redactions.length, 1);
+
+		const markerOnly = redactExplainText('password = "[REDACTED]"');
+		assert.strictEqual(markerOnly.text, 'password = "[REDACTED]"');
+		assert.strictEqual(markerOnly.redactions.length, 0, 'a literal marker alone hides nothing');
+	});
+
 	test('a token inside an assignment is redacted once', () => {
 		const result = redactExplainText(`token = "${GITHUB}"`);
 		assert.strictEqual(result.text, `token = "${EXPLAIN_REDACTED}"`);

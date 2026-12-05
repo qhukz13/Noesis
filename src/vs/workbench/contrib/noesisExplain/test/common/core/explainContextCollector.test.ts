@@ -4,6 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
+import { DeferredPromise } from '../../../../../../base/common/async.js';
 import { VSBuffer } from '../../../../../../base/common/buffer.js';
 import { CancellationToken, CancellationTokenSource } from '../../../../../../base/common/cancellation.js';
 import { CancellationError } from '../../../../../../base/common/errors.js';
@@ -38,25 +39,51 @@ class SymlinkTestProvider extends InMemoryFileSystemProvider {
 	}
 }
 
-/** Records every content read; nothing else is changed. */
+/** A one-shot gate: `reached` completes when the gated call starts; it continues on `release`. */
+class Gate {
+	readonly reached = new DeferredPromise<void>();
+	private readonly _released = new DeferredPromise<void>();
+	async pass(): Promise<void> {
+		this.reached.complete();
+		await this._released.p;
+	}
+	release(): void { this._released.complete(); }
+}
+
+/** Records every content read and every stat; a stat of one resource can be held at a gate. */
 class RecordingFileService extends FileService {
 	readonly reads: string[] = [];
+	readonly stats: string[] = [];
+	statGate: { resource: URI; gate: Gate } | undefined;
 	override async readFile(resource: URI, options?: IReadFileOptions, token?: CancellationToken): Promise<IFileContent> {
 		this.reads.push(resource.path);
 		return super.readFile(resource, options, token);
 	}
+	override async stat(resource: URI) {
+		this.stats.push(resource.path);
+		const pending = this.statGate;
+		if (pending && pending.resource.toString() === resource.toString()) {
+			this.statGate = undefined;
+			await pending.gate.pass();
+		}
+		return super.stat(resource);
+	}
 }
 
-/** Open text models (possibly dirty); only model ownership is faked. */
+/** Open text models (possibly dirty); only model ownership is faked. Resolution can be held at a gate. */
 class TestModels extends mock<ITextModelService>() {
 	readonly models = new ResourceMap<ITextModel>();
 	liveReferences = 0;
+	gate: Gate | undefined;
 	readonly modelService = { getModel: (resource: URI) => this.models.get(resource) ?? null };
 	override async createModelReference(resource: URI): Promise<IReference<IResolvedTextEditorModel>> {
 		const model = this.models.get(resource);
 		if (!model) {
 			throw new Error('Unresolvable model');
 		}
+		const gate = this.gate;
+		this.gate = undefined;
+		await gate?.pass();
 		this.liveReferences++;
 		return Object.assign(toDisposable(() => this.liveReferences--), {
 			object: upcastPartial<IResolvedTextEditorModel>({ textEditorModel: model }),
@@ -288,22 +315,43 @@ suite('Noesis explain context collector', () => {
 
 	test('budgets: noesis.explain.maxContextBytes caps the depth budget; F1 is truncated on line boundaries around the selection', async () => {
 		configuration = new TestConfigurationService({ 'noesis.explain.maxContextBytes': 4096 });
-		// 400 lines of 99 bytes: 40 lines are 3999 bytes with separators, 41 are 4099.
-		const doc = lines(400, () => 'x'.repeat(99));
-		const main = await write('main.ts', `import './r1';\n${doc}`);
+		// 400 lines of 99 bytes; the selected line (0-based 200) is a 14-byte import.
+		// A window of n lines is 100 * (n - 1) + 14 bytes: 41 lines are 4014 bytes, 42 are 4114.
+		const docLines = Array.from({ length: 400 }, () => 'x'.repeat(99));
+		docLines[200] = 'import \'./r1\';';
+		const doc = docLines.join('\n');
+		const main = await write('main.ts', doc);
 		await write('r1.ts', lines(10, () => 'y'.repeat(99)));
 		const context = await collect(main, 'deep', 200);
 		const f1 = context.files[0];
-		assert.strictEqual(f1.bytes, 3999);
+		assert.strictEqual(f1.bytes, 4014);
 		assert.ok(f1.bytes <= 4096);
-		assert.strictEqual(f1.endLine - f1.startLine + 1, 40);
-		assert.ok(f1.startLine <= 201 && 201 <= f1.endLine, 'the selected line is disclosed');
-		assert.deepStrictEqual([f1.startLine, f1.endLine], [181, 220]);
+		assert.strictEqual(f1.endLine - f1.startLine + 1, 41);
+		assert.deepStrictEqual([f1.startLine, f1.endLine], [181, 221]);
+		assert.ok(f1.sourceText.includes('import \'./r1\';'), 'the selected line is disclosed');
 		assert.strictEqual(f1.truncated, true);
-		assert.strictEqual(f1.sourceText, `import './r1';\n${doc}`.split('\n').slice(180, 220).join('\n'), 'whole lines only');
-		// The remaining 97 bytes cannot hold one line of r1.
+		assert.strictEqual(f1.sourceText, docLines.slice(180, 221).join('\n'), 'whole lines only');
+		// The import is inside the window, but the remaining 82 bytes cannot hold one line of r1.
 		assert.deepStrictEqual(context.files.length, 1);
 		assert.deepStrictEqual(excluded(context), { [ExplainExclusionReason.Budget]: 1 });
+	});
+
+	test('imports outside the disclosed F1 window are not followed', async () => {
+		// Line 1 imports ./far; the selection is at line 201 with a 30-line radius (lines 171-231).
+		const docLines = Array.from({ length: 300 }, (_, i) => `const v${i} = ${i};`);
+		docLines[0] = 'import { far } from \'./far\';';
+		docLines[200] = 'import { near } from \'./near\';';
+		const main = await write('main.ts', docLines.join('\n'));
+		await write('far.ts', 'export const far = 1;');
+		await write('near.ts', 'export const near = 1;');
+		files.reads.length = 0;
+		files.stats.length = 0;
+		const context = await collect(main, 'standard', 200);
+		assert.deepStrictEqual([context.files[0].startLine, context.files[0].endLine], [171, 231]);
+		assert.deepStrictEqual(context.files.map(f => f.relativePath), ['main.ts', 'near.ts']);
+		assert.deepStrictEqual(context.excluded, []);
+		assert.ok(!files.reads.some(p => p.includes('far')), 'far.ts is never read');
+		assert.ok(!files.stats.some(p => p.includes('far')), 'far.ts is never even probed');
 	});
 
 	test('the setting is clamped to its documented bounds and never exceeds the depth budget', async () => {
@@ -345,6 +393,73 @@ suite('Noesis explain context collector', () => {
 		assert.strictEqual(context.totalRedactions, 1);
 		assert.strictEqual(f1.bytes, utf8ByteLength(f1.text));
 		assert.strictEqual(f1.contentHash, await computeWalkthroughContentHash(doc));
+	});
+
+	test('conditional files.exclude rules (when: $(basename).ts) apply to F1 and to related files', async () => {
+		configuration = new TestConfigurationService({ 'files.exclude': { '**/*.js': { when: '$(basename).ts' } } });
+		await write('lib/compiled.ts', 'export const compiled = 1;');
+		const compiledJs = await write('lib/compiled.js', 'exports.compiled = 1;');
+		const plainJs = await write('lib/plain.js', 'exports.plain = 1;');
+
+		// F1: excluded only when the sibling exists.
+		const seedExcluded = await collect(compiledJs);
+		assert.deepStrictEqual(seedExcluded.files, []);
+		assert.deepStrictEqual(excluded(seedExcluded), { [ExplainExclusionReason.Sensitive]: 1 });
+		assert.deepStrictEqual((await collect(plainJs)).files.map(f => f.relativePath), ['lib/plain.js']);
+
+		// Related files: the same rule.
+		const main = await write('main.ts', ['import \'./lib/compiled.js\';', 'import \'./lib/plain.js\';'].join('\n'));
+		files.reads.length = 0;
+		const context = await collect(main);
+		assert.deepStrictEqual(context.files.map(f => f.relativePath), ['main.ts', 'lib/plain.js']);
+		assert.deepStrictEqual(excluded(context), { [ExplainExclusionReason.Sensitive]: 1 });
+		assert.ok(!files.reads.includes('/workspace/lib/compiled.js'), 'excluded content is never read');
+	});
+
+	test('mixed-quote and partially redacted secrets: disclosed text has none, the source text is intact', async () => {
+		const doc = [
+			'const password = "can\'tguess";',
+			`const token = "${'ghp' + '_' + 'abcdefghijklmnopqrstuvwxyz0123456789'}-tail-secret";`,
+			'const secret = \'[REDACTED]leftover\';',
+		].join('\n');
+		const main = await write('main.ts', doc);
+		const f1 = (await collect(main)).files[0];
+		assert.strictEqual(f1.sourceText, doc);
+		assert.strictEqual(f1.contentHash, await computeWalkthroughContentHash(doc));
+		for (const secret of ['tguess', 'abcdefghijklmnopqrstuvwxyz', 'tail-secret', 'leftover']) {
+			assert.ok(!f1.text.includes(secret), secret);
+		}
+		assert.strictEqual(f1.text.split('\n').length, 3);
+		assert.strictEqual(f1.redactions, 3);
+	});
+
+	test('cancellation while a stat is stalled rejects promptly', async () => {
+		const main = await write('src/main.ts', 'x');
+		const gate = new Gate();
+		files.statGate = { resource: main, gate };
+		const cts = new CancellationTokenSource();
+		const pending = collect(main, 'standard', 0, cts.token);
+		await gate.reached.p;
+		cts.cancel();
+		await assert.rejects(pending, (e: unknown) => e instanceof CancellationError);
+		gate.release();
+		cts.dispose();
+	});
+
+	test('cancellation while a model reference is being resolved rejects promptly and releases the late reference', async () => {
+		const main = await write('main.ts', 'on disk');
+		open(main, 'open buffer');
+		const gate = new Gate();
+		models.gate = gate;
+		const cts = new CancellationTokenSource();
+		const pending = collect(main, 'standard', 0, cts.token);
+		await gate.reached.p;
+		cts.cancel();
+		await assert.rejects(pending, (e: unknown) => e instanceof CancellationError);
+		gate.release();
+		await new Promise<void>(resolve => setTimeout(resolve, 0));
+		assert.strictEqual(models.liveReferences, 0, 'the reference that arrived after cancellation was disposed');
+		cts.dispose();
 	});
 
 	test('cancellation rejects with a cancellation error', async () => {
