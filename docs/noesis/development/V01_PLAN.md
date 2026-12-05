@@ -1,6 +1,6 @@
 # Noesis v0.1 — Interactive Walkthrough Prototype plan
 
-Status: **v0.1 complete on INTEGRATED_REVISION_TBD** · Updated: 2026-12-04
+Status: **v0.1 complete on `066441e` (orch/integration)** · Updated: 2026-12-04
 
 [Current task](CURRENT_TASK.md) · [Walkthrough engine](../architecture/WALKTHROUGH_ENGINE.md) · [UI spec](../design/UI_SPEC.md) · [Security](../architecture/SECURITY.md) · [Phase 2](../planning/phases/02-PLAYBACK.md)
 
@@ -73,11 +73,11 @@ NW-06: completion documentation and v0.2 authorization (codex-ui). Backlog mappi
 
 ## Results
 
-**v0.1 complete on INTEGRATED_REVISION_TBD**. Verification tree: NW-01 + NW-04c fixtures + NW-02b engine head `960424d` + NW-03 UI head `6058ee3` + NW-05/05b/05c harness. Full client typecheck, contribution oxlint and fast transpile pass. Node unit tests: 100 passing; Electron renderer tests: 27 passing; fixture oracle: 22 passing; real-app e2e: 10/10 scenarios pass. See [TESTING](TESTING.md) for exact commands, scenario coverage and verification limits.
+**v0.1 complete on `066441e` (orch/integration)**. Verified on integrated revision `066441e` (2026-12-05): NW-01 + NW-04c fixtures + NW-02b engine head `995f09e` + NW-03 UI head `6058ee3` + NW-05/05b/05c harness. Full client typecheck, contribution oxlint and fast transpile pass. Node unit tests: 100 passing; Electron renderer tests: 31 passing, 0 failing; fixture oracle: 22 passing; real-app e2e: 10/10 scenarios pass. See [TESTING](TESTING.md) for exact commands, scenario coverage and verification limits.
 
-Full compile: INTEGRATED_FULL_COMPILE_TBD
+Full compile: `gulp compile` finished with 0 errors (2.17 min). The Copilot extension compile (`pnpm -C extensions/copilot run compile`) passed. `pnpm run compile` itself is not usable here because a nested pnpm v11.8.0 is on PATH; the gulp entry point was run directly under Node 24.22.3.
 
-Real-app testing found and fixed preview-tab replacement (now pinned opening), decorations left on previous models when an editor group switches tabs (now bound to the owning model), async races (generation/epoch for load, verify, open, restore), UTF-8 byte-accurate size limits, and user navigation cancellation of pending movement while paused.
+Real-app testing found and fixed preview-tab replacement (now pinned opening), decorations left on previous models when an editor group switches tabs (now bound to the owning model), async races (generation/epoch for load, verify, open, restore), UTF-8 byte-accurate size limits, and user navigation cancellation of pending movement while paused. NW-02b final head `995f09e` ensures user keyboard/mouse selection pauses playback even when no editor was open at Start.
 
 ## Demo
 

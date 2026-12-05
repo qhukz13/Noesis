@@ -1,12 +1,12 @@
 # Noesis — practical verification
 
-Updated: 2026-12-04 · Integrated revision: INTEGRATED_REVISION_TBD
+Updated: 2026-12-04 · Integrated revision: `066441e` (orch/integration)
 
 [MVP](../planning/MVP.md) · [Build record](BUILD.md) · [Handoff](HANDOFF.md)
 
 ## v0.1 verified results
 
-The orchestrator supplied these verified results for the tree NW-01 + NW-04c fixtures + NW-02b engine head `960424d` + NW-03 UI head `6058ee3` + NW-05/05b/05c harness. They are not new test runs by the documentation worker.
+The orchestrator ran these checks on 2026-12-05 in a clean detached checkout of orch/integration `066441e00400013f09ba346634bfcd896bdbbac3` (tree `a67ba026a282fad0b9c5857c5de3ef6be8d43d94`), containing NW-01 + NW-04c fixtures + NW-02b engine head `995f09e` + NW-03 UI head `6058ee3` + NW-05/05b/05c harness. They are not new test runs by the documentation worker.
 
 | Check | Result |
 |---|---|
@@ -14,13 +14,11 @@ The orchestrator supplied these verified results for the tree NW-01 + NW-04c fix
 | oxlint on the contribution | Pass |
 | Fast transpile (`node build/next/index.ts transpile`) | Pass |
 | Node unit tests (`test/common`) | 100 passing |
-| Electron renderer tests (`test/browser`, `scripts/test.sh`) | 27 passing |
+| Electron renderer tests (`test/browser`, `scripts/test.sh`) | 31 passing, 0 failing |
 | Fixture oracle (`node --test test/noesis/fixtures.test.mjs`) | 22 passing |
 | Real-app e2e | 10/10 scenarios pass |
 
-Full compile: INTEGRATED_FULL_COMPILE_TBD
-
-The orchestrator is running the full upstream compile (`pnpm run compile`); its result remains pending.
+Full compile: `gulp compile` finished with 0 errors (2.17 min). The Copilot extension compile (`pnpm -C extensions/copilot run compile`) passed. `pnpm run compile` itself is not usable here because a nested pnpm v11.8.0 is on PATH; the gulp entry point was run directly under Node 24.22.3.
 
 Real-app e2e used Code - OSS on X11, Playwright over CDP, an isolated profile and a disposable workspace copy. Verified coverage:
 
@@ -31,9 +29,11 @@ Real-app e2e used Code - OSS on X11, Playwright over CDP, an isolated profile an
 - Stale/missing-file/out-of-bounds steps never highlighted.
 - Six invalid plans rejected with their issue codes.
 - Edit -> stale -> undo -> Re-check Source -> playing.
-- Workspace files unchanged.
+- Workspace unchanged: no files added, removed or modified.
 
-Real-app testing found and fixed preview-tab replacement (now pinned opening), decorations left on previous models when an editor group switches tabs (now bound to the owning model), async races (generation/epoch for load, verify, open, restore), UTF-8 byte-accurate size limits, and user navigation cancellation of pending movement while paused.
+The six walkthrough-related renderer errors are the expected invalid-plan notifications from scenario 8.
+
+Real-app testing found and fixed preview-tab replacement (now pinned opening), decorations left on previous models when an editor group switches tabs (now bound to the owning model), async races (generation/epoch for load, verify, open, restore), UTF-8 byte-accurate size limits, and user navigation cancellation of pending movement while paused. NW-02b final head `995f09e` ensures user keyboard/mouse selection pauses playback even when no editor was open at Start.
 
 ## Exact launch and test commands
 

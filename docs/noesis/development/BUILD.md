@@ -106,13 +106,11 @@ The Phase 1 stopping point above is historical. Current authorization is in [CUR
 
 ## Walkthrough prototype
 
-Recorded: 2026-12-04 · **v0.1 complete on INTEGRATED_REVISION_TBD**
+Recorded: 2026-12-04 · **v0.1 complete on `066441e` (orch/integration)**
 
-Verification tree: NW-01 + NW-04c fixtures + NW-02b engine head `960424d` + NW-03 UI head `6058ee3` + NW-05/05b/05c harness. Full client typecheck (`tsc -p src/tsconfig.json --noEmit --skipLibCheck`), oxlint on the contribution and fast transpile pass. Node unit tests: 100 passing; renderer tests: 27 passing; fixture oracle: 22 passing; real-app e2e: 10/10 scenarios pass. [TESTING](TESTING.md) records coverage and limitations.
+Verified on integrated revision `066441e` (2026-12-05): NW-01 + NW-04c fixtures + NW-02b engine head `995f09e` + NW-03 UI head `6058ee3` + NW-05/05b/05c harness. Full client typecheck (`tsc -p src/tsconfig.json --noEmit --skipLibCheck`), oxlint on the contribution and fast transpile pass. Node unit tests: 100 passing; renderer tests: 31 passing, 0 failing; fixture oracle: 22 passing; real-app e2e: 10/10 scenarios pass. [TESTING](TESTING.md) records coverage and limitations.
 
-Full compile: INTEGRATED_FULL_COMPILE_TBD
-
-The orchestrator is running `pnpm run compile`; its result remains pending.
+Full compile: `gulp compile` finished with 0 errors (2.17 min). The Copilot extension compile (`pnpm -C extensions/copilot run compile`) passed. `pnpm run compile` itself is not usable here because a nested pnpm v11.8.0 is on PATH; the gulp entry point was run directly under Node 24.22.3.
 
 ```bash
 export PATH=$HOME/.local/share/noesis-toolchain/node-v24.22.3-linux-x64/bin:$PATH
