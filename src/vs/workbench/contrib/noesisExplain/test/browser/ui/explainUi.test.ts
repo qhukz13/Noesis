@@ -8,7 +8,6 @@ import { spy } from 'sinon';
 import { CancellationToken } from '../../../../../../base/common/cancellation.js';
 import { Emitter, Event } from '../../../../../../base/common/event.js';
 import { DisposableStore } from '../../../../../../base/common/lifecycle.js';
-import { hasKey } from '../../../../../../base/common/types.js';
 import { URI } from '../../../../../../base/common/uri.js';
 import { upcastPartial } from '../../../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
@@ -166,7 +165,7 @@ suite('Noesis Explain UI', () => {
 		services.stub(IPreferencesService, upcastPartial<IPreferencesService>({ openSettings: async options => { settings.push(options?.query ?? ''); return undefined; } }));
 		services.stub(IProgressService, upcastPartial<IProgressService>({ withProgress: async (options, task, onCancel) => {
 			assert.strictEqual(options.location, ProgressLocation.Notification);
-			assert.ok(hasKey(options, { cancellable: true }) && options.cancellable);
+			assert.strictEqual(options.cancellable, true);
 			cancel = onCancel;
 			return task({ report: value => reports.push(value) });
 		} }));
