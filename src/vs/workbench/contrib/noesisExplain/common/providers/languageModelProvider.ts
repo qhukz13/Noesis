@@ -53,8 +53,8 @@ function cancelled(): ExplainProviderError {
  *
  * Sends only the bounded {@link IExplainPrompt} (one system and one user text
  * message) with no tools, assembles the streamed text parts under the response
- * size limit, and rejects tool calls, data and any other non-text part as
- * malformed output; nothing in the response is executed. Every model is remote
+ * size limit, drops data and thinking parts, and rejects tool calls and unknown
+ * part types as malformed output; nothing in the response is executed. Every model is remote
  * except the in-process `noesis-fixture` model: an extension-provided model's
  * destination cannot be verified, even if the extension calls itself local.
  * Native authentication never implies disclosure consent.
@@ -227,8 +227,9 @@ export class LanguageModelExplainProvider implements IExplainModelProvider {
 }
 
 /**
- * Reads the stream to the end and concatenates its text parts. Stops at the
- * first non-text part (`MalformedOutput`), when the UTF-8 size exceeds
+ * Reads the stream to the end and concatenates its text parts. Data and thinking
+ * parts are dropped and do not count toward the byte limit. Stops at a tool call
+ * or unknown part (`MalformedOutput`), when the text's UTF-8 size exceeds
  * {@link EXPLAIN_MAX_RESPONSE_BYTES} (`ResponseTooLarge`), or on cancellation.
  */
 async function readTextParts(iterator: AsyncIterator<IChatResponsePart | IChatResponsePart[]>, token: CancellationToken): Promise<string> {
@@ -254,10 +255,13 @@ async function readTextParts(iterator: AsyncIterator<IChatResponsePart | IChatRe
 	}
 }
 
-/** The text of a text part; any other part (tool call, data, thinking, unknown) is rejected, never interpreted. */
+/** Returns text, drops data and thinking without interpreting their content, and rejects tool calls and unknown parts. */
 function textOf(part: unknown): string {
 	if (typeof part === 'object' && part !== null) {
 		const { type, value } = part as { type?: unknown; value?: unknown };
+		if (type === 'data' || type === 'thinking') {
+			return '';
+		}
 		if (type === 'text' && typeof value === 'string') {
 			return value;
 		}
