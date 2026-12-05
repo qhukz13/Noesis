@@ -104,6 +104,8 @@ Ctrl+Shift+W closed the editor window. The launch process exited 0 and the exten
 
 The Phase 1 stopping point above is historical. Current authorization is in [CURRENT_TASK](CURRENT_TASK.md); v0.1 results and the next milestone are in [HANDOFF](HANDOFF.md).
 
+COP-01: before a dev launch, build the in-tree provider with `corepack pnpm -C extensions/copilot run compile` (included in full build-fast); client-only transpilation does not produce `extensions/copilot/dist/extension.js`. See [Copilot loading and sign-in](../research/COPILOT.md).
+
 ## v0.2 checkpoint
 
 `noesis-v0.2` at `ad941fc45ec` is an integration checkpoint, not a stable release. The orchestrator verified exact revision `ad941fc45ec` on 2026-12-05: `gulp compile` 0 errors; typecheck, oxlint and transpile passed; 239 Node and 109 Electron unit tests passed; Explain real-app e2e 5/5 and walkthrough real-app e2e 10/10 passed. Explain covered selection → question/depth → preview → three highlighted steps across two files, malformed/all-invalid response errors, a byte-identical workspace and no consent prompt for the local fixture.

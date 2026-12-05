@@ -35,3 +35,7 @@ No second chat system, custom plugin system or marketplace. Live Mode is not imp
 ## Pending founder decisions
 
 Choose the real provider path, authorize its use and any required source disclosure; confirm Git identity for agent commits; decide repository independence (fork detachment). See [HANDOFF](HANDOFF.md#pending-founder-decisions). Stable release merges and grouped branch/worktree deletions require explicit founder approval under [RELEASING](RELEASING.md).
+
+## COP-01 (authorized 2026-12-05)
+
+Founder decision, relayed by the orchestrator: "For AI provider lets go with Github copilot for now". COP-01 authorizes minimal source, build/lib and product.json changes to load the in-tree GitHub Copilot Chat extension without a gallery, plus investigation and sign-in documentation. The founder signs in inside Noesis; Explain uses the native `languageModel` bridge and vendor `copilot`. No token access, Microsoft Marketplace endpoints, Copilot source fork or proposed-API relaxation for third-party extensions; preserve upstream licenses. The orchestrator commits and validates the work.
