@@ -113,7 +113,9 @@ function showFailure(failure: IExplainFailure, notifications: INotificationServi
 		case ExplainErrorCode.ConsentDenied:
 			notifications.info(localize('denied', "Explanation cancelled. No source was sent to the provider.")); return;
 		case ExplainErrorCode.NoProvider:
-			notifications.prompt(Severity.Warning, localize('noProvider', "Choose an Explain provider and configure its endpoint, model and API key before generating an explanation."), [settings]); return;
+			notifications.prompt(Severity.Warning, localize('noProvider', "{0} Choose another model or check the Explain provider settings.", failure.error.message), [settings]); return;
+		case ExplainErrorCode.RequestFailed:
+			notifications.prompt(Severity.Error, localize('requestFailed', "The language model request failed. Try again or choose another model."), [settings]); return;
 		case ExplainErrorCode.Network:
 			notifications.prompt(Severity.Error, localize('network', "Could not reach the Explain provider. Check your connection and provider endpoint."), [settings]); return;
 		case ExplainErrorCode.HttpStatus:

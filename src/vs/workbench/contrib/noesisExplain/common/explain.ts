@@ -169,6 +169,8 @@ export const enum ExplainErrorCode {
 	Cancelled = 'cancelled',
 	/** The provider could not be reached. */
 	Network = 'network',
+	/** The language model request failed without a known transport cause. */
+	RequestFailed = 'requestFailed',
 	/** The provider answered with a non-success HTTP status (see {@link IExplainError.httpStatus}). */
 	HttpStatus = 'httpStatus',
 	/** `noesis.explain.requestTimeoutMs` elapsed. */

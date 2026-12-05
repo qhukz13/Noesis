@@ -171,7 +171,7 @@ export class LanguageModelExplainProvider implements IExplainModelProvider {
 			return noProvider(`The language model ${quoteId(identifier)} is no longer available.`);
 		}
 		// Provider errors can quote the request; never forward their messages.
-		return new ExplainProviderError(ExplainErrorCode.Network, 'The language model request failed.');
+		return new ExplainProviderError(ExplainErrorCode.RequestFailed, 'The language model request failed.', undefined, error instanceof Error ? error.constructor.name : typeof error);
 	}
 
 	/** The requested (override) or configured model identifier; throws `noProvider` if there is none. */
@@ -205,10 +205,10 @@ export class LanguageModelExplainProvider implements IExplainModelProvider {
 		return model;
 	}
 
-	/** The model if it is in the current list, user selectable and attributable to a providing extension. */
+	/** The model if it is user selectable, supports general chat and is attributable to a providing extension. */
 	private tryResolve(identifier: string): IResolvedNativeModel | undefined {
 		const metadata = this.languageModels.lookupLanguageModel(identifier);
-		if (!metadata || metadata.isUserSelectable === false || !metadata.vendor || !metadata.extension) {
+		if (!metadata || metadata.isUserSelectable === false || metadata.targetChatSessionType || !metadata.vendor || !metadata.extension) {
 			return undefined;
 		}
 		const vendor = this.languageModels.getVendors().find(v => v.vendor === metadata.vendor);

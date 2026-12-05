@@ -283,6 +283,7 @@ suite('Noesis Explain UI', () => {
 		[ExplainErrorCode.NoProvider, Severity.Warning, 'Open Settings'],
 		[ExplainErrorCode.ConsentDenied, Severity.Info, undefined],
 		[ExplainErrorCode.Network, Severity.Error, 'Open Settings'],
+		[ExplainErrorCode.RequestFailed, Severity.Error, 'Open Settings'],
 		[ExplainErrorCode.HttpStatus, Severity.Error, 'Open Settings'],
 		[ExplainErrorCode.Timeout, Severity.Error, 'Open Settings'],
 		[ExplainErrorCode.ResponseTooLarge, Severity.Error, 'Open Settings'],
@@ -300,6 +301,10 @@ suite('Noesis Explain UI', () => {
 			assert.strictEqual(notification.severity, severity);
 			assert.deepStrictEqual(notification.choices.map(choice => choice.label), action ? [action] : []);
 			if (code === ExplainErrorCode.HttpStatus) { assert.match(String(notification.message), /429/); }
+			if (code === ExplainErrorCode.NoProvider) { assert.match(String(notification.message), /Provider diagnostic/); }
+			if (code === ExplainErrorCode.RequestFailed) {
+				assert.strictEqual(notification.message, 'The language model request failed. Try again or choose another model.');
+			}
 			if (action) {
 				await notification.choices[0].run();
 				if (action === 'Open Settings') { assert.deepStrictEqual(settings, ['noesis.explain']); }

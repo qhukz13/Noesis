@@ -109,6 +109,8 @@ Then, if the server needs a key, run **Noesis: Set API Key for Explain Provider*
 
 ### `languageModel` (native models, v0.2.1)
 
+Session-bound models with `targetChatSessionType` (including agent-host / Copilot CLI models) are excluded from Explain's model list and rejected before consent or a request.
+
 This provider uses a model from the editor's own language model service (`ILanguageModelsService`), such as a model contributed by an extension. See [SECURITY](../../../../../docs/noesis/architecture/SECURITY.md#native-ai-integration) and [ADR-006](../../../../../docs/noesis/decisions/ADR-006-NATIVE-AI-BRIDGE.md).
 
 ```jsonc

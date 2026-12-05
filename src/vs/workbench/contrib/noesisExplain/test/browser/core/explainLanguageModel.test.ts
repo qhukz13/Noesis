@@ -85,6 +85,13 @@ class RecordingFileService extends FileService {
 	}
 }
 
+class RecordingLogService extends NullLogService {
+	readonly errors: string[] = [];
+	override error(message: string): void {
+		this.errors.push(message);
+	}
+}
+
 suite('Noesis explain through native language models', () => {
 
 	const store = new DisposableStore();
@@ -95,6 +102,7 @@ suite('Noesis explain through native language models', () => {
 	let consent: FakeConsent;
 	let service: ExplainService;
 	let main: URI;
+	let log: RecordingLogService;
 
 	setup(async () => {
 		files = store.add(new RecordingFileService(new NullLogService()));
@@ -116,6 +124,7 @@ suite('Noesis explain through native language models', () => {
 		acme = new TestLanguageModelVendor(store, [
 			{ identifier: 'acme/alpha', metadata: modelMetadata('acme', 'alpha') },
 			{ identifier: 'acme/beta', metadata: modelMetadata('acme', 'beta') },
+			{ identifier: 'acme/session', metadata: modelMetadata('acme', 'session', 'acme.models', { targetChatSessionType: 'agent-host-copilotcli' }) },
 		]);
 		acme.respond = async () => streamOf([{ type: 'text', value: VALID_DRAFT.slice(0, 40) }, { type: 'text', value: VALID_DRAFT.slice(40) }]);
 		registerTestVendor(store, lm, 'acme', acme, 'Acme AI');
@@ -129,11 +138,12 @@ suite('Noesis explain through native language models', () => {
 		const registry = store.add(new ExplainProviderRegistry());
 		store.add(registry.register(new LanguageModelExplainProvider(fixtureVendor, configuration, lm)));
 		consent = new FakeConsent();
+		log = store.add(new RecordingLogService());
 		service = store.add(new ExplainService(
 			registry, consent, configuration, files,
 			upcastPartial<ITextModelService>({ createModelReference: () => Promise.reject(new Error('no open models')) }),
 			upcastPartial<IModelService>({ getModel: () => null }),
-			new NullLogService(),
+			log,
 		));
 	});
 
@@ -200,6 +210,32 @@ suite('Noesis explain through native language models', () => {
 		assert.deepStrictEqual(files.reads, []);
 		assert.strictEqual(consent.summaries.length, 0);
 		assert.strictEqual(acme.requests.length, 0);
+	});
+
+	test('a session-bound model (setting or override) is rejected before collection, consent or dispatch', async () => {
+		await configuration.setUserConfiguration('noesis.explain.languageModel.id', 'acme/session');
+		for (const req of [request(), request({ modelId: 'acme/session' })]) {
+			const { result } = await explain(req);
+			assert.ok(!result.ok);
+			assert.deepStrictEqual(result.error, { code: ExplainErrorCode.NoProvider, message: "The language model 'acme/session' cannot be used for explanations." });
+		}
+		assert.deepStrictEqual(files.reads, []);
+		assert.deepStrictEqual(consent.summaries, []);
+		assert.deepStrictEqual(acme.requests, []);
+	});
+
+	test('a native request failure reports a safe message and logs only the original error class', async () => {
+		class ModelRejectedError extends Error { }
+		acme.respond = async () => {
+			const error = new ModelRejectedError('upstream echoed private request content');
+			error.name = 'private request content in the error name';
+			throw error;
+		};
+		consent.decision = 'once';
+		const { result } = await explain(request({ modelId: 'acme/alpha' }));
+		assert.ok(!result.ok);
+		assert.deepStrictEqual(result.error, { code: ExplainErrorCode.RequestFailed, message: 'The language model request failed.' });
+		assert.deepStrictEqual(log.errors, ['[noesisExplain] provider failed: ModelRejectedError']);
 	});
 
 	test('an extension-provided model is remote: consent shows vendor, extension and model; declining sends nothing', async () => {
