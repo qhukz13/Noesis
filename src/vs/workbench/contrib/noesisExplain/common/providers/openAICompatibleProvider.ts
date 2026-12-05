@@ -111,6 +111,8 @@ interface IResolvedEndpoint {
 	readonly baseUrl: string;
 	readonly model: string;
 	readonly host: string;
+	/** True for https. */
+	readonly secure: boolean;
 	readonly loopback: boolean;
 }
 
@@ -182,7 +184,8 @@ export class OpenAICompatibleProvider implements IExplainModelProvider {
 			'Content-Type': 'application/json',
 			'Accept': 'application/json',
 		};
-		if (apiKey) {
+		// Cleartext http to a non-loopback host (e.g. a LAN server) is allowed, but the API key is never sent over it.
+		if (apiKey && (endpoint.secure || endpoint.loopback)) {
 			headers.Authorization = `Bearer ${apiKey}`;
 		}
 		const requestOptions: IRequestOptions = {
@@ -192,6 +195,8 @@ export class OpenAICompatibleProvider implements IExplainModelProvider {
 			data: JSON.stringify(body),
 			disableCache: true,
 			// A redirect would re-send the prompt (possibly to another host, bypassing consent) as a second request.
+			// followRedirects: 0 makes a 3xx surface as httpStatus. A browser fetch implementation may report such a
+			// redirect as status 0 (opaque redirect), which is also httpStatus.
 			followRedirects: 0,
 			// The URL may carry credentials: let the request service log the host only.
 			logUrl: false,
@@ -242,13 +247,7 @@ export class OpenAICompatibleProvider implements IExplainModelProvider {
 		if (parsed.scheme !== 'http' && parsed.scheme !== 'https') {
 			throw new ExplainProviderError(ExplainErrorCode.NoProvider, 'The OpenAI-compatible base URL must use http or https.');
 		}
-		const loopback = isLoopbackHost(parsed.host);
-		// Source and the API key must never cross the network in cleartext. Such an endpoint counts as not usable:
-		// isRemote() is true, describeEndpoint() is undefined and generate() fails before any request.
-		if (parsed.scheme === 'http' && !loopback) {
-			throw new ExplainProviderError(ExplainErrorCode.NoProvider, 'Remote endpoints must use https.');
-		}
-		return { baseUrl: baseUrl.replace(/\/+$/, ''), model, host: parsed.host, loopback };
+		return { baseUrl: baseUrl.replace(/\/+$/, ''), model, host: parsed.host, secure: parsed.scheme === 'https', loopback: isLoopbackHost(parsed.host) };
 	}
 
 	private readString(key: string): string {

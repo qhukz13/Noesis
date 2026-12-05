@@ -194,16 +194,36 @@ suite('Noesis explain OpenAI-compatible provider', () => {
 			}
 		});
 
-		test('cleartext http to a remote host is rejected before any request', async () => {
-			for (const baseUrl of ['http://example.com', 'http://example.com/v1', 'http://10.0.0.1:8080/v1', 'http://localhost.evil.com/v1', 'http://127.0.0.1@evil.com/v1']) {
-				const { provider, requestService } = create(() => respond(200, completion('x')), { baseUrl, apiKey: API_KEY });
-				const error = await providerError(provider.generate(PROMPT, CancellationToken.None));
-				assert.strictEqual(error.code, ExplainErrorCode.NoProvider, baseUrl);
-				assert.strictEqual(error.message, 'Remote endpoints must use https.', baseUrl);
-				assert.strictEqual(requestService.requests.length, 0, baseUrl);
-				assertNoKey(error);
+		test('cleartext http to a non-loopback host is accepted, remote, and never carries the API key', async () => {
+			for (const baseUrl of ['http://10.0.0.1:8080/v1', 'http://192.168.1.10:11434/v1', 'http://example.com/v1', 'http://localhost.evil.com/v1', 'http://127.0.0.1@evil.com/v1']) {
+				const { provider, requestService } = create(() => respond(200, completion('ok')), { baseUrl, apiKey: API_KEY });
 				assert.strictEqual(provider.isRemote(), true, baseUrl);
-				assert.strictEqual(provider.describeEndpoint(), undefined, baseUrl);
+				assert.ok(provider.describeEndpoint(), baseUrl);
+				assert.strictEqual((await provider.generate(PROMPT, CancellationToken.None)).text, 'ok', baseUrl);
+				assert.strictEqual(requestService.requests.length, 1, baseUrl);
+				const request = requestService.requests[0];
+				assert.ok(!Object.keys(request.headers ?? {}).some(name => name.toLowerCase() === 'authorization'), baseUrl);
+				assert.ok(!JSON.stringify(request).includes(API_KEY), baseUrl);
+			}
+			const { provider } = create(() => respond(200, completion('ok')), { baseUrl: 'http://10.0.0.1:8080/v1', model: 'lan-model' });
+			assert.deepStrictEqual(provider.describeEndpoint(), { host: '10.0.0.1', model: 'lan-model' });
+		});
+
+		test('the API key is sent over https and over http to loopback only', async () => {
+			for (const [baseUrl, remote] of [
+				['https://example.com/v1', true],
+				['https://127.0.0.1@evil.com/v1', true],
+				['https://localhost.evil.com/v1', true],
+				['https://localhost/v1', false],
+				['http://127.0.0.1:11434/v1', false],
+				['http://localhost:11434/v1', false],
+				['http://[::1]:11434/v1', false],
+			] as const) {
+				const { provider, requestService } = create(() => respond(200, completion('ok')), { baseUrl, apiKey: API_KEY });
+				assert.strictEqual(provider.isRemote(), remote, baseUrl);
+				await provider.generate(PROMPT, CancellationToken.None);
+				assert.strictEqual(requestService.requests.length, 1, baseUrl);
+				assert.strictEqual(requestService.requests[0].headers?.Authorization, `Bearer ${API_KEY}`, baseUrl);
 			}
 		});
 
@@ -237,6 +257,10 @@ suite('Noesis explain OpenAI-compatible provider', () => {
 				'http://localhost@evil.com/v1',
 				'http://user:pass@127.0.0.1@evil.com/v1',
 				'http://localhost.evil.com/v1',
+				'https://127.0.0.1@evil.com',
+				'https://localhost.evil.com',
+				'https://127.0.0.1.evil.com/v1',
+				'https://localhost@evil.com/v1',
 				'http://127.0.0.1.evil.com/v1',
 				'http://evil.com/localhost',
 				'http://evil.com?x=127.0.0.1',
