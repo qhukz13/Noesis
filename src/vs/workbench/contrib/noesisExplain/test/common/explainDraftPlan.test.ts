@@ -124,7 +124,7 @@ suite('Noesis explain draft plan parser', () => {
 		const cases: [string, string, (d: Json & { steps: Json[] }) => void][] = [
 			['title', 'title', d => { delete d.title; }],
 			['coverageGaps', 'coverageGaps', d => { delete d.coverageGaps; }],
-			['steps', 'steps', d => { delete d.steps; }],
+			['steps', 'steps', d => { const plan: Json = d; delete plan.steps; }],
 			['step file', 'steps[0].file', d => { delete d.steps[0].file; }],
 			['step startLine', 'steps[0].startLine', d => { delete d.steps[0].startLine; }],
 			['step endLine', 'steps[0].endLine', d => { delete d.steps[0].endLine; }],
