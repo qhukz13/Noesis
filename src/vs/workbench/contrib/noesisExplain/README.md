@@ -4,7 +4,7 @@ v0.2 "Explain with Noesis": turn a selection and a question into a source-linked
 
 ## Status: wired
 
-The whole pipeline is wired. `browser/noesisExplain.contribution.ts` registers the provider registry, `IExplainService` and `IExplainConsentService` (all `InstantiationType.Delayed`). It also imports the two contributions that do the rest: `common/providers/explainProviders.contribution.ts` registers the `openaiCompatible` and `fixture` providers (`WorkbenchPhase.BlockRestore`), and `browser/ui/explainUi.contribution.ts` registers the commands and the editor context menu entry.
+The whole pipeline is wired. `browser/noesisExplain.contribution.ts` registers the provider registry, `IExplainService` and `IExplainConsentService` (all `InstantiationType.Delayed`). It also imports the two contributions that do the rest: `common/providers/explainProviders.contribution.ts` registers the `openaiCompatible`, `fixture` and `languageModel` providers and the conditional `noesis-fixture` native vendor (`WorkbenchPhase.BlockRestore`), and `browser/ui/explainUi.contribution.ts` registers the commands and the editor context menu entry.
 
 **No provider is configured by default.** `noesis.explain.provider` defaults to `none`. With `none` the service fails with `noProvider` before it reads anything. Noesis ships no credentials, API keys or default endpoints.
 
@@ -24,7 +24,9 @@ The whole pipeline is wired. `browser/noesisExplain.contribution.ts` registers t
 | `common/providers/openAICompatibleProvider.ts` | `openaiCompatible`: Chat Completions over `IRequestService` |
 | `common/providers/fixtureProvider.ts` | `fixture`: returns a file's content verbatim, no network |
 | `common/providers/explainProviderLimits.ts` | `EXPLAIN_MAX_RESPONSE_BYTES` (1 MiB) |
-| `common/providers/explainProviders.contribution.ts` | Registers both providers |
+| `common/providers/languageModelProvider.ts` | `languageModel`: bridge to the native `ILanguageModelsService` |
+| `common/providers/nativeFixtureVendor.ts` | `noesis-fixture` native test vendor (registered only while the fixture file setting is set) |
+| `common/providers/explainProviders.contribution.ts` | Registers the three providers and the native fixture vendor |
 | `browser/explainServiceImpl.ts` | `ExplainService`: collect → consent → generate → parse → compile |
 | `browser/explainConsentService.ts` | Consent dialog and remembered consent in profile storage |
 | `browser/ui/explainUi.contribution.ts` | Commands, editor context menu entry, progress and error notifications |
@@ -48,7 +50,8 @@ Every key, default and bound comes from `ExplainSettings` and `ExplainSettingDef
 
 | Key | Default | Bounds and behaviour |
 | --- | --- | --- |
-| `noesis.explain.provider` | `none` | `none`, `openaiCompatible` or `fixture`. A non-string value counts as `none`. An unknown id gives `noProvider`. |
+| `noesis.explain.provider` | `none` | `none`, `openaiCompatible`, `fixture` or `languageModel`. A non-string value counts as `none`. An unknown id gives `noProvider`. A request with `modelId` uses `languageModel` whatever this says. |
+| `noesis.explain.languageModel.id` | none (empty) | Required for `languageModel` unless the request has a `modelId`. A native model identifier as listed by `IExplainService.getLanguageModels`. |
 | `noesis.explain.openaiCompatible.baseUrl` | none (empty) | Required for `openaiCompatible`. `http` or `https` only. Trailing `/` are removed; the request goes to `<baseUrl>/chat/completions`. An unparsable or ambiguous URL (whitespace, control characters, backslashes, a percent-encoded authority, a malformed port) gives `noProvider`. |
 | `noesis.explain.openaiCompatible.model` | none (empty) | Required for `openaiCompatible`; sent as `model`. |
 | `noesis.explain.fixture.responseFile` | none (empty) | Required for `fixture`. Absolute, or relative to the first workspace folder. |
@@ -104,6 +107,26 @@ Then, if the server needs a key, run **Noesis: Set API Key for Explain Provider*
 - **Limits:** a response body over 1 MiB (checked against `Content-Length` and while reading) gives `responseTooLarge`. The timeout is `noesis.explain.requestTimeoutMs`.
 - **Errors:** a non-2xx status gives `httpStatus`. At most 64 KiB of the error body is read; its `error.message` (if the body is JSON) is kept with control characters removed, the API key replaced by `[redacted]`, and cut to 200 characters. A best-effort prompt-echo filter drops the message if it contains one of the prompt's 24-character windows, sampled every 8 characters; shorter quotations, and some longer ones that match no sampled window exactly, can still appear in the message. Transport errors give `network` with at most a short error code, never the URL. The request service logs the host only (`logUrl: false`).
 
+### `languageModel` (native models, v0.2.1)
+
+This provider uses a model from the editor's own language model service (`ILanguageModelsService`), such as a model contributed by an extension. See [SECURITY](../../../../../docs/noesis/architecture/SECURITY.md#native-ai-integration) and [ADR-006](../../../../../docs/noesis/decisions/ADR-006-NATIVE-AI-BRIDGE.md).
+
+```jsonc
+"noesis.explain.provider": "languageModel",
+"noesis.explain.languageModel.id": "<native model identifier>"
+```
+
+- **Choosing a model:** `IExplainService.getLanguageModels(token)` lists the selectable models: identifier, vendor, vendor display name, providing extension id, model name and whether the model is remote. Listing resolves the native model list, which may activate the extensions that provide models. `IExplainRequest.modelId` overrides the model for one explanation and selects this provider. Before anything is read, the configured or requested model is checked against the current model list. A model that is unknown, removed, not user-selectable or has no providing extension gives `noProvider`.
+- **Request:** `sendChatRequest(modelId, undefined, [system, user], {}, token)`. It carries the same two text messages as `openaiCompatible`, with no tools and no other options. The depth's output token budget is not passed, because native options are provider-specific. Streamed text parts are joined. The 1 MiB limit (`EXPLAIN_MAX_RESPONSE_BYTES`, UTF-8) is checked while streaming. Cancellation or the timeout stops reading and cancels the native request. A tool call, data, thinking or any other non-text part gives `malformedOutput`; nothing is executed. Provider error messages are not forwarded, because they can quote the request: failures are `network`, or `noProvider` if the model has disappeared.
+- **Local or remote:** **every native model is remote and needs consent**, except the `noesis-fixture` model while Noesis' own in-process vendor serves it. The consent dialog title names the vendor's display name. The dialog lists the vendor, the providing extension, the model name and identifier, and the files. Remembered consent is bound to the workspace folder, the origin `lm:<vendor>/<extension id>` (lower-cased) and the model identifier. The pre-dispatch check therefore catches a change of vendor, extension or model.
+- **`noesis-fixture` vendor:** registered with `deltaLanguageModelChatProviderDescriptors` + `registerLanguageModelProvider` only while `noesis.explain.fixture.responseFile` is set. It is not registered if another party already owns the vendor. It offers one model, `noesis-fixture/explain`, and streams the fixture file in 4 chunks, checking cancellation between chunks. Use it to exercise the native path without credentials:
+
+  ```jsonc
+  "noesis.explain.provider": "languageModel",
+  "noesis.explain.languageModel.id": "noesis-fixture/explain",
+  "noesis.explain.fixture.responseFile": "fixtures/explain-response.json"
+  ```
+
 ## Pipeline
 
 ```text
@@ -147,7 +170,7 @@ A verified location shows where a claim points. It does not prove the claim is c
 - **The consent dialog shows** the full origin, the model, each file's id, relative path, line range and bytes, the total bytes and redaction count, and a note that redaction is best effort. It does **not** show the question, the per-file redaction counts or the exclusions. The full disclosure summary (files, line windows, bytes, per-file and total redaction counts, and exclusion counts by reason, with no content) is returned with the result (`IExplainResult.disclosure`) and in progress events from `awaitingConsent` on.
 - **Excluded without reading their content:** paths matched by `files.exclude` (including `when` sibling clauses and excluded ancestor folders); any `.git` or `node_modules` segment; file names starting with `.env` or `id_`, ending in `.pem` or `.key`, or containing `secret` or `credential`; symbolic links; paths outside the workspace folder.
 - **Size limit (2 MiB), checked differently per source:** an open editor buffer is preferred over the file on disk, so its size decides. For a file with **no open buffer**, the stat size is checked before reading and a file over 2 MiB is not read (the read itself is also limited to 2 MiB). For an **open buffer**, the text is read from the model first and then excluded (`tooLarge`) if its UTF-8 size is over 2 MiB; such text is read but not disclosed. Binary content (a NUL byte, or invalid UTF-8 in a file read from disk) is likewise excluded after reading. If the selected file itself is excluded the result is `contextEmpty`.
-- A provider is **remote** unless its endpoint host is loopback (`localhost`, `127.0.0.0/8`, `::1`); `fixture` is always local. Before anything is sent to a remote provider the user must confirm a dialog ("Send code to <host>?") that lists the full origin, the model, the files with line ranges and bytes, the totals, and a note that redaction is best effort. The choices are **Send once**, **Always for this workspace** and **Cancel**. Cancelling gives `consentDenied`, and nothing is sent.
+- A provider is **remote** unless its endpoint host is loopback (`localhost`, `127.0.0.0/8`, `::1`); `fixture` is always local. Native models (`languageModel`) are always remote, except Noesis' own `noesis-fixture` model. Before anything is sent to a remote provider the user must confirm a dialog ("Send code to <host>?") that lists the full origin, the model, the files with line ranges and bytes, the totals, and a note that redaction is best effort. The choices are **Send once**, **Always for this workspace** and **Cancel**. Cancelling gives `consentDenied`, and nothing is sent.
 - **Always for this workspace** remembers the consent for one workspace folder, one endpoint origin (scheme, host, port) and one model, in profile storage for this machine only (`noesis.explain.remoteConsent`, `StorageScope.PROFILE`, `StorageTarget.MACHINE`; never per workspace, never synced). A change of any of the three asks again. Default ports are omitted from the normalised origin. Paths are still not distinguished. Old host-only entries are ignored, requiring consent again, and the next save rewrites the list in the new format. `noesis.explain.revokeConsent` forgets every remembered consent.
 - The provider and endpoint state (provider instance, remoteness, origin and model) is read again after collection and checked again synchronously right before the request; a change of any of these re-evaluates consent. Paths are not part of this check.
 
@@ -192,8 +215,8 @@ The explanation path reads documents and workspace files and nothing else. It ru
 
 | Location | Runner | Covers |
 | --- | --- | --- |
-| `test/common/**` | Node unit tests (also run in Electron) | Draft parser, provider registry, providers (`test/common/providers/`), collector, compiler, prompt and redaction (`test/common/core/`) |
-| `test/browser/**` | Electron renderer tests | Service and consent service (`test/browser/core/`), UI (`test/browser/ui/`) |
+| `test/common/**` | Node unit tests (also run in Electron) | Draft parser, provider registry, providers including the native bridge and fixture vendor against a real `LanguageModelsService` (`test/common/providers/`), collector, compiler, prompt and redaction (`test/common/core/`) |
+| `test/browser/**` | Electron renderer tests | Service and consent service, native model end to end (`test/browser/core/`), UI (`test/browser/ui/`) |
 
 The orchestration helper runs the checks used for this module:
 

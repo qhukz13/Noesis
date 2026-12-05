@@ -33,7 +33,7 @@ import { TestQuickInputService } from '../../../../../test/browser/workbenchTest
 import { IWalkthroughService } from '../../../../noesisWalkthrough/browser/walkthroughService.js';
 import { WalkthroughPlanIssueCode } from '../../../../noesisWalkthrough/common/walkthroughPlan.js';
 import { ExplainSelectionAction, RevokeExplainConsentAction, SetExplainApiKeyAction } from '../../../browser/ui/explainUi.contribution.js';
-import { EXPLAIN_API_KEY_SECRET, EXPLAIN_MAX_QUESTION_LENGTH, ExplainCommandIds, ExplainErrorCode, ExplainIssueCode, ExplainPhase, IExplainProgress, IExplainRequest, IExplainResult } from '../../../common/explain.js';
+import { EXPLAIN_API_KEY_SECRET, EXPLAIN_MAX_QUESTION_LENGTH, ExplainCommandIds, ExplainErrorCode, ExplainIssueCode, ExplainPhase, IExplainLanguageModel, IExplainProgress, IExplainRequest, IExplainResult } from '../../../common/explain.js';
 import { IExplainService } from '../../../common/explainService.js';
 
 class Notifications extends TestNotificationService {
@@ -65,6 +65,7 @@ class ExplainService implements IExplainService {
 		return this.result;
 	}
 	async revokeConsent(): Promise<void> { this.revoked++; }
+	async getLanguageModels(): Promise<readonly IExplainLanguageModel[]> { return []; }
 }
 
 /** Scripted native input events: hide models Escape; accept exercises validation. */

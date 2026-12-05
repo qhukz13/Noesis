@@ -20,12 +20,14 @@ import {
 	ExplainDepthBudgets,
 	ExplainErrorCode,
 	ExplainPhase,
+	ExplainProviderIds,
 	ExplainSettingDefaults,
 	ExplainSettings,
 	IExplainDisclosureSummary,
 	IExplainError,
 	IExplainFailure,
 	IExplainIssue,
+	IExplainLanguageModel,
 	IExplainProgress,
 	IExplainRequest,
 	IExplainResult,
@@ -36,7 +38,7 @@ import { ExplainContextCollector } from '../common/explainContextCollector.js';
 import { parseExplainDraftPlan } from '../common/explainDraftPlan.js';
 import { compileExplainDraftPlan } from '../common/explainPlanCompiler.js';
 import { buildExplainPrompt } from '../common/explainPrompt.js';
-import { ExplainProviderError, IExplainEndpoint, IExplainModelProvider, IExplainPrompt, IExplainProviderRegistry, IExplainProviderResponse } from '../common/explainProvider.js';
+import { ExplainProviderError, IExplainEndpoint, IExplainModelProvider, IExplainPrompt, IExplainProviderRegistry, IExplainProviderRequestOptions, IExplainProviderResponse } from '../common/explainProvider.js';
 import { IExplainService } from '../common/explainService.js';
 
 /** Returns the request timeout setting, defaulted and clamped to its documented bounds. */
@@ -55,6 +57,11 @@ interface IEndpointState {
 	readonly endpoint?: IExplainEndpoint;
 }
 
+/**
+ * True if consent given for `a` covers sending to `b`. For a native model the
+ * origin is `lm:<vendor>/<extension id>` and the model its identifier, so a
+ * change of vendor, providing extension or model is detected here.
+ */
 function isSameEndpointState(a: IEndpointState, b: IEndpointState): boolean {
 	return a.provider === b.provider
 		&& a.remote === b.remote
@@ -175,6 +182,22 @@ export class ExplainService extends Disposable implements IExplainService {
 		await this._consent.revokeAll();
 	}
 
+	async getLanguageModels(token: CancellationToken): Promise<readonly IExplainLanguageModel[]> {
+		const provider = this._providers.get(ExplainProviderIds.languageModel);
+		if (!provider?.listModels || token.isCancellationRequested) {
+			return [];
+		}
+		try {
+			return await raceCancellationError(Promise.resolve(provider.listModels(token)), token);
+		} catch (e) {
+			if (isCancellationError(e) || token.isCancellationRequested) {
+				throw e;
+			}
+			this._logService.warn(`[noesisExplain] listing native language models failed: ${e instanceof Error ? e.name : typeof e}`);
+			return [];
+		}
+	}
+
 	private _setBusy(busy: boolean): void {
 		if (this._busy !== busy) {
 			this._busy = busy;
@@ -195,8 +218,16 @@ export class ExplainService extends Disposable implements IExplainService {
 		};
 		checkCancelled();
 
-		// Provider first: with no provider nothing is read at all.
-		this._endpointState();
+		// Provider first: with no provider nothing is read at all. A provider may
+		// first need to resolve asynchronously (the native bridge resolves the
+		// model list, validating a per-request model override against it).
+		const options: IExplainProviderRequestOptions = request.modelId !== undefined ? { modelId: request.modelId } : {};
+		const initialProvider = this._resolveProvider(request);
+		if (initialProvider.prepare) {
+			await this._prepare(initialProvider, options, token);
+			checkCancelled();
+		}
+		this._endpointState(request, options);
 
 		if (!isEqualOrParent(request.resource, request.workspaceFolder)) {
 			throw failure(ExplainErrorCode.ContextEmpty, 'The document is not inside the workspace folder.');
@@ -218,7 +249,7 @@ export class ExplainService extends Disposable implements IExplainService {
 		// before dispatch. If it changed in between (e.g. host A → host B while
 		// the dialog was open, or loopback → remote), nothing is sent and consent
 		// is evaluated again for the new state.
-		let state = this._endpointState();
+		let state = this._endpointState(request, options);
 		let disclosure = this._summary(state, context, request);
 		setDisclosure(disclosure);
 		if (context.files.length === 0) {
@@ -233,7 +264,7 @@ export class ExplainService extends Disposable implements IExplainService {
 				throw failure(ExplainErrorCode.ConsentDenied, 'The provider endpoint kept changing before the request could be sent; nothing was sent.');
 			}
 			if (attempt > 0) {
-				state = this._endpointState();
+				state = this._endpointState(request, options);
 				disclosure = this._summary(state, context, request);
 				setDisclosure(disclosure);
 			}
@@ -257,11 +288,11 @@ export class ExplainService extends Disposable implements IExplainService {
 			// Synchronous from these checks to the provider call: no await in between.
 			// The progress callback may have cancelled this run or started another one.
 			checkCancelled();
-			if (!isSameEndpointState(state, this._endpointState())) {
+			if (!isSameEndpointState(state, this._endpointState(request, options))) {
 				this._logService.trace('[noesisExplain] provider endpoint changed before dispatch; re-evaluating consent');
 				continue;
 			}
-			response = await this._generate(state.provider, prompt, token);
+			response = await this._generate(state.provider, prompt, token, options);
 		}
 		checkCancelled();
 		if (!response) {
@@ -282,17 +313,46 @@ export class ExplainService extends Disposable implements IExplainService {
 		return { ok: true, planText: compiled.planText, issues: compiled.issues, disclosure };
 	}
 
+	/** Runs the provider's optional preparation; maps its failures to typed ones. Sends nothing. */
+	private async _prepare(provider: IExplainModelProvider, options: IExplainProviderRequestOptions, token: CancellationToken): Promise<void> {
+		try {
+			let pending: Promise<void>;
+			try {
+				pending = Promise.resolve(provider.prepare?.(options, token));
+			} catch (e) {
+				pending = Promise.reject(e);
+			}
+			await raceCancellationError(pending, token);
+		} catch (e) {
+			if (token.isCancellationRequested || isCancellationError(e)) {
+				throw failure(ExplainErrorCode.Cancelled, 'The explanation was cancelled.');
+			}
+			if (e instanceof ExplainProviderError && e.code === ExplainErrorCode.NoProvider) {
+				throw failure(ExplainErrorCode.NoProvider, e.message);
+			}
+			throw failure(ExplainErrorCode.NoProvider, `The explanation provider '${provider.id}' could not be prepared.`);
+		}
+	}
+
 	/** Resolves the configured provider and reads its remoteness and endpoint now. */
-	private _endpointState(): IEndpointState {
-		const provider = this._resolveProvider();
+	private _endpointState(request: IExplainRequest, options: IExplainProviderRequestOptions): IEndpointState {
+		const provider = this._resolveProvider(request);
 		let remote: boolean;
 		let endpoint: IExplainEndpoint | undefined;
 		try {
-			remote = provider.isRemote();
-			const described = provider.describeEndpoint();
-			endpoint = described ? { host: described.host, origin: described.origin, model: described.model } : undefined;
-		} catch {
-			throw failure(ExplainErrorCode.NoProvider, `The explanation provider '${provider.id}' is not configured.`);
+			remote = provider.isRemote(options);
+			const described = provider.describeEndpoint(options);
+			endpoint = described
+				? (described.native
+					? { host: described.host, origin: described.origin, model: described.model, native: { ...described.native } }
+					: { host: described.host, origin: described.origin, model: described.model })
+				: undefined;
+		} catch (e) {
+			// A provider's own NoProvider message (e.g. "unknown model") is kept; it never contains secrets.
+			const message = e instanceof ExplainProviderError && e.code === ExplainErrorCode.NoProvider
+				? e.message
+				: `The explanation provider '${provider.id}' is not configured.`;
+			throw failure(ExplainErrorCode.NoProvider, message);
 		}
 		if (remote && !endpoint) {
 			throw failure(ExplainErrorCode.NoProvider, `The explanation provider '${provider.id}' has no endpoint configured.`);
@@ -300,7 +360,18 @@ export class ExplainService extends Disposable implements IExplainService {
 		return endpoint ? { provider, remote, endpoint } : { provider, remote };
 	}
 
-	private _resolveProvider(): IExplainModelProvider {
+	/**
+	 * A per-request native model override selects the `languageModel` bridge;
+	 * otherwise `noesis.explain.provider` decides.
+	 */
+	private _resolveProvider(request: IExplainRequest): IExplainModelProvider {
+		if (request.modelId !== undefined) {
+			const bridge = this._providers.get(ExplainProviderIds.languageModel);
+			if (!bridge) {
+				throw failure(ExplainErrorCode.NoProvider, 'Native language models are not available.');
+			}
+			return bridge;
+		}
 		const setting = this._configurationService.getValue<unknown>(ExplainSettings.provider);
 		const id = typeof setting === 'string' ? setting : ExplainSettingDefaults.provider;
 		if (id === 'none') {
@@ -314,7 +385,7 @@ export class ExplainService extends Disposable implements IExplainService {
 	}
 
 	/** Calls the provider under the configured timeout; maps every failure to a typed one. */
-	private async _generate(provider: IExplainModelProvider, prompt: IExplainPrompt, token: CancellationToken): Promise<IExplainProviderResponse> {
+	private async _generate(provider: IExplainModelProvider, prompt: IExplainPrompt, token: CancellationToken, options: IExplainProviderRequestOptions): Promise<IExplainProviderResponse> {
 		// Never create a request for a cancelled run (see the note in `explain`).
 		if (token.isCancellationRequested) {
 			throw failure(ExplainErrorCode.Cancelled, 'The explanation was cancelled.');
@@ -332,7 +403,7 @@ export class ExplainService extends Disposable implements IExplainService {
 				throw failure(ExplainErrorCode.Cancelled, 'The explanation was cancelled.');
 			}
 			try {
-				pending = Promise.resolve(provider.generate(prompt, requestCts.token));
+				pending = Promise.resolve(provider.generate(prompt, requestCts.token, options));
 			} catch (e) {
 				pending = Promise.reject(e);
 			}
