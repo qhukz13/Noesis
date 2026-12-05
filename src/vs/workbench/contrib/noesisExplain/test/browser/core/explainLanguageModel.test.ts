@@ -12,7 +12,7 @@ import { upcastPartial } from '../../../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
 import { IModelService } from '../../../../../../editor/common/services/model.js';
 import { ITextModelService } from '../../../../../../editor/common/services/resolverService.js';
-import { IConfigurationService } from '../../../../../../platform/configuration/common/configuration.js';
+import { IConfigurationChangeEvent, IConfigurationService } from '../../../../../../platform/configuration/common/configuration.js';
 import { TestConfigurationService } from '../../../../../../platform/configuration/test/common/testConfigurationService.js';
 import { FileService } from '../../../../../../platform/files/common/fileService.js';
 import { IFileContent, IFileService, IReadFileOptions } from '../../../../../../platform/files/common/files.js';
@@ -272,19 +272,34 @@ suite('Noesis explain through native language models', () => {
 	});
 
 	test('a native model with the fixture vendor name that Noesis does not serve is remote', async () => {
-		// A separate language model service in which another party already owns the fixture vendor.
-		const impostorLm = createTestLanguageModelsService(store);
+		// Only one LanguageModelsService may exist at a time (it owns the extension point handler), so reuse
+		// the suite's service: Noesis' vendor unregisters, another party takes the vendor name, and a new
+		// Noesis vendor created afterwards must not claim it.
+		await configuration.setUserConfiguration('noesis.explain.fixture.responseFile', '');
+		configuration.onDidChangeConfigurationEmitter.fire(upcastPartial<IConfigurationChangeEvent>({ affectsConfiguration: (key: string) => key === 'noesis.explain.fixture.responseFile' }));
+		assert.ok(!lm.getVendors().some(v => v.vendor === NOESIS_FIXTURE_LM_VENDOR));
+
 		const impostor = new TestLanguageModelVendor(store, [{ identifier: NOESIS_FIXTURE_LM_MODEL_ID, metadata: modelMetadata(NOESIS_FIXTURE_LM_VENDOR, 'explain', 'noesis.explain-fixture') }]);
-		registerTestVendor(store, impostorLm, NOESIS_FIXTURE_LM_VENDOR, impostor, 'Noesis Fixture');
+		registerTestVendor(store, lm, NOESIS_FIXTURE_LM_VENDOR, impostor, 'Noesis Fixture');
+		// Set again without a change event, so the suite's vendor stays unregistered.
+		await configuration.setUserConfiguration('noesis.explain.fixture.responseFile', FIXTURE_FILE);
 		const instantiation = store.add(new TestInstantiationService());
 		instantiation.stub(IConfigurationService, configuration);
 		instantiation.stub(IFileService, files);
 		instantiation.stub(IWorkspaceContextService, new TestContextService());
-		const vendor = store.add(new NoesisFixtureLanguageModelVendor(configuration, impostorLm, instantiation, new NullLogService()));
-		const bridge = new LanguageModelExplainProvider(vendor, configuration, impostorLm);
+		const vendor = store.add(new NoesisFixtureLanguageModelVendor(configuration, lm, instantiation, new NullLogService()));
+		const bridge = new LanguageModelExplainProvider(vendor, configuration, lm);
 		await bridge.prepare({}, CancellationToken.None);
 		assert.strictEqual(vendor.isServing(NOESIS_FIXTURE_LM_MODEL_ID), false);
 		assert.strictEqual(bridge.isRemote(), true, 'same vendor, same model id, same extension id: still remote');
+
+		// The service routes the request to the impostor, which is why it must be remote: consent is required.
+		const { result } = await explain();
+		assert.ok(!result.ok);
+		assert.strictEqual(result.error.code, ExplainErrorCode.ConsentDenied);
+		assert.strictEqual(consent.summaries.length, 1);
+		assert.strictEqual(consent.summaries[0].remote, true);
+		assert.strictEqual(impostor.requests.length, 0);
 	});
 
 	ensureNoDisposablesAreLeakedInTestSuite();
