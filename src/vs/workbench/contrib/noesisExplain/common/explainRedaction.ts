@@ -10,7 +10,7 @@
  * Guarantees:
  * - Line preserving: the result has exactly as many `\n`-separated lines as
  *   the input; redaction only replaces characters inside a line (a PEM block
- *   is replaced line by line).
+ *   or a multi-line secret string is replaced line by line).
  * - Deterministic and pure: no I/O, no browser or node imports.
  *
  * It is NOT a guarantee that no secret is disclosed: it recognises private-key
@@ -174,10 +174,10 @@ export function findExplainSecretAssignments(line: string): { readonly start: nu
 	return scanSecretAssignments(line, new QuoteFinder(line)).ranges;
 }
 
-function scanSecretAssignments(line: string, quotes: QuoteFinder): IAssignmentScan {
+/** Scans `line` from `from` on (the quote table covers the whole line, so escapes before `from` count). */
+function scanSecretAssignments(line: string, quotes: QuoteFinder, from = 0): IAssignmentScan {
 	const ranges: IRange[] = [];
 	let open: IAssignmentScan['open'];
-	let from = 0;
 	for (; ;) {
 		SECRET_NAME_KEYWORD.lastIndex = from;
 		const match = SECRET_NAME_KEYWORD.exec(line);
@@ -265,11 +265,11 @@ function findPem(pattern: RegExp, line: string, from: number): { readonly index:
 	return match ? { index: match.index, end: match.index + match[0].length } : undefined;
 }
 
-/** Ranges of every token match in the complete line, sorted by start. */
-function findTokens(line: string): IRange[] {
+/** Ranges of every token match in `line` at or after `start`, sorted by start. */
+function findTokens(line: string, start: number): IRange[] {
 	const ranges: IRange[] = [];
 	for (const pattern of TOKEN_PATTERNS) {
-		let from = 0;
+		let from = start;
 		for (; ;) {
 			pattern.lastIndex = from;
 			const match = pattern.exec(line);
@@ -328,18 +328,63 @@ function isMarker(line: string, range: IRange): boolean {
 }
 
 /**
+ * The string still open at the end of `line` when it is read from `from`
+ * (outside any string) on: its content start and quote. A backslash escapes
+ * the next character, as in {@link QuoteFinder}.
+ */
+function findOpenString(line: string, from: number): { readonly start: number; readonly quote: number } | undefined {
+	let quote = -1;
+	let start = -1;
+	for (let j = from; j < line.length; j++) {
+		const code = line.charCodeAt(j);
+		if (code === 0x5c /* \ */) {
+			j++;
+		} else if (quote < 0) {
+			if (isQuote(code)) {
+				quote = code;
+				start = j + 1;
+			}
+		} else if (code === quote) {
+			quote = -1;
+		}
+	}
+	return quote >= 0 ? { start, quote } : undefined;
+}
+
+/** A secret string that continues on the following lines. */
+interface IOpenSecretString {
+	/** The delimiter that closes it (unescaped). */
+	readonly quote: number;
+	readonly startLine: number;
+	/** A secret-named assignment opened it or lies in it: counted once. */
+	readonly assignment: boolean;
+	/** A PEM BEGIN marker lies in it: counted once. */
+	pem: boolean;
+}
+
+/**
  * Redacts `text` (LF separated). Never adds or removes lines.
  *
- * Per line, three kinds of secret ranges are detected independently on the
- * COMPLETE original line: private-key blocks (a BEGIN…END span on one line,
- * e.g. a string with `\n` escapes, or the parts of a multi-line block,
- * including several blocks per line), secret assignment values and tokens.
- * Their union is replaced, one marker per merged range, so a value enclosing
- * a key (`secret = "x-----BEGIN…END-----y"`) is hidden as a whole.
+ * On each line (or the part of it outside a multi-line state, see below)
+ * three kinds of secret ranges are detected independently: private keys
+ * (BEGIN…END on the line, e.g. a string with `\n` escapes, several per line
+ * included), secret assignment values and tokens. Their union is replaced,
+ * one marker per merged range, so a value enclosing a key
+ * (`secret = "x-----BEGIN…END-----y"`) is hidden as a whole.
  *
- * Each secret is counted once: a private key; an assignment value only if it
- * does not overlap a key; a token only if it overlaps neither (nor an
- * already counted token).
+ * Multi-line states, fail closed:
+ * - Open secret string: a secret-named assignment, or any string containing a
+ *   BEGIN marker, whose string is not closed on its line. Its content is hidden
+ *   to the end of the line, every following line is replaced in full, and the
+ *   line with the unescaped closing delimiter of the same quote type is hidden
+ *   up to that delimiter; scanning resumes after it. A string left open by a
+ *   non-secret line becomes secret when a BEGIN marker appears in it.
+ * - Key block: a BEGIN marker outside any string with no END on its line;
+ *   every line is hidden in full up to and including the END marker.
+ * Either state left open at the end of the text hides everything to the end.
+ *
+ * Counting: every key and every assignment value once (keys and assignments in
+ * an open secret string once per string), and tokens only outside both.
  *
  * Linear in the text length apart from sorting each line's matches.
  */
@@ -347,102 +392,164 @@ export function redactExplainText(text: string): IExplainRedactedText {
 	const lines = text.split('\n');
 	const out: string[] = [];
 	const redactions: IExplainRedaction[] = [];
+	const record = (kind: ExplainRedactionKind, startLine: number, endLine: number) => redactions.push({ kind, startLine, endLine });
 
-	// The open PEM block: its first line and, if it began inside a secret string
-	// not closed on that line, the string's quote, so that the END line is
-	// redacted up to the closing quote.
-	let block: { readonly startLine: number; quote: number } | undefined = undefined;
+	let secret: IOpenSecretString | undefined = undefined;
+	let block: { readonly startLine: number } | undefined = undefined;
+	// Quote of a (not secret) string left open by the previous line, or -1.
+	let pending = -1;
+
 	for (let i = 0; i < lines.length; i++) {
 		const line = lines[i];
 		const quotes = new QuoteFinder(line);
+		const ranges: IRange[] = [];
+		let p = 0; // Start of normal scanning.
+		let stringFrom = 0; // Where string tracking starts, outside any string.
+		let stillPending = false;
 
-		// 1. Private-key ranges, sorted and non-overlapping. A block still open
-		// from the previous line covers the line from its start.
-		const pem: IRange[] = [];
-		let from = 0; // Start of the current block's range on this line.
-		let p = 0;
-		for (; ;) {
-			if (block) {
-				const end = findPem(PEM_END, line, p);
-				if (!end) {
-					pem.push({ start: from, end: line.length });
-					break; // The block continues on the next line.
-				}
-				let rangeEnd = end.end;
-				if (block.quote >= 0 && quotes.next(block.quote, from) >= end.index) {
-					// The key is part of a secret string: hide it up to its closing quote.
-					rangeEnd = quotes.next(block.quote, rangeEnd);
-				}
-				pem.push({ start: from, end: rangeEnd });
-				redactions.push({ kind: ExplainRedactionKind.PrivateKey, startLine: block.startLine, endLine: i });
-				block = undefined;
-				p = rangeEnd;
+		const pendingQuote = pending;
+		pending = -1;
+		if (!secret && !block && pendingQuote >= 0) {
+			const close = quotes.next(pendingQuote, 0);
+			const begin = findPem(PEM_BEGIN, line, 0);
+			if (begin && begin.index < close) {
+				secret = { quote: pendingQuote, startLine: i, assignment: false, pem: true };
+			} else if (close < line.length) {
+				stringFrom = close + 1;
+			} else {
+				stringFrom = line.length;
+				stillPending = true;
+			}
+		}
+
+		// 1. The part of the line still inside a multi-line state.
+		if (secret) {
+			const close = quotes.next(secret.quote, 0);
+			if (!secret.pem) {
+				const begin = findPem(PEM_BEGIN, line, 0);
+				secret.pem = !!begin && begin.index < close;
+			}
+			if (close >= line.length) {
+				out.push(EXPLAIN_REDACTED);
 				continue;
 			}
-			const begin = findPem(PEM_BEGIN, line, p);
+			if (close > 0) {
+				ranges.push({ start: 0, end: close });
+			}
+			if (secret.assignment) {
+				record(ExplainRedactionKind.Assignment, secret.startLine, i);
+			}
+			if (secret.pem) {
+				record(ExplainRedactionKind.PrivateKey, secret.startLine, i);
+			}
+			secret = undefined;
+			p = stringFrom = close + 1;
+		} else if (block) {
+			const end = findPem(PEM_END, line, 0);
+			if (!end) {
+				out.push(EXPLAIN_REDACTED);
+				continue;
+			}
+			ranges.push({ start: 0, end: end.end });
+			record(ExplainRedactionKind.PrivateKey, block.startLine, i);
+			block = undefined;
+			p = stringFrom = end.end;
+		}
+
+		// 2. Normal scanning of the rest: single-line keys and a key block
+		// left open at the end of the line, assignment values, the open string.
+		const keys: IRange[] = [];
+		let lastBegin = -1;
+		let openBegin = -1;
+		for (let q = p; ;) {
+			const begin = findPem(PEM_BEGIN, line, q);
 			if (!begin) {
 				break;
 			}
-			block = { startLine: i, quote: -1 };
-			from = begin.index;
-			p = begin.end;
-		}
-
-		// 2. Assignment values and tokens, on the complete line. A line entirely
-		// inside a block is not scanned: everything on it is hidden anyway.
-		let assignments: IRange[] = [];
-		let tokens: IRange[] = [];
-		if (!(pem.length === 1 && pem[0].start === 0 && pem[0].end === line.length)) {
-			const scan = scanSecretAssignments(line, quotes);
-			// A value that is exactly the marker hides nothing.
-			assignments = scan.ranges.filter(range => !isMarker(line, range));
-			const lastKey = pem[pem.length - 1];
-			if (scan.open && lastKey && lastKey.start >= scan.open.start) {
-				// A key inside a secret string that is not closed on this line:
-				// the string's whole content on the line is secret.
-				let start = scan.open.start;
-				for (let prev = pem.pop(); prev; prev = pem.pop()) {
-					if (prev.end <= start) {
-						pem.push(prev);
-						break;
-					}
-					start = Math.min(start, prev.start);
-				}
-				pem.push({ start, end: line.length });
-				if (block && block.startLine === i) {
-					block.quote = scan.open.quote;
-				}
+			lastBegin = begin.index;
+			const end = findPem(PEM_END, line, begin.end);
+			if (!end) {
+				openBegin = begin.index;
+				break;
 			}
-			tokens = findTokens(line);
+			keys.push({ start: begin.index, end: end.end });
+			q = end.end;
+		}
+		const scan = scanSecretAssignments(line, quotes, p);
+		const assignments = scan.ranges.filter(range => !isMarker(line, range));
+		const open = findOpenString(line, stringFrom);
+
+		// A secret-named value, or a string containing a BEGIN marker, left
+		// open: the outermost (earliest) one opens a secret string. Not inside
+		// a key block opened before it, which already hides everything.
+		let trigger = scan.open;
+		if (open && lastBegin >= open.start && (!trigger || open.start < trigger.start)) {
+			trigger = open;
+		}
+		if (trigger && openBegin >= 0 && openBegin < trigger.start) {
+			trigger = undefined;
+		}
+		const s = trigger ? trigger.start : line.length;
+
+		// 3. Count; what lies in the opened secret string is counted when it closes.
+		for (const key of keys) {
+			if (key.start < s) {
+				record(ExplainRedactionKind.PrivateKey, i, i);
+			}
+		}
+		for (const assignment of assignments) {
+			if (assignment.start < s) {
+				record(ExplainRedactionKind.Assignment, i, i);
+			}
 		}
 
-		// 3. Count each secret once.
-		const countedAssignments = uncovered(assignments, pem).length;
-		for (let k = 0; k < countedAssignments; k++) {
-			redactions.push({ kind: ExplainRedactionKind.Assignment, startLine: i, endLine: i });
+		// 4. The state for the next line.
+		if (trigger) {
+			secret = { quote: trigger.quote, startLine: i, assignment: !!scan.open || assignments.some(range => range.start >= s), pem: lastBegin >= s };
+			if (s < line.length) {
+				ranges.push({ start: s, end: line.length });
+			}
+		} else if (openBegin >= 0) {
+			block = { startLine: i };
+			keys.push({ start: openBegin, end: line.length });
+		} else {
+			pending = open ? open.quote : stillPending ? pendingQuote : -1;
 		}
-		const countedTokens = uncovered(tokens, union([...pem, ...assignments].sort(byStart))).length;
+
+		// 5. Tokens, counted only outside everything above.
+		const tokens = findTokens(line, p);
+		const countedTokens = uncovered(tokens, union([...ranges, ...keys, ...assignments].sort(byStart))).length;
 		for (let k = 0; k < countedTokens; k++) {
-			redactions.push({ kind: ExplainRedactionKind.Token, startLine: i, endLine: i });
+			record(ExplainRedactionKind.Token, i, i);
 		}
 
-		// 4. Replace every merged range with one marker.
-		const ranges = union([...pem, ...assignments, ...tokens].sort(byStart));
-		if (!ranges.length) {
+		// 6. Replace every merged range with one marker.
+		const merged = union([...ranges, ...keys, ...assignments, ...tokens].sort(byStart));
+		if (!merged.length) {
 			out.push(line);
 			continue;
 		}
 		let result = '';
 		let last = 0;
-		for (const range of ranges) {
+		for (const range of merged) {
 			result += line.substring(last, range.start) + EXPLAIN_REDACTED;
 			last = range.end;
 		}
 		out.push(result + line.substring(last));
 	}
+
+	// Unterminated: everything to the end of the text was redacted.
+	const lastLine = lines.length - 1;
+	if (secret) {
+		if (secret.assignment) {
+			record(ExplainRedactionKind.Assignment, secret.startLine, lastLine);
+		}
+		if (secret.pem) {
+			record(ExplainRedactionKind.PrivateKey, secret.startLine, lastLine);
+		}
+	}
 	if (block) {
-		// Unterminated: everything to the end of the text was redacted.
-		redactions.push({ kind: ExplainRedactionKind.PrivateKey, startLine: block.startLine, endLine: lines.length - 1 });
+		record(ExplainRedactionKind.PrivateKey, block.startLine, lastLine);
 	}
 	return { text: out.join('\n'), redactions };
 }

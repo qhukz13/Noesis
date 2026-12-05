@@ -552,8 +552,48 @@ suite('Noesis explain context collector', () => {
 			'[REDACTED]";',
 			'after();',
 		]);
-		assert.strictEqual(f1.redactions, 2);
-		assert.strictEqual(context.totalRedactions, 2);
+		// Each assignment and each key once.
+		assert.strictEqual(f1.redactions, 4);
+		assert.strictEqual(context.totalRedactions, 4);
+	});
+
+	test('open secret strings: text after END, multi-line secrets and escaped delimiters are not disclosed', async () => {
+		const doc = [
+			'const pem = `', // 0
+			'-----BEGIN PRIVATE KEY-----',
+			'BODY',
+			'-----END PRIVATE KEY-----',
+			'sensitive-suffix`;', // 4
+			'const apiToken = `line-one-secret',
+			'line-two-secret`; const visible = 1;', // 6
+			'password = "first\\',
+			'still\\"secret',
+			'end-secret"; ok();', // 9
+			'after();',
+		].join('\n');
+		const main = await write('main.ts', doc);
+		const context = await collect(main, 'standard', 5);
+		const f1 = context.files[0];
+		assert.strictEqual(f1.sourceText, doc);
+		assert.strictEqual(f1.contentHash, await computeWalkthroughContentHash(doc));
+		for (const secret of ['BODY', 'sensitive-suffix', 'line-one', 'line-two', 'first', 'still', 'end-secret']) {
+			assert.ok(!f1.text.includes(secret), secret);
+		}
+		assert.deepStrictEqual(f1.text.split('\n'), [
+			'const pem = `',
+			'[REDACTED]',
+			'[REDACTED]',
+			'[REDACTED]',
+			'[REDACTED]`;',
+			'const apiToken = `[REDACTED]',
+			'[REDACTED]`; const visible = 1;',
+			'password = "[REDACTED]',
+			'[REDACTED]',
+			'[REDACTED]"; ok();',
+			'after();',
+		]);
+		assert.strictEqual(f1.redactions, 3);
+		assert.strictEqual(context.totalRedactions, 3);
 	});
 
 	test('cancellation while a stat is stalled rejects promptly', async () => {

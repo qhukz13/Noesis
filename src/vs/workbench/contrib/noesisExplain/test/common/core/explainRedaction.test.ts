@@ -207,7 +207,7 @@ suite('Noesis explain redaction', () => {
 		assert.strictEqual(countExplainRedactions(result.redactions, 2, 2), 2, 'the shared line counts both blocks');
 	});
 
-	test('a quoted secret assignment enclosing a single-line PEM block is redacted as a whole and counted once', () => {
+	test('a quoted secret assignment enclosing a single-line PEM block is redacted as a whole; the assignment and the key are each counted once', () => {
 		const input = [
 			'x();',
 			'secret = "prefix-----BEGIN PRIVATE KEY-----BODY-----END PRIVATE KEY-----suffix"; after();',
@@ -225,7 +225,9 @@ suite('Noesis explain redaction', () => {
 		}
 		assert.deepStrictEqual(result.redactions, [
 			{ kind: ExplainRedactionKind.PrivateKey, startLine: 1, endLine: 1 },
+			{ kind: ExplainRedactionKind.Assignment, startLine: 1, endLine: 1 },
 			{ kind: ExplainRedactionKind.PrivateKey, startLine: 2, endLine: 2 },
+			{ kind: ExplainRedactionKind.Assignment, startLine: 2, endLine: 2 },
 			{ kind: ExplainRedactionKind.Token, startLine: 2, endLine: 2 },
 		]);
 		// No state leaks between calls through the global patterns.
@@ -251,8 +253,86 @@ suite('Noesis explain redaction', () => {
 			assert.ok(!result.text.includes(secret), secret);
 		}
 		assert.deepStrictEqual(result.redactions, [
+			{ kind: ExplainRedactionKind.Assignment, startLine: 0, endLine: 2 },
 			{ kind: ExplainRedactionKind.PrivateKey, startLine: 0, endLine: 2 },
 			{ kind: ExplainRedactionKind.Assignment, startLine: 2, endLine: 2 },
+		]);
+	});
+
+	test('a template literal holding a key hides every line up to its closing delimiter, including text after END', () => {
+		for (const opening of [['const pem = `-----BEGIN PRIVATE KEY-----'], ['const pem = `', '-----BEGIN PRIVATE KEY-----']]) {
+			const input = [
+				...opening,
+				'BODY',
+				'-----END PRIVATE KEY-----',
+				'sensitive-suffix`; visible();',
+				'after();',
+			].join('\n');
+			const result = redactExplainText(input);
+			const first = opening.length - 1; // The line with the BEGIN marker.
+			assert.strictEqual(lineCount(result.text), lineCount(input));
+			assert.deepStrictEqual(result.text.split('\n'), [
+				...(opening.length === 2 ? ['const pem = `'] : []),
+				opening.length === 2 ? EXPLAIN_REDACTED : `const pem = \`${EXPLAIN_REDACTED}`,
+				EXPLAIN_REDACTED,
+				EXPLAIN_REDACTED,
+				`${EXPLAIN_REDACTED}\`; visible();`,
+				'after();',
+			]);
+			for (const secret of ['BODY', 'sensitive-suffix']) {
+				assert.ok(!result.text.includes(secret), secret);
+			}
+			assert.deepStrictEqual(result.redactions, [{ kind: ExplainRedactionKind.PrivateKey, startLine: first, endLine: first + 3 }]);
+		}
+	});
+
+	test('a multi-line secret string without a key is hidden until its closing delimiter', () => {
+		const input = [
+			'const apiToken = `line-one-secret',
+			'line-two-secret',
+			'',
+			'line-three-secret`; const visible = 1; password = "p";',
+			'after();',
+		].join('\n');
+		const result = redactExplainText(input);
+		assert.strictEqual(lineCount(result.text), lineCount(input));
+		assert.deepStrictEqual(result.text.split('\n'), [
+			`const apiToken = \`${EXPLAIN_REDACTED}`,
+			EXPLAIN_REDACTED,
+			EXPLAIN_REDACTED,
+			`${EXPLAIN_REDACTED}\`; const visible = 1; password = "${EXPLAIN_REDACTED}";`,
+			'after();',
+		]);
+		assert.ok(!result.text.includes('-secret'));
+		assert.deepStrictEqual(result.redactions, [
+			{ kind: ExplainRedactionKind.Assignment, startLine: 0, endLine: 3 },
+			{ kind: ExplainRedactionKind.Assignment, startLine: 3, endLine: 3 },
+		]);
+	});
+
+	test('an escaped closing quote does not end an open secret string; unclosed at the end, everything stays hidden', () => {
+		const input = [
+			'password = "first\\',
+			'still\\"secret',
+			'end-secret"; ok();',
+			'token = \'abc',
+			'more \\\' text',
+		].join('\n');
+		const result = redactExplainText(input);
+		assert.strictEqual(lineCount(result.text), lineCount(input));
+		assert.deepStrictEqual(result.text.split('\n'), [
+			`password = "${EXPLAIN_REDACTED}`,
+			EXPLAIN_REDACTED,
+			`${EXPLAIN_REDACTED}"; ok();`,
+			`token = '${EXPLAIN_REDACTED}`,
+			EXPLAIN_REDACTED,
+		]);
+		for (const secret of ['first', 'still', 'end-secret', 'abc', 'text']) {
+			assert.ok(!result.text.includes(secret), secret);
+		}
+		assert.deepStrictEqual(result.redactions, [
+			{ kind: ExplainRedactionKind.Assignment, startLine: 0, endLine: 2 },
+			{ kind: ExplainRedactionKind.Assignment, startLine: 3, endLine: 4 },
 		]);
 	});
 
@@ -304,16 +384,19 @@ suite('Noesis explain redaction', () => {
 		assert.strictEqual(paired.redactions.length, 25_000);
 		assert.strictEqual(paired.text, `token = "${EXPLAIN_REDACTED}"`.repeat(25_000));
 
-		// One opener followed by a long run with no closing quote: unterminated, unchanged.
+		// One opener followed by a long run with no closing quote: an open secret
+		// string, hidden to the end of the line (fail closed).
 		const unterminated = 'token = "' + 'x token = '.repeat(50_000);
-		assert.strictEqual(redactExplainText(unterminated).text, unterminated);
+		const unterminatedResult = redactExplainText(unterminated);
+		assert.strictEqual(unterminatedResult.text, `token = "${EXPLAIN_REDACTED}`);
+		assert.strictEqual(unterminatedResult.redactions.length, 1);
 
 		const annotations = 'token: ' + 'token '.repeat(50_000);
 		assert.strictEqual(redactExplainText(annotations).text, annotations);
 
 		const backslashes = 'secret = "' + '\\'.repeat(200_001) + '"';
-		// An odd run of backslashes escapes the final quote: unterminated, unchanged.
-		assert.strictEqual(redactExplainText(backslashes).text, backslashes);
+		// An odd run of backslashes escapes the final quote: an open secret string.
+		assert.strictEqual(redactExplainText(backslashes).text, `secret = "${EXPLAIN_REDACTED}`);
 
 		// A real secret after a long adversarial prefix is still found.
 		const tail = `${dotted} password = "s3cr3t-value"`;
