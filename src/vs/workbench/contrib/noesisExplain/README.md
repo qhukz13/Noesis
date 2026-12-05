@@ -41,6 +41,7 @@ The whole pipeline is wired. `browser/noesisExplain.contribution.ts` registers t
 | `noesis.explain.explainSelection` | Explain with Noesis | Command Palette, and the editor context menu when the editor's file is in a workspace folder. Asks for an optional question (at most 2000 characters) and a depth (Overview, Standard, Deep), shows cancellable progress and opens the result as a walkthrough preview. |
 | `noesis.explain.setApiKey` | Set API Key for Explain Provider | Password input. An empty value deletes the stored key. |
 | `noesis.explain.revokeConsent` | Revoke Remote Disclosure Consent | Forgets every remembered consent. |
+| `noesis.explain.selectModel` | Select Explain Model | Chooses the default native model (see [Choosing a model](#choosing-a-model)). The id is defined in `browser/ui/explainUi.contribution.ts` (`EXPLAIN_SELECT_MODEL_COMMAND_ID`). |
 
 Only one explanation runs at a time. Starting another while one runs asks whether to keep or replace the running one; replacing cancels it.
 
@@ -126,6 +127,12 @@ This provider uses a model from the editor's own language model service (`ILangu
   "noesis.explain.languageModel.id": "noesis-fixture/explain",
   "noesis.explain.fixture.responseFile": "fixtures/explain-response.json"
   ```
+
+#### Choosing a model
+
+- **Default model:** run **Noesis: Select Explain Model**. It lists `getLanguageModels()` in a quick pick: the model name, the vendor, and the providing extension with "Remote: Noesis asks before sending code" or "Local test model". The current default is marked and preselected. Accepting writes `noesis.explain.languageModel.id` and sets `noesis.explain.provider` to `languageModel`, both in **user** settings (`ConfigurationTarget.USER`, never the workspace). Escape changes nothing. If no model is available, a notification explains that models come from installed extensions (installed manually from a VSIX) and that the `fixture` and `openaiCompatible` providers remain available.
+- **Per explanation:** when the provider is `languageModel` and more than one model is available, **Explain with Noesis** adds a step after the depth. Its first, preselected item is "Use default model (<name>)"; choosing another model sets `IExplainRequest.modelId` for that explanation only and writes no settings. Escape cancels the explanation.
+- **Unknown or removed model:** the `noProvider` notification additionally offers **Select Model** when the provider is `languageModel` or the request had a `modelId`.
 
 ## Pipeline
 
