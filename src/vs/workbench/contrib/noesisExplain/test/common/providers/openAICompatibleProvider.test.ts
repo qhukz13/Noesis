@@ -177,6 +177,25 @@ suite('Noesis explain OpenAI-compatible provider', () => {
 				assert.strictEqual(provider.describeEndpoint(), undefined, baseUrl);
 			}
 		});
+		test('cleartext http to a remote host is rejected before any request', async () => {
+			for (const baseUrl of ['http://example.com', 'http://example.com/v1', 'http://10.0.0.1:8080/v1', 'http://localhost.evil.com/v1', 'http://127.0.0.1@evil.com/v1']) {
+				const { provider, requestService } = create(() => respond(200, completion('x')), { baseUrl, apiKey: API_KEY });
+				const error = await providerError(provider.generate(PROMPT, CancellationToken.None));
+				assert.strictEqual(error.code, ExplainErrorCode.NoProvider, baseUrl);
+				assert.strictEqual(error.message, 'Remote endpoints must use https.', baseUrl);
+				assert.strictEqual(requestService.requests.length, 0, baseUrl);
+				assertNoKey(error);
+				assert.strictEqual(provider.isRemote(), true, baseUrl);
+			}
+		});
+
+		test('http to loopback and https to a remote host are allowed', async () => {
+			for (const baseUrl of ['http://127.0.0.1:11434/v1', 'http://localhost:11434/v1', 'http://[::1]:11434/v1', 'https://example.com/v1', 'https://localhost/v1']) {
+				const { provider, requestService } = create(() => respond(200, completion('ok')), { baseUrl });
+				assert.strictEqual((await provider.generate(PROMPT, CancellationToken.None)).text, 'ok', baseUrl);
+				assert.strictEqual(requestService.requests.length, 1, baseUrl);
+			}
+		});
 	});
 
 	suite('endpoint classification', () => {

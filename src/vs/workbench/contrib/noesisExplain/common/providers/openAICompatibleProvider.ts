@@ -111,6 +111,7 @@ interface IResolvedEndpoint {
 	readonly baseUrl: string;
 	readonly model: string;
 	readonly host: string;
+	readonly secure: boolean;
 	readonly loopback: boolean;
 }
 
@@ -152,6 +153,11 @@ export class OpenAICompatibleProvider implements IExplainModelProvider {
 		const endpoint = this.resolveEndpoint();
 		if (!endpoint) {
 			throw new ExplainProviderError(ExplainErrorCode.NoProvider, 'The OpenAI-compatible provider needs a base URL and a model.');
+		}
+
+		// Source and the API key must never cross the network in cleartext.
+		if (!endpoint.secure && !endpoint.loopback) {
+			throw new ExplainProviderError(ExplainErrorCode.NoProvider, 'Remote endpoints must use https.');
 		}
 
 		let apiKey: string | undefined;
@@ -242,7 +248,7 @@ export class OpenAICompatibleProvider implements IExplainModelProvider {
 		if (parsed.scheme !== 'http' && parsed.scheme !== 'https') {
 			throw new ExplainProviderError(ExplainErrorCode.NoProvider, 'The OpenAI-compatible base URL must use http or https.');
 		}
-		return { baseUrl: baseUrl.replace(/\/+$/, ''), model, host: parsed.host, loopback: isLoopbackHost(parsed.host) };
+		return { baseUrl: baseUrl.replace(/\/+$/, ''), model, host: parsed.host, secure: parsed.scheme === 'https', loopback: isLoopbackHost(parsed.host) };
 	}
 
 	private readString(key: string): string {
