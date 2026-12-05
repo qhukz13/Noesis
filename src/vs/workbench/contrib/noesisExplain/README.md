@@ -9,7 +9,9 @@ v0.2 "AI-powered Walkthrough": turn a selection and a question into a source-lin
 | `common/explainDraftPlan.ts` | Draft plan schema (the only thing a model may return) and the strict, pure `parseExplainDraftPlan` |
 | `common/explainProvider.ts` | `IExplainModelProvider` (text in, text out), `IExplainPrompt`, `ExplainProviderError`, `IExplainProviderRegistry` |
 | `common/explainService.ts` | `IExplainService` (interface only) |
-| `browser/noesisExplain.contribution.ts` | Settings schema and the provider registry singleton |
+| `browser/noesisExplain.contribution.ts` | The provider registry singleton |
+
+**Deferred: settings schema registration.** The setting keys, defaults and bounds are defined in `ExplainSettings` and `ExplainSettingDefaults`, but they are not yet registered with the configuration registry, so they don't appear in the Settings UI. Registering them needs localized descriptions, which means adding a `vs/workbench/contrib/noesisExplain` entry to `build/lib/i18n.resources.json`. That build file is outside V2-01's scope. Until the schema is registered, the consuming code must apply the documented defaults and bounds when it reads the values. When the schema is registered, every setting must use `ConfigurationScope.APPLICATION`.
 
 `IWalkthroughService.openPlanFromText` (in `noesisWalkthrough`) opens the compiled plan in memory. It uses the same validator, limits and load generation as `openPlan`.
 
@@ -47,7 +49,7 @@ A verified location shows where a claim points. It does not prove the claim is c
 
 - Only the `IExplainContext` is sent: bounded by the depth budget and by `noesis.explain.maxContextBytes`, with sensitive files excluded and secrets redacted. The disclosure summary (files, line windows, bytes, redactions and exclusions, with no content) is shown for consent and in the result.
 - A provider is **remote** unless its endpoint host is loopback (`localhost`, `127.0.0.0/8`, `::1`). Before anything is sent to a remote provider, the user must give explicit consent for that endpoint (host and model). The consent is recorded under `noesis.explain.remoteConsent`. If the endpoint changes, consent is needed again. `noesis.explain.revokeConsent` clears it. Declining it gives `consentDenied`, and nothing is sent.
-- The default provider is `none`, which sends nothing. All `noesis.explain.*` settings are **application scoped**, so a workspace cannot choose where its own source is sent.
+- The default provider is `none`, which sends nothing. All `noesis.explain.*` settings must be **application scoped**, so a workspace cannot choose where its own source is sent.
 
 ## Secrets
 

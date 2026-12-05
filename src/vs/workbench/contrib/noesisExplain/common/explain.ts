@@ -231,8 +231,9 @@ export const ExplainProviderIds = Object.freeze({
 } as const);
 
 /**
- * Setting keys. All are application scoped: a workspace must never be able to
- * choose where its own source is sent.
+ * Setting keys. All must be registered application scoped: a workspace must
+ * never be able to choose where its own source is sent. Schema registration is
+ * deferred (see the module README).
  */
 export const ExplainSettings = Object.freeze({
 	/** `none` (default) | `openaiCompatible` | `fixture`. */
