@@ -102,7 +102,7 @@ Then, if the server needs a key, run **Noesis: Set API Key for Explain Provider*
 - **No redirects:** `followRedirects: 0`. A 3xx (or an opaque redirect reported as status 0) is an `httpStatus` failure, so the prompt is never re-sent to another host.
 - **Exactly one request per explanation, no retries.** If the provider setting or endpoint changes while the consent dialog is open, nothing is sent and consent is evaluated again for the new endpoint (at most three times, then `consentDenied`); only one request is ever made.
 - **Limits:** a response body over 1 MiB (checked against `Content-Length` and while reading) gives `responseTooLarge`. The timeout is `noesis.explain.requestTimeoutMs`.
-- **Errors:** a non-2xx status gives `httpStatus`. At most 64 KiB of the error body is read; its `error.message` is kept only if it does not quote the prompt, with control characters removed, the API key replaced by `[redacted]`, and cut to 200 characters. Transport errors give `network` with at most a short error code, never the URL. The request service logs the host only (`logUrl: false`).
+- **Errors:** a non-2xx status gives `httpStatus`. At most 64 KiB of the error body is read; its `error.message` (if the body is JSON) is kept with control characters removed, the API key replaced by `[redacted]`, and cut to 200 characters. A best-effort prompt-echo filter drops the message if it contains one of the prompt's 24-character windows, sampled every 8 characters; shorter quotations, and some longer ones that match no sampled window exactly, can still appear in the message. Transport errors give `network` with at most a short error code, never the URL. The request service logs the host only (`logUrl: false`).
 
 ## Pipeline
 
@@ -138,7 +138,13 @@ A verified location shows where a claim points. It does not prove the claim is c
 
 ## Disclosure and consent
 
-- Only the `IExplainContext` is sent: bounded by the depth budget and by `noesis.explain.maxContextBytes`, with excluded files left out and secrets redacted (best effort). The disclosure summary (files, line windows, bytes, redaction count and exclusions, with no content) is shown in the consent dialog and returned with the result.
+- **What is sent** (`common/explainPrompt.ts`): a fixed system message (role, trust rules, draft schema; no workspace content) and a user message with
+  - the user's **question**, verbatim as a JSON string (trimmed, cut to 2000 characters; `Explain the selected code.` if empty);
+  - the depth and its step maximum, the selection's line range in `F1`, and the list of file ids;
+  - for each context file: its id, its **workspace-relative path** and line window, and its line-numbered, redacted text.
+
+  **The question is not redacted** and is not counted in the context byte budget, and it is not shown in the consent dialog: do not paste secrets into it. Only the file windows are bounded by the depth budget and `noesis.explain.maxContextBytes`, exclude sensitive files and are redacted (best effort).
+- **The consent dialog shows** the model, each file's id, relative path, line range and bytes, the total bytes and redaction count, and a note that redaction is best effort. It does **not** show the question, the per-file redaction counts or the exclusions. The full disclosure summary (files, line windows, bytes, per-file and total redaction counts, and exclusion counts by reason, with no content) is returned with the result (`IExplainResult.disclosure`) and in progress events from `awaitingConsent` on.
 - **Excluded without reading their content:** paths matched by `files.exclude` (including `when` sibling clauses and excluded ancestor folders); any `.git` or `node_modules` segment; file names starting with `.env` or `id_`, ending in `.pem` or `.key`, or containing `secret` or `credential`; symbolic links; paths outside the workspace folder; files over 2 MiB. Binary files (a NUL byte, or invalid UTF-8 in a file read from disk) are excluded after reading. If the selected file itself is excluded the result is `contextEmpty`.
 - A provider is **remote** unless its endpoint host is loopback (`localhost`, `127.0.0.0/8`, `::1`); `fixture` is always local. Before anything is sent to a remote provider the user must confirm a dialog ("Send code to <host>?") that lists the model, the files with line ranges and bytes, the totals, and a note that redaction is best effort. The choices are **Send once**, **Always for this workspace** and **Cancel**. Cancelling gives `consentDenied`, and nothing is sent.
 - **Always for this workspace** remembers the consent for one workspace folder, one endpoint host and one model, in profile storage for this machine only (`noesis.explain.remoteConsent`, `StorageScope.PROFILE`, `StorageTarget.MACHINE`; never per workspace, never synced). A change of any of the three asks again. `noesis.explain.revokeConsent` forgets every remembered consent.
@@ -154,7 +160,7 @@ The API key lives **only** in `ISecretStorageService`, under `noesis.explain.ope
 
 **Covered:**
 
-- **Private-key PEM blocks:** `-----BEGIN … PRIVATE KEY-----` … `-----END … PRIVATE KEY-----` (including `RSA`, `EC`, `OPENSSH`, `ENCRYPTED` and `PGP PRIVATE KEY BLOCK`). Multiline blocks are hidden line by line up to the END marker; several blocks on one line (e.g. in a string with `\n` escapes) are each redacted. A BEGIN marker without an END hides everything to the end of the file.
+- **Private-key PEM blocks:** `-----BEGIN … PRIVATE KEY-----` … `-----END … PRIVATE KEY-----` (including `RSA`, `EC`, `OPENSSH`, `ENCRYPTED` and `PGP PRIVATE KEY BLOCK`). Multiline blocks are hidden line by line up to the END marker; several blocks on one line (e.g. in a string with `\n` escapes) are each redacted. A standalone BEGIN marker (outside any string) without an END hides everything to the end of the file. A BEGIN marker inside a string that is open at the end of its line is handled by the open-string rule below instead: hiding stops at the string's closing delimiter, even if no END marker follows.
 - **Token prefixes** (on a word boundary):
   - `sk-` + at least 20 characters (OpenAI-style, including `sk-proj-` and `sk-ant-`);
   - GitHub `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_` + at least 20, and `github_pat_` + at least 20;
@@ -163,7 +169,7 @@ The API key lives **only** in `ISecretStorageService`, under `noesis.explain.ope
   - Google API keys `AIza` + 35.
 - **Secret-named assignments:** a name containing `password`, `passwd`, `secret`, `token` or `api_key` / `api-key` / `apikey` (case-insensitive, with any prefix or suffix such as `DB_PASSWORD` or `tokenValue`, and an optionally quoted key as in JSON), followed by `=`, `:` or `:=` (an optional type annotation such as `secret: string = …` is skipped), followed directly by a **quoted string**. The whole value is replaced, whatever it contains. Quotes may be `"`, `'`, `` ` `` (template strings) or triple `"""` / `'''`; escaped quotes and other quote kinds inside the value belong to it.
 - **Multiline secret strings:** a secret-named value whose string is not closed on its line is hidden to the end of that line, on every following line, and up to the closing delimiter of the same kind.
-- **Fail-closed open-string rule:** a string that is still open at the end of a line becomes secret if it is secret-named or contains a BEGIN marker (also when the marker appears on a later line of a string opened by a non-secret line). If the closing delimiter never comes, everything to the end of the file is hidden.
+- **Fail-closed open-string rule:** a string that is still open at the end of a line becomes secret if it is secret-named or contains a BEGIN marker (also when the marker appears on a later line of a string opened by a non-secret line). Hiding ends at the string's closing delimiter; only if that delimiter never comes is everything to the end of the file hidden.
 
 **Not covered (examples, not an exhaustive list):**
 
