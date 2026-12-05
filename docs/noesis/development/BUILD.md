@@ -104,6 +104,12 @@ Ctrl+Shift+W closed the editor window. The launch process exited 0 and the exten
 
 The Phase 1 stopping point above is historical. Current authorization is in [CURRENT_TASK](CURRENT_TASK.md); v0.1 results and the next milestone are in [HANDOFF](HANDOFF.md).
 
+## v0.2 checkpoint
+
+`noesis-v0.2` at `ad941fc45ec` is an integration checkpoint, not a stable release. The orchestrator verified exact revision `ad941fc45ec` on 2026-12-05: `gulp compile` 0 errors; typecheck, oxlint and transpile passed; 239 Node and 109 Electron unit tests passed; Explain real-app e2e 5/5 and walkthrough real-app e2e 10/10 passed. Explain covered selection → question/depth → preview → three highlighted steps across two files, malformed/all-invalid response errors, a byte-identical workspace and no consent prompt for the local fixture.
+
+Only the deterministic fixture provider has been exercised. **Real-model integration is unverified; no real AI-generated explanation has been produced.** The OpenAI-compatible adapter is untested against a real endpoint. See [TESTING](TESTING.md#v02-verified-results) for regression commands, including Explain e2e. The records below remain historical.
+
 ## Walkthrough prototype
 
 Recorded: 2026-12-04 · **v0.1 complete on `066441e` (orch/integration)**

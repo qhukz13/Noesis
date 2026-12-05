@@ -1,16 +1,28 @@
 # Noesis — engineering handoff
 
-Updated: 2026-12-04 · **v0.1 complete on `066441e` (orch/integration)**
+Updated: 2026-12-05 · **v0.2 checkpoint `noesis-v0.2` at `ad941fc45ec` (`ad941fc`, orch/integration)**
 
-The founder authorized completion of v0.1 followed by v0.2 **AI-powered Walkthrough** on 2026-12-04. [CURRENT_TASK](CURRENT_TASK.md) is the scope authority. Next: P3-001/P3-002, bounded model-generated plans, a provider-independent interface with one adapter, strict validation and trusted reference resolution, explicit remote disclosure consent and a read-only explanation agent; retain deterministic fixture playback. Real provider/endpoint/key choice is pending: this machine has no local model runtime or API credentials, and development subscriptions are not API access.
+The founder authorized **v0.2.1 Native AI & Extension Integration** on 2026-12-05, plus repository identity documentation, changelog and release workflow. [CURRENT_TASK](CURRENT_TASK.md) is the scope authority. `noesis-v0.1` and `noesis-v0.2` are integration checkpoints, not stable releases.
 
 ## Verified result
 
-Verified on integrated revision `066441e` (2026-12-05): NW-01 + NW-04c fixtures + NW-02b engine head `995f09e` + NW-03 UI head `6058ee3` + NW-05/05b/05c harness. Full client typecheck, contribution oxlint and fast transpile pass; Node tests 100 passing, renderer tests 31 passing, 0 failing, fixture oracle 22 passing, real-app e2e 10/10 scenarios pass. [TESTING](TESTING.md) records coverage and exact commands; [BUILD](BUILD.md#walkthrough-prototype) records launch commands.
+The orchestrator verified exact revision `ad941fc45ec` on 2026-12-05: `gulp compile` 0 errors; typecheck, oxlint and transpile passed; 239 Node and 109 Electron unit tests passed; Explain real-app e2e 5/5 and walkthrough real-app e2e 10/10 passed. Explain covered selection → question/depth → preview → three highlighted steps across two files, malformed/all-invalid response errors, a byte-identical workspace and no consent prompt for the local fixture.
 
-Full compile: `gulp compile` finished with 0 errors (2.17 min). The Copilot extension compile (`pnpm -C extensions/copilot run compile`) passed. `pnpm run compile` itself is not usable here because a nested pnpm v11.8.0 is on PATH; the gulp entry point was run directly under Node 24.22.3.
+Only the deterministic fixture provider has been exercised. **Real-model integration is unverified; no real AI-generated explanation has been produced.** The OpenAI-compatible adapter is untested against a real endpoint. These are orchestrator-reported results for the checkpoint, not new runs by this documentation worker. [TESTING](TESTING.md) retains historical coverage and commands.
 
-Real-app testing found and fixed preview-tab replacement (now pinned opening), decorations left on previous models when an editor group switches tabs (now bound to the owning model), async races (generation/epoch for load, verify, open, restore), UTF-8 byte-accurate size limits, and user navigation cancellation of pending movement while paused. NW-02b final head `995f09e` ensures user keyboard/mouse selection pauses playback even when no editor was open at Start.
+The checkpoint security summary includes application-scoped settings. The [module README](../../../src/vs/workbench/contrib/noesisExplain/README.md) in this worker checkout still contains an older deferred-registration caveat; that historical text does not supersede the orchestrator's checkpoint report. Preserve bounded context, best-effort redaction, consent and the read-only compiler/validator boundary when adding the native bridge.
+
+## Next work
+
+NA-01: thin bridge through `ILanguageModelsService`, retaining Noesis collection, budgets, redaction, consent, draft schema, trusted compiler, validator and engine. Add native model selection/model picker UI. NA-04: investigate Agent Host. Run extension install/activation smoke tests; manual VSIX exists, but no gallery is configured and Open VSX is not configured or tested.
+
+A real AI-generated walkthrough remains subject to provider availability and founder authorization. No second chat system, custom plugin system or marketplace. Live Mode is not implemented; product branding is a later small task. See [RELEASING](RELEASING.md) for founder-approved stable merges and cleanup.
+
+## Pending founder decisions
+
+- **Real provider path:** authorize a native Code - OSS language model provider if available, or a real endpoint for the existing OpenAI-compatible adapter. Confirm provider/model availability, required credentials and source disclosure before use. Neither path has produced a verified real-model walkthrough. The previous handoff recorded no local model runtime or API credentials on the machine; development subscriptions do not establish API access.
+- **Git identity:** confirm the identity agents should use for commits; this worker leaves commits to the orchestrator.
+- **Repository independence:** decide whether to detach the repository from its upstream fork relationship. No detachment is performed here.
 
 ## Demo
 

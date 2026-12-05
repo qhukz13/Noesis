@@ -1,8 +1,22 @@
 # Noesis — practical verification
 
-Updated: 2026-12-04 · Integrated revision: `066441e` (orch/integration)
+Updated: 2026-12-05 · Latest checkpoint: `noesis-v0.2` at `ad941fc45ec` (orch/integration)
 
 [MVP](../planning/MVP.md) · [Build record](BUILD.md) · [Handoff](HANDOFF.md)
+
+## v0.2 verified results
+
+The orchestrator verified exact revision `ad941fc45ec` on 2026-12-05: `gulp compile` 0 errors; typecheck, oxlint and transpile passed; 239 Node and 109 Electron unit tests passed; Explain real-app e2e 5/5 and walkthrough real-app e2e 10/10 passed. Explain covered selection → question/depth → preview → three highlighted steps across two files, malformed/all-invalid response errors, a byte-identical workspace and no consent prompt for the local fixture.
+
+Only the deterministic fixture provider has been exercised. **Real-model integration is unverified; no real AI-generated explanation has been produced.** The OpenAI-compatible adapter is untested against a real endpoint. These results were supplied by the orchestrator, not rerun by the documentation worker. This is an integration checkpoint, not a stable release.
+
+Regression commands (with the build/toolchain prerequisites below):
+
+```bash
+scripts/noesis-check.sh typecheck lint transpile unit unit-browser
+node test/noesis/e2e/explain.e2e.mjs --out /tmp/noesis-explain-e2e
+node test/noesis/e2e/walkthrough.e2e.mjs --out /tmp/noesis-e2e
+```
 
 ## v0.1 verified results
 
@@ -60,4 +74,4 @@ node test/noesis/e2e/walkthrough.e2e.mjs --out /tmp/noesis-e2e
 - Plans are untrusted JSON validated strictly.
 - Noesis-authored files currently carry the upstream Microsoft copyright header; authorship is an open question for the founder. Keep upstream legal notices.
 
-Use targeted checks for changed behavior; do not rerun builds for documentation edits. Review facts, relative links and documentation-only scope; the runtime runs `git diff --check` after review.
+Use targeted checks for changed behavior; do not rerun builds for documentation edits. Review facts, relative links and documentation-only scope; the runtime runs `git diff --check` before review and provides the result for the exact commit.

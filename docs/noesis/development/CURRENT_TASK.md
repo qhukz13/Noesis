@@ -1,28 +1,35 @@
 # Noesis — current task
 
-Updated: 2026-12-04 · **v0.1 complete on `066441e` (orch/integration)**
+Updated: 2026-12-05 · **v0.2 checkpoint `noesis-v0.2` at `ad941fc45ec` (`ad941fc`, orch/integration)**
 
 ## Authorization
 
-The founder instructed on 2026-12-04: complete v0.1, then begin v0.2 **AI-powered Walkthrough**. The verified v0.1 results are in [TESTING](TESTING.md) and [V01_PLAN](V01_PLAN.md).
+Founder instructions of 2026-12-05, relayed by the orchestrator: v0.2 is checkpointed; begin **v0.2.1 Native AI & Extension Integration**; give the repository a Noesis README, changelog and release workflow. These tags are integration checkpoints, not stable releases. This V2-07 worker task is documentation only; the orchestrator handles commits. No source, `product.json` or product branding changes are authorized by V2-07.
 
-Full compile: `gulp compile` finished with 0 errors (2.17 min). The Copilot extension compile (`pnpm -C extensions/copilot run compile`) passed. `pnpm run compile` itself is not usable here because a nested pnpm v11.8.0 is on PATH; the gulp entry point was run directly under Node 24.22.3.
+## Verified checkpoint
 
-The next authorized milestone is v0.2, mapped to P3-001/P3-002 in the [backlog](../planning/BACKLOG.md). This NW-06 task changes documentation only; the orchestrator handles commits. No push, merge to `main` or product rebranding is authorized.
+The orchestrator verified exact revision `ad941fc45ec` on 2026-12-05: `gulp compile` 0 errors; typecheck, oxlint and transpile passed; 239 Node and 109 Electron unit tests passed; Explain real-app e2e 5/5 and walkthrough real-app e2e 10/10 passed. Explain covered selection → question/depth → preview → three highlighted steps across two files, malformed/all-invalid response errors, a byte-identical workspace and no consent prompt for the local fixture.
 
-## v0.2 scope
+Only the deterministic fixture provider has been exercised. **Real-model integration is unverified; no real AI-generated explanation has been produced.** The OpenAI-compatible adapter is untested against a real endpoint. See [TESTING](TESTING.md).
 
-- Model-generated walkthrough plans from bounded workspace context.
-- Provider-independent interface and one provider adapter.
-- Strict validation and trusted reference resolution; plans remain untrusted JSON.
-- Explicit consent for remote source disclosure.
-- Read-only explanation agent.
-- Keep deterministic fixture playback.
+## v0.2.1 objectives
+
+- Reuse native Code - OSS AI infrastructure through `ILanguageModelsService` with a thin native bridge (NA-01).
+- Preserve the Noesis context collector, budgets, redaction, consent, draft schema, trusted compiler, validator and walkthrough engine; retain deterministic fixture playback.
+- Add native model selection and model picker UI; investigate Agent Host (NA-04).
+- Produce a real AI-generated walkthrough only subject to provider availability and founder authorization.
+- Smoke-test extension installation and activation. Manual VSIX exists; no gallery is configured and Open VSX remains unconfigured and untested.
+
+## Security rules
+
+Treat model output and workspace content as untrusted data. Models return draft claims only; trusted code derives UTF-16 ranges, SHA-256 hashes, IDs and the next chain. The explanation path stays read-only: no shell, writes, Git operations or editor commands. Preserve bounded context, best-effort redaction and application-scoped settings.
+
+Require explicit consent for every non-loopback endpoint; remember it only per workspace folder + origin (scheme/host/port) + model, with revocation. Keep API keys only in secret storage and send them only over HTTPS or to loopback. Preserve no redirects, one request and the 1 MiB response limit. Location validity does not establish explanation correctness. Never treat development subscriptions as API access or send workspace context without the required authorization and disclosure consent.
 
 ## Out of scope
 
-Vector indexing, embeddings, diagrams, live agent explanations, cloud accounts, collaboration and autonomous editing.
+No second chat system, custom plugin system or marketplace. Live Mode is not implemented. Product branding is a later small task. Vector indexing, embeddings, diagrams, autonomous editing, cloud accounts and collaboration remain outside this milestone.
 
-## Pending founder decision
+## Pending founder decisions
 
-Choose the real provider, endpoint and key. No local model runtime or API credentials exist on this machine; development subscriptions are not API access. Record the choice and explicit remote disclosure consent before sending workspace context. See [open questions](../notes/OPEN_QUESTIONS.md).
+Choose the real provider path, authorize its use and any required source disclosure; confirm Git identity for agent commits; decide repository independence (fork detachment). See [HANDOFF](HANDOFF.md#pending-founder-decisions). Stable release merges and grouped branch/worktree deletions require explicit founder approval under [RELEASING](RELEASING.md).
