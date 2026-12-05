@@ -6,16 +6,20 @@ Every claim cites `path:line` in this revision. Claims about third-party SDK/CLI
 
 ## Summary
 
+Each cell is detailed, with citations, in the numbered section shown in brackets.
+
 | Question | Claude harness | Codex harness | Copilot harness |
 |---|---|---|---|
-| Auth without GitHub | Yes, "native" transport using the user's own `claude login` / `ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN` | Yes, ChatGPT sign-in through the official `codex app-server` `account/login/start` | No. Needs a GitHub Copilot token |
-| Works in Code - OSS dev build | Yes. SDK is a devDependency, registered when `!isBuilt` | Yes. devDependency, but registers only when enabled by setting or env | Yes (`@microsoft/copilot-sdk` dependency) |
-| Built Noesis | Not registered: `product.json` has no `agentSdks` | Same | Yes |
-| Exposed via `ILanguageModelsService.sendChatRequest` | **No.** The provider throws | **No** | **No** |
-| One-prompt path | Session API only: `createSession` → dispatch `chat/turnStarted` → `chat/delta` actions → `chat/turnCancelled` | same | same |
-| Client can force "no tools" | **No.** Server builds tool/permission options; client picks only `permissionMode`/`Permissions` | Partial: `sandboxMode: 'read-only'` + `approvalPolicy: 'never'` still lets read-only shell commands run | n/a |
-| Side effects per session | SQLite session DB, SDK transcript (unverified path), git baseline checkpoint ref, scratch dir | thread history (unverified), session DB | similar |
-| **Recommendation** | **(b) Viable only with caveats.** Use it as a source only through a new, Noesis-owned, code-enforced tool-less entry point. The existing session API is not suitable for Explain. | Later option | Not a goal |
+| Auth without GitHub [§1] | Yes, "native" transport using the user's own `claude login` / `ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN` (`claudeTransportMode.ts:8-13`, `claudeSdkOptions.ts:131-141`) | Yes, ChatGPT sign-in through `codex app-server` `account/login/start` (`codexAgent.ts:1510-1543`) | Cloud route: GitHub Copilot token or a Microsoft account (`copilotAgent.ts:4154-4170`). On-device route: whether sign-in is needed is **unverified** |
+| SDK/runtime delivery [§1] | Env override, then `product.agentSdks` download, then dev `node_modules` (`claudeAgentSdkService.ts:278-316`) | Downloader (env override or `product.agentSdks`), then dev `node_modules` (`codexAgent.ts:2623-2636`) | Bundled platform package in app `node_modules`, optional configured runtime path (`copilotRuntimePaths.ts:50-82`, `copilotAgent.ts:5375-5396`) |
+| Works in Code - OSS dev build [§1] | Yes, registered when `!isBuilt` (`agentHostMain.ts:258`) | Yes, but only when enabled by env or root config (`agentHostMain.ts:264-279`) | Yes, always registered (`agentHostMain.ts:243`) |
+| Built Noesis [§1] | Not registered unless `VSCODE_AGENT_HOST_CLAUDE_SDK_ROOT` is set, because `product.json` has no `agentSdks` key (`agentSdkDownloader.ts:308-313`) | Same, with `VSCODE_AGENT_HOST_CODEX_SDK_ROOT` | Yes, if the platform package ships (`copilotRuntimePaths.ts:50-62`) |
+| Exposed via `ILanguageModelsService.sendChatRequest` [§2] | **No.** The provider throws (`agentHostLanguageModelProvider.ts:498-500`) | **No.** Same provider class | **No.** Same provider class |
+| One-prompt path [§2] | Session API only: `createSession`, dispatch `chat/turnStarted`, read `chat/delta`, cancel with `chat/turnCancelled` (`agentService.ts:1466-1508`) | Same | Same |
+| Client can force "no tools" [§3] | **No.** The host builds tool options and the client picks only `permissionMode`/`Permissions` (`claudeSdkOptions.ts:172-209`, `claudeAgent.ts:2286-2312`) | **No.** Read-only keeps workspace roots read-only, but temp-dir writes and sandboxed shell commands remain (`codexLaunchConfig.ts:25-30`, `:44-46`) | **No.** The default tool filter includes shell, edit, `web_fetch` and MCP built-ins (`copilotBuiltinToolAllowlist.ts:28-48`, `:63-67`) |
+| Side effects per session [§5] | Session DB, SDK transcript (path **unverified**), git checkpoint ref, scratch dir (`claudeAgentSession.ts:694`, `agentHostCheckpointService.ts:94-127`) | Session DB and a durable Codex rollout (`codexAgent.ts:3281`, `:7031-7032`) | **Unverified** (not analysed) |
+| Locality [§4] | Cloud: Anthropic or Bedrock/Vertex/gateway, or Copilot via the proxy (`claudeTransportMode.ts:8-13`, `:90-91`) | Cloud: OpenAI or Copilot via the proxy (`codexLaunchConfig.ts:141-146`) | Cloud CAPI, **or on-device** model rows when the local-model provider is selected (`copilotAgent.ts:2277-2298`, `:2321-2337`) |
+| **Recommendation** [§7] | **(b) Viable only with caveats.** Use it only through a new, Noesis-owned, code-enforced tool-less entry point; the existing session API is not suitable for Explain | Later option | Not a goal (the founder wants existing Claude/Codex logins) |
 
 ## 1. Authentication, SDK delivery, gating
 
@@ -29,13 +33,14 @@ Every claim cites `path:line` in this revision. Claims about third-party SDK/CLI
   - Proxy mode strips `ANTHROPIC_API_KEY` and points the SDK at a local Copilot-CAPI proxy (`claudeSdkOptions.ts:136-141`, `:391-400`).
 - A GitHub sign-in starts that proxy (`claudeAgent.ts:794-886`). Once signed in, **the model-less default becomes proxy (Copilot), not native** (`claudeTransportMode.ts:59-68`).
   - Only a provider-qualified `@provider=anthropic:` model id forces native (`claudeModelSelection.ts:75-77`, `:89-107`, `:139-144`).
-- SDK loading:
-  - An env override `VSCODE_AGENT_HOST_CLAUDE_SDK_ROOT` wins (`common/agentService.ts:253`).
-  - Otherwise, if `product.agentSdks.claude` exists, the SDK downloader fetches a tarball from that URL template (`claudeAgentSdkService.ts:278-309`, `agentSdkDownloader.ts:308-313`, `:399-414`, `:497`).
-  - Otherwise the bare devDependency import is used (`claudeAgentSdkService.ts:311-315`, `package.json:184`).
+- SDK loading, in order:
+  1. The env override `VSCODE_AGENT_HOST_CLAUDE_SDK_ROOT` (`common/agentService.ts:253`).
+  2. If `product.agentSdks.claude` exists, the SDK downloader fetches a tarball from its URL template (`claudeAgentSdkService.ts:278-309`, `agentSdkDownloader.ts:399-414`, `:497`).
+  3. Otherwise, the bare devDependency import (`claudeAgentSdkService.ts:311-315`, `package.json:184`).
 - Registration rules:
   - Claude is registered when `chat.agentHost.claudeAgent.enabled` is on (default `true`, policy `Claude3PIntegration`) **and** (`!isBuilt` or the downloader is available) (`node/agentHostMain.ts:258-260`, `common/agentHostStarter.config.contribution.ts:411-433`).
-  - The root `product.json` has no `agentSdks` entry (`grep agentSdks product.json` returns nothing). So the **dev build works, but a built Noesis would not register Claude** without that config or the env override.
+  - The `agentSdks` product field is optional (`src/vs/base/common/product.ts:177`), and the root `product.json` (all 250 lines) contains no `agentSdks` key. **No SDK download URL is configured in this revision.**
+  - `isAvailable` is true only with the env override or that product key (`agentSdkDownloader.ts:308-313`). So the **dev build works, but a built Noesis would not register Claude** without one of them.
   - Agent Host features need non-web and AI features enabled (`platform/agentHost/browser/agentHostEnablementService.ts:32-33`).
 
 **Codex.**
@@ -44,10 +49,23 @@ Every claim cites `path:line` in this revision. Claims about third-party SDK/CLI
 - `account/read` maps `chatgpt` to signed in, and `apiKey` to `status:'unavailable'` (`codexAccountState.ts:14-31`). ChatGPT accounts select the `chatgpt` picker group (`codexAgent.ts:2438-2439`).
 - `CODEX_HOME` and the user home are passed to the provider config (`agentHostMain.ts:192`).
 - Registration: when `!isBuilt` or the downloader is available, **and** the env or root config enables it (`agentHostMain.ts:264-279`). The setting is `chat.agentHost.codexAgent.enabled` (`agentHostStarter.config.contribution.ts:442-452`).
+- Runtime delivery (`codexAgent.ts:2623-2636`):
+  - If the downloader is available (env `VSCODE_AGENT_HOST_CODEX_SDK_ROOT`, `common/agentService.ts:395`, `codexSdk.ts:14`, or `product.agentSdks.codex`), it loads from there.
+  - Otherwise it uses the dev `node_modules` root (`@openai/codex` devDependency, `package.json:187`). Failing that, it falls back to the downloader, which reports "not configured".
+  - The native `codex` binary inside the platform package is spawned directly (`codexAgent.ts:2646-2664`).
+  - No `product.agentSdks.codex` URL is configured in this revision (same `product.json` finding as for Claude).
 - Codex analytics and feedback uploads are force-disabled (`codexLaunchConfig.ts:173-176`).
 
 **Copilot.**
-- `authenticate` accepts only the GitHub Copilot resource token (`copilot/copilotAgent.ts:4154-4170`). It is always registered (`agentHostMain.ts:243`).
+- Cloud authentication: `authenticate` accepts the GitHub Copilot resource token (`copilot/copilotAgent.ts:4154-4170`), with an Entra/Microsoft-account path alongside it (`:4163`, `:4355`). It is always registered (`agentHostMain.ts:243`).
+- On-device route:
+  - When the startup config opts into a local model, a local-model provider is selected by platform, arch, libc and `llamaServerPath` (`copilotAgent.ts:2277-2298`).
+  - Its rows are published as models (`:2321-2337`), and its request handler is installed into the Copilot client at startup (`:5406-5409`, `:5484`).
+  - Whether this route works without a GitHub sign-in is **unverified**.
+- Runtime delivery:
+  - The `@microsoft/copilot-sdk` platform package is resolved from the app's `node_modules`, including pnpm's symlinked layout (`copilotRuntimePaths.ts:50-82`; dependency at `package.json:116`).
+  - Only the runtime executable can be overridden, via the startup config `runtimePath` (`copilotAgent.ts:5375-5396`). The setting that feeds it is **unverified**.
+  - There is no downloader on this path.
 - Not relevant to the founder's goal of avoiding new credentials.
 
 ## 2. LM-service exposure vs sessions
@@ -74,7 +92,11 @@ Every claim cites `path:line` in this revision. Claims about third-party SDK/CLI
 - `systemPrompt` preset `claude_code` (`:206`)
 - `allowedTools` set only for host server tools (`:194`)
 
-A client supplies only `permissionMode` (`default | acceptEdits | plan | auto | bypassPermissions`, `claudeAgent.ts:2286-2312`) and platform `Permissions`.
+A client supplies only `permissionMode` (`default | acceptEdits | plan | auto | bypassPermissions`, `claudeAgent.ts:2286-2312`) and platform `Permissions`. The mode is not fixed per session:
+- `readClaudePermissionMode` re-reads the chat's live config on every `canUseTool` entry, every rebind and before each send. A later `SessionConfigChanged` therefore wins over the create-time value (`claudeSessionPermissionMode.ts:10-31`).
+- `ExitPlanMode` approval itself writes `acceptEdits` into that config (`claudeCanUseTool.ts:258-268`).
+
+A Noesis-requested `plan` or `default` mode is consequently a mutable preference, not an invariant.
 
 | Mechanism | Enforced by | Guarantees "no tool runs"? |
 |---|---|---|
@@ -83,7 +105,16 @@ A client supplies only `permissionMode` (`default | acceptEdits | plan | auto | 
 | `permissionMode: 'plan'` | SDK | **No.** "Read-only execution" still runs read tools (`CONTEXT.md:665-667`), and source is disclosed. |
 | Project/user settings | `settingSources` loads project hooks, plugins, MCP and CLAUDE.md (`CONTEXT.md:837-841`) | **Negative.** Workspace `.claude/settings.json` can add hooks (shell commands) and permission rules (unverified SDK detail). This conflicts with `SECURITY.md:16`. |
 | Hooks `PreToolUse` | `claudeSdkOptions.ts:152-160` | **No.** Upstream treats hooks as user-bypassable (`CONTEXT.md:701-706`). |
-| Codex `sandboxMode:'read-only'` + `approvalPolicy:'never'` | `codexAgent.ts:418-455`, profile `vscode-workspace-read-only` (`codexLaunchConfig.ts:44-46`, `:56-64`) | **Writes only.** Shell commands still run and read the workspace. Defaults are `on-request` / `workspace-write` (`codexAgent.ts:557-560`). |
+| Codex `sandboxMode:'read-only'` + `approvalPolicy:'never'` | `codexAgent.ts:418-455`; `read-only` maps to profile `vscode-workspace-read-only` (`codexLaunchConfig.ts:56-64`) | **No; partial write protection.** See the breakdown below the table. |
+| Copilot tool filter | `COPILOT_DEFAULT_AVAILABLE_TOOLS` = enabled built-ins + `custom:*` + `mcp:*` (`copilotBuiltinToolAllowlist.ts:63-67`). Built-ins include `bash`, `powershell`, `create`, `edit`, `apply_patch`, `web_fetch` and `task` (`:28-48`). | **No** by default. Whether a client can narrow this per request is **unverified**; only a per-model capability override replaces it (`:59-61`). |
+
+Codex read-only profile, by platform (`codexLaunchConfig.ts:25-33`, `:44-49`):
+- **Workspace (POSIX):** workspace roots are downgraded to `"." = "read"`; the base profile grants `"." = "write"`.
+- **Temp directories (POSIX):** the profile inherits the base `:tmpdir = 'write'` (and on Linux `:slash_tmp = 'read'`), so **temp-directory writes remain allowed**.
+- **Windows:** the profile is `extends = ":read-only"`; its exact semantics are **unverified**.
+- **Network:** disabled in the base profile.
+- **Shell:** shell commands still execute inside the sandbox and can read the workspace. With `approvalPolicy:'never'`, commands that need escalation are rejected rather than prompted (`codexAgent.ts:428-429`).
+- **Defaults:** `on-request` / `workspace-write` (`codexAgent.ts:557-560`).
 
 **Abort signals.** Noesis can watch the same session action stream:
 - `chat/toolCallStart` and `chat/toolCallReady` (`actions.ts:50-52`) appear before execution or confirmation. On either, dispatch `chat/turnCancelled`.
@@ -107,7 +138,13 @@ Available without reading credentials:
   - model `id`/`name` (`claudeAgent.ts:173-185`);
   - the SDK `accountInfo()` origin fields (`apiProvider`, `tokenSource`, `apiKeySource`), used only internally and in logs (`claudeAgent.ts:1011-1015`). `apiProvider` distinguishes first-party Anthropic from Bedrock/Vertex/gateway (`claudeTransportMode.ts:77-82, 90-91`).
 - **Codex:** `authType`, account email, `planType` and rate limits are published (`codexAgent.ts:1597-1603`). Model provider `openai` vs `vscode-proxy`.
-- **Locality:** all three harnesses are remote cloud models. The local proxy (`127.0.0.1`, `CONTEXT.md:405`) only forwards to GitHub CAPI.
+- **Locality is per selected route, not per harness:**
+  - **Claude native:** a remote Anthropic API, or a third-party backend when `apiProvider` ≠ `firstParty` (`claudeTransportMode.ts:77-91`).
+  - **Claude proxy:** a `127.0.0.1` proxy (`CONTEXT.md:405`) that forwards to remote GitHub CAPI (`CONTEXT.md:79-85`).
+  - **Codex:** `openai` is remote. `vscode-proxy` is a local proxy URL that forwards to Copilot (`codexLaunchConfig.ts:141-146`).
+  - **Copilot cloud models:** remote CAPI.
+  - **Copilot on-device:** **local** model rows, available only when the startup config opts in and `selectLocalModelProvider` accepts the platform, arch, libc and `llamaServerPath` (`copilotAgent.ts:2277-2298`). These rows are tagged with local-model metadata (`createLocalModelRowMeta`, `:2335`) and served by a request handler installed at client start (`:5406-5409`, `:5484`).
+  - Noesis must derive locality from the selected model row's metadata, not from the harness name.
 - **Remains Noesis's job:** sign-in is not consent (`SECURITY.md:28`). Noesis must key its own grant on (harness, transport, apiProvider/endpoint, model) and re-prompt when any of these changes, especially the silent proxy↔native switch on GitHub sign-in (`claudeTransportMode.ts:59-68`).
 
 ## 5. Side effects of one session
@@ -127,10 +164,12 @@ Available without reading credentials:
   - Without a workspace, a scratch dir `<home>/.copilot/chats/<sessionId>` is created (`claudeAgent.ts:1571`, `workspacelessScratchDir.ts:10-12`).
   - SDK file checkpointing is on (`claudeSdkOptions.ts:186`).
 - **Worktrees.** Claude omits the isolation/branch config (`claudeAgent.ts:2282-2285`). No worktree is created for Claude sessions (verified only via the schema).
-- **Codex.** Threads persist unless `ephemeral` is set, and CodexAgent does not set it (grep finds `ephemeral` only in generated protocol types).
-- **Avoidable?** Partly:
-  - `workingDirectories: []` avoids git refs but still creates the scratch dir.
-  - The session DB and transcript cannot be avoided through the current API.
+- **Codex.**
+  - The app-server protocol offers `ephemeral` threads (`ThreadStartParams.ts:50`), but `CodexAgent`'s `thread/start` calls (`codexAgent.ts:5551`, `:6189`) do not pass it. In this revision `ephemeral` appears only in the generated protocol types.
+  - Upstream states the thread's on-disk rollout is always preserved, because the app-server has no delete (`codexAgent.ts:7031-7032`).
+  - A per-session Agent Host DB is also opened (`codexAgent.ts:3281`). The rollout location under `CODEX_HOME` is **unverified**.
+- **Copilot.** Side effects were not analysed and are **unverified** in full, including whether it uses the session DB and checkpoint paths above.
+- **Avoidable?** Partly: `workingDirectories: []` avoids git refs but still creates the scratch dir. The session DB and transcript cannot be avoided through the current API.
 
 ## 6. Live Mode integration points (future, do not implement)
 
@@ -143,10 +182,7 @@ Available without reading credentials:
 
 ## 7. Recommendation — (b) viable only with caveats
 
-**Do not drive Explain through today's session API.**
-- It runs a full Claude Code agent with workspace tools and project settings/hooks loaded (§3).
-- Read-only is not enforceable from the client, and "abort on `toolCallStart`" is too late for auto-approved reads.
-- It also writes session state and git refs (§5).
+**Do not drive Explain through today's session API.** It runs a full Claude Code agent with workspace tools and project settings/hooks loaded, and read-only is not enforceable from the client: "abort on `toolCallStart`" is too late for auto-approved reads (§3). It also writes session state and git refs (§5).
 
 **Minimal viable design (a later, separately authorized task):**
 1. Add a **Noesis-owned node-side "one-shot generator"** in the agent host that reuses `IClaudeAgentSdkService.query` (`claudeAgentSdkService.ts:53-59`).
@@ -155,10 +191,7 @@ Available without reading credentials:
    - Inputs are only Noesis-selected, consented excerpts in the prompt.
 2. Expose it over a small IPC method that returns a streamed text/JSON result with `CancellationToken`, mapped to `AbortController` at the boundary.
 3. Adapt it as a Noesis `ILanguageModelChatProvider` (or a direct source for NA-01's Explain service).
-4. Add defence in depth:
-   - treat any `tool_use` block in the stream as a hard failure: abort and discard;
-   - validate the structured output;
-   - send no workspace path to the subprocess.
+4. Add defence in depth: treat any `tool_use` block in the stream as a hard failure (abort and discard), validate the structured output, and send no workspace path to the subprocess.
 5. Consent identity: (Claude, native, `apiProvider`, model). Refuse proxy transport unless separately consented.
 6. Packaging caveat: a built Noesis needs `product.agentSdks.claude` or `VSCODE_AGENT_HOST_CLAUDE_SDK_ROOT` (`agentHostMain.ts:258`). Dev builds work as-is.
 
