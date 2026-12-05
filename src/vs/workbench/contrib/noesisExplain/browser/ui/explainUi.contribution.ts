@@ -16,6 +16,7 @@ import { IContextKeyService, RawContextKey } from '../../../../../platform/conte
 import { IDialogService } from '../../../../../platform/dialogs/common/dialogs.js';
 import { ServicesAccessor } from '../../../../../platform/instantiation/common/instantiation.js';
 import { ILabelService } from '../../../../../platform/label/common/label.js';
+import { ILogService } from '../../../../../platform/log/common/log.js';
 import { INotificationService, Severity } from '../../../../../platform/notification/common/notification.js';
 import { IProgressService, ProgressLocation } from '../../../../../platform/progress/common/progress.js';
 import { IQuickInputService, IQuickPickItem } from '../../../../../platform/quickinput/common/quickInput.js';
@@ -141,10 +142,14 @@ export class ExplainSelectionAction extends Action2 {
 	override async run(accessor: ServicesAccessor): Promise<void> {
 		const notifications = accessor.get(INotificationService);
 		const codeEditors = accessor.get(ICodeEditorService);
-		const editor = codeEditors.getFocusedCodeEditor() ?? getCodeEditor(accessor.get(IEditorService).activeTextEditorControl);
+		const workspace = accessor.get(IWorkspaceContextService);
+		const focusedEditor = codeEditors.getFocusedCodeEditor();
+		const focusedResource = focusedEditor?.getModel()?.uri;
+		const editor = focusedResource && workspace.getWorkspaceFolder(focusedResource)
+			? focusedEditor : getCodeEditor(accessor.get(IEditorService).activeTextEditorControl);
 		const model = editor?.getModel();
 		const selection = editor?.getSelection();
-		const folder = model && accessor.get(IWorkspaceContextService).getWorkspaceFolder(model.uri);
+		const folder = model && workspace.getWorkspaceFolder(model.uri);
 		if (!model || !selection || !folder) {
 			notifications.info(localize('needEditor', "Open a text file inside a workspace folder, then place the cursor or select code to explain."));
 			return;
@@ -170,8 +175,11 @@ export class ExplainSelectionAction extends Action2 {
 		const progress = accessor.get(IProgressService);
 		const preferences = accessor.get(IPreferencesService);
 		const dialogs = accessor.get(IDialogService);
+		const log = accessor.get(ILogService);
 		try {
 			if (service.busy) {
+				// Default to keeping the current result in flight. Replace cancels it only when
+				// explain() starts after both inputs, so Escape never discards ongoing work.
 				const keep = { label: localize('keep', "Keep Running Explanation") };
 				const replace = { label: localize('replace', "Replace Running Explanation") };
 				if (await pick(quick, localize('busy', "An Explanation Is Running"), [keep, replace], keep) !== replace) { return; }
@@ -217,7 +225,10 @@ export class ExplainSelectionAction extends Action2 {
 				if (!cancellation.token.isCancellationRequested) { throw error; }
 			} finally { cancellation.dispose(); }
 		} catch (error) {
-			if (!isCancellationError(error)) { notifications.error(localize('unexpected', "Could not complete the explanation. Try again.")); }
+			if (!isCancellationError(error)) {
+				log.error('Noesis Explain: unexpected explanation failure', error);
+				notifications.error(localize('unexpected', "Could not complete the explanation. Try again."));
+			}
 		}
 	}
 }
@@ -229,7 +240,7 @@ export class SetExplainApiKeyAction extends Action2 {
 		const secrets = accessor.get(ISecretStorageService);
 		const notifications = accessor.get(INotificationService);
 		try {
-			const value = await input(quick, localize('keyTitle', "Set API Key for Explain Provider"), localize('keyPlaceholder', "API key"), localize('keyPrompt', "Enter the provider API key. Leave empty to clear the stored key."), true);
+			const value = (await input(quick, localize('keyTitle', "Set API Key for Explain Provider"), localize('keyPlaceholder', "API key"), localize('keyPrompt', "Enter the provider API key. Leave empty to clear the stored key."), true))?.trim();
 			if (value === undefined) { return; }
 			if (value === '') { await secrets.delete(EXPLAIN_API_KEY_SECRET); }
 			else { await secrets.set(EXPLAIN_API_KEY_SECRET, value); }

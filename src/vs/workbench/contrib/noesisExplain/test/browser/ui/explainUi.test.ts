@@ -8,6 +8,7 @@ import { spy } from 'sinon';
 import { CancellationToken } from '../../../../../../base/common/cancellation.js';
 import { Emitter, Event } from '../../../../../../base/common/event.js';
 import { DisposableStore } from '../../../../../../base/common/lifecycle.js';
+import { hasKey } from '../../../../../../base/common/types.js';
 import { URI } from '../../../../../../base/common/uri.js';
 import { upcastPartial } from '../../../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
@@ -16,10 +17,11 @@ import { ICodeEditorService } from '../../../../../../editor/browser/services/co
 import { Selection } from '../../../../../../editor/common/core/selection.js';
 import { EditorType } from '../../../../../../editor/common/editorCommon.js';
 import { createTextModel } from '../../../../../../editor/test/common/testTextModel.js';
-import { MenuId, MenuRegistry } from '../../../../../../platform/actions/common/actions.js';
+import { isIMenuItem, MenuId, MenuRegistry } from '../../../../../../platform/actions/common/actions.js';
 import { IDialogService } from '../../../../../../platform/dialogs/common/dialogs.js';
 import { TestInstantiationService } from '../../../../../../platform/instantiation/test/common/instantiationServiceMock.js';
 import { ILabelService } from '../../../../../../platform/label/common/label.js';
+import { ILogService } from '../../../../../../platform/log/common/log.js';
 import { INotification, INotificationService, IPromptChoice, NotificationMessage, Severity } from '../../../../../../platform/notification/common/notification.js';
 import { TestNotificationService } from '../../../../../../platform/notification/test/common/testNotificationService.js';
 import { IProgressService, IProgressStep, ProgressLocation } from '../../../../../../platform/progress/common/progress.js';
@@ -135,6 +137,7 @@ suite('Noesis Explain UI', () => {
 	let cancel: (() => void) | undefined;
 	let model: ReturnType<typeof createTextModel>;
 	let selection: Selection;
+	let logService: ILogService;
 
 	setup(() => {
 		services = store.add(new TestInstantiationService());
@@ -149,6 +152,8 @@ suite('Noesis Explain UI', () => {
 		services.stub(IEditorService, upcastPartial<IEditorService>({ activeTextEditorControl: editor }));
 		services.stub(IWorkspaceContextService, upcastPartial<IWorkspaceContextService>({ getWorkspaceFolder: uri => uri.toString() === resource.toString() ? toWorkspaceFolder(folder) : null }));
 		services.stub(IQuickInputService, quick);
+		logService = upcastPartial<ILogService>({ error: () => { } });
+		services.stub(ILogService, logService);
 		services.stub(ILabelService, upcastPartial<ILabelService>({ getUriLabel: (uri, options) => {
 			assert.strictEqual(uri, resource);
 			assert.strictEqual(options?.relative, true);
@@ -161,7 +166,7 @@ suite('Noesis Explain UI', () => {
 		services.stub(IPreferencesService, upcastPartial<IPreferencesService>({ openSettings: async options => { settings.push(options?.query ?? ''); return undefined; } }));
 		services.stub(IProgressService, upcastPartial<IProgressService>({ withProgress: async (options, task, onCancel) => {
 			assert.strictEqual(options.location, ProgressLocation.Notification);
-			assert.ok('cancellable' in options && options.cancellable);
+			assert.ok(hasKey(options, { cancellable: true }) && options.cancellable);
 			cancel = onCancel;
 			return task({ report: value => reports.push(value) });
 		} }));
@@ -176,10 +181,10 @@ suite('Noesis Explain UI', () => {
 	test('commands are in the palette; editor menu is workspace scoped', () => {
 		const palette = MenuRegistry.getMenuItems(MenuId.CommandPalette);
 		for (const id of Object.values(ExplainCommandIds)) {
-			assert.ok(palette.some(item => 'command' in item && item.command.id === id));
+			assert.ok(palette.some(item => isIMenuItem(item) && item.command.id === id));
 		}
-		const entry = MenuRegistry.getMenuItems(MenuId.EditorContext).find(item => 'command' in item && item.command.id === ExplainCommandIds.explainSelection);
-		assert.ok(entry && 'command' in entry);
+		const entry = MenuRegistry.getMenuItems(MenuId.EditorContext).find(item => isIMenuItem(item) && item.command.id === ExplainCommandIds.explainSelection);
+		assert.ok(isIMenuItem(entry));
 		assert.strictEqual(entry.group, 'navigation');
 		assert.strictEqual(entry.when?.serialize(), 'noesis.explain.inWorkspace');
 	});
@@ -250,6 +255,30 @@ suite('Noesis Explain UI', () => {
 		assert.strictEqual(explain.requests.length, 1);
 	});
 
+	test('focused editor outside workspace falls back to active workspace source', async () => {
+		const otherModel = store.add(createTextModel('SCM message', null, undefined, URI.file('/outside/input.txt')));
+		const focused = upcastPartial<ICodeEditor>({ getModel: () => otherModel, getSelection: () => new Selection(1, 1, 1, 4) });
+		services.stub(ICodeEditorService, upcastPartial<ICodeEditorService>({ getFocusedCodeEditor: () => focused }));
+		await run();
+		assert.strictEqual(explain.requests.length, 1);
+		assert.strictEqual(explain.requests[0].resource, resource);
+		assert.deepStrictEqual(explain.requests[0].selection, { startLine: 0, startColumn: 1, endLine: 0, endColumn: 4 });
+	});
+
+	test('unexpected explain errors are logged and show a generic notification', async () => {
+		const logged = spy(logService, 'error');
+		const failure = new Error('Unexpected provider failure');
+		explain.duringExplain = () => { throw failure; };
+		try {
+			await run();
+			assert.strictEqual(logged.callCount, 1);
+			assert.strictEqual(logged.firstCall.args[1], failure);
+			assert.strictEqual(notifications.entries.length, 1);
+			assert.strictEqual(notifications.entries[0].severity, Severity.Error);
+			assert.ok(!String(notifications.entries[0].message).includes(failure.message));
+		} finally { logged.restore(); }
+	});
+
 	const cases = [
 		[ExplainErrorCode.NoProvider, Severity.Warning, 'Open Settings'],
 		[ExplainErrorCode.ConsentDenied, Severity.Info, undefined],
@@ -295,10 +324,14 @@ suite('Noesis Explain UI', () => {
 	});
 
 	test('a rejected request after cancellation is also silent', async () => {
+		const logged = spy(logService, 'error');
 		explain.duringExplain = () => { cancel?.(); throw new Error('Request aborted'); };
-		await run();
-		assert.strictEqual(notifications.entries.length, 0);
-		assert.strictEqual(opened.length, 0);
+		try {
+			await run();
+			assert.strictEqual(notifications.entries.length, 0);
+			assert.strictEqual(opened.length, 0);
+			assert.strictEqual(logged.callCount, 0);
+		} finally { logged.restore(); }
 	});
 
 	test('dropped issues have details and correctness caveat', async () => {
@@ -363,8 +396,18 @@ suite('Noesis Explain UI', () => {
 		assert.ok(!JSON.stringify(notifications.entries).includes('secret-test-value'));
 	});
 
+	test('key input trims pasted whitespace and whitespace-only input clears it', async () => {
+		quick.question = '  secret-test-value\r\n';
+		await setKey();
+		assert.strictEqual(secrets.get(EXPLAIN_API_KEY_SECRET), 'secret-test-value');
+		quick.question = ' \t\r\n';
+		await setKey();
+		assert.strictEqual(secrets.has(EXPLAIN_API_KEY_SECRET), false);
+		assert.ok(!JSON.stringify(notifications.entries).includes('secret-test-value'));
+	});
+
 	test('secret storage exception never exposes the key', async () => {
-		const logs = [spy(console, 'log'), spy(console, 'info'), spy(console, 'warn'), spy(console, 'error'), spy(console, 'debug'), spy(console, 'trace')];
+		const logs = [spy(console, 'log'), spy(console, 'info'), spy(console, 'warn'), spy(console, 'error'), spy(console, 'debug'), spy(console, 'trace'), spy(logService, 'error')];
 		quick.question = 'secret-test-value';
 		services.stub(ISecretStorageService, upcastPartial<ISecretStorageService>({ set: async () => { throw new Error('secret-test-value'); } }));
 		try {
