@@ -77,8 +77,8 @@ suite('Noesis explain consent service', () => {
 		assert.strictEqual(prompt.message, 'Send code to api.example.com?');
 		assert.strictEqual(prompt.custom, undefined, 'a plain native dialog');
 		const detail = prompt.detail ?? '';
-		assert.ok(detail.includes('Endpoint: https://api.example.com'));
 		assert.strictEqual(detail, explainConsentDetail(summary()));
+		assert.ok(detail.includes('Endpoint: https://api.example.com'));
 		for (const fragment of ['model-a', 'F1 src/main.ts, lines 10–40, 1234 bytes', 'F2 src/util.ts, lines 1–80, 2000 bytes', 'Total: 3234 bytes, 1 redactions', 'best effort']) {
 			assert.ok(detail.includes(fragment), fragment);
 		}
