@@ -558,10 +558,21 @@ async function explain(workspace) {
 	await ui.press('Enter');
 	assert(await waitQuickInputClosed(), 'Quick open did not close');
 	await waitFor('order.mjs active', async () => (await probe()).activeTab === 'order.mjs');
+	// An active tab does not imply keyboard focus after quick open.
+	await command('workbench.action.focusActiveEditorGroup', /focus active editor group/i);
+	assert(await waitQuickInputClosed(), 'Focus editor command did not close');
+	await waitFor('keyboard focus inside the active editor', () => page.evaluate(() => {
+		const group = document.querySelector('.part.editor .editor-group-container.active');
+		return !!group && [...group.querySelectorAll('.monaco-editor')].some(editor => editor.contains(document.activeElement));
+	}));
 	// Real keyboard selection, no editor/model/service API calls.
 	await ui.press('Control+Home');
+	await waitFor('cursor at line 1, column 1 before navigation', async () =>
+		/\bLn\s+1,\s*Col\s+1\b/.test(await page.locator('#status\\.editor\\.selection').innerText()));
 	for (let i = 0; i < 5; i++) { await ui.press('ArrowDown'); }
 	await ui.press('Home');
+	await waitFor('cursor at line 6, column 1 before selection', async () =>
+		/\bLn\s+6,\s*Col\s+1\b/.test(await page.locator('#status\\.editor\\.selection').innerText()));
 	for (let i = 0; i < 6; i++) { await ui.press('Shift+ArrowDown'); }
 	await ui.press('Shift+End');
 	// Status bar confirms a nonempty selection; input prompt below confirms
