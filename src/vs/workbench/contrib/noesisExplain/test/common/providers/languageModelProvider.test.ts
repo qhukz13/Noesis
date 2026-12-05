@@ -91,7 +91,7 @@ suite('Noesis explain languageModel provider', () => {
 		await provider.prepare({}, CancellationToken.None);
 		const error = await rejection(provider.generate(PROMPT, CancellationToken.None, { modelId: 'acme/session' }));
 		assert.strictEqual(error.code, ExplainErrorCode.NoProvider);
-		assert.strictEqual(error.message, "The language model 'acme/session' cannot be used for explanations.");
+		assert.strictEqual(error.message, 'The language model \'acme/session\' cannot be used for explanations.');
 		assert.deepStrictEqual(acme.requests, []);
 	});
 

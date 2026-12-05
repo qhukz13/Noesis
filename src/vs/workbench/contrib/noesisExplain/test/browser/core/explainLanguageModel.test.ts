@@ -217,7 +217,7 @@ suite('Noesis explain through native language models', () => {
 		for (const req of [request(), request({ modelId: 'acme/session' })]) {
 			const { result } = await explain(req);
 			assert.ok(!result.ok);
-			assert.deepStrictEqual(result.error, { code: ExplainErrorCode.NoProvider, message: "The language model 'acme/session' cannot be used for explanations." });
+			assert.deepStrictEqual(result.error, { code: ExplainErrorCode.NoProvider, message: 'The language model \'acme/session\' cannot be used for explanations.' });
 		}
 		assert.deepStrictEqual(files.reads, []);
 		assert.deepStrictEqual(consent.summaries, []);
