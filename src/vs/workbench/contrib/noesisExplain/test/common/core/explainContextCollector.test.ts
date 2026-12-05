@@ -529,6 +529,33 @@ suite('Noesis explain context collector', () => {
 		assert.strictEqual(context.totalRedactions, 2);
 	});
 
+	test('a quoted secret assignment enclosing a PEM block: neither prefix, suffix nor body is disclosed', async () => {
+		const doc = [
+			'secret = "prefix-----BEGIN PRIVATE KEY-----BODYONE-----END PRIVATE KEY-----suffix";',
+			'const password = "pre-----BEGIN EC PRIVATE KEY-----',
+			'BODYTWO',
+			'-----END EC PRIVATE KEY-----post";',
+			'after();',
+		].join('\n');
+		const main = await write('main.ts', doc);
+		const context = await collect(main, 'standard', 2);
+		const f1 = context.files[0];
+		assert.strictEqual(f1.sourceText, doc);
+		assert.strictEqual(f1.contentHash, await computeWalkthroughContentHash(doc));
+		for (const secret of ['prefix', 'BODYONE', 'suffix', 'pre-', 'BODYTWO', 'post']) {
+			assert.ok(!f1.text.includes(secret), secret);
+		}
+		assert.deepStrictEqual(f1.text.split('\n'), [
+			'secret = "[REDACTED]";',
+			'const password = "[REDACTED]',
+			'[REDACTED]',
+			'[REDACTED]";',
+			'after();',
+		]);
+		assert.strictEqual(f1.redactions, 2);
+		assert.strictEqual(context.totalRedactions, 2);
+	});
+
 	test('cancellation while a stat is stalled rejects promptly', async () => {
 		const main = await write('src/main.ts', 'x');
 		const gate = new Gate();
