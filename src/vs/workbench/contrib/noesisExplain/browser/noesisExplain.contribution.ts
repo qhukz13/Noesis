@@ -6,6 +6,7 @@
 import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
 import { IExplainProviderRegistry } from '../common/explainProvider.js';
 import { ExplainProviderRegistry } from '../common/explainProviderRegistry.js';
+import './ui/explainUi.contribution.js';
 
 // "Explain with Noesis" (v0.2). This contract task registers only the
 // in-memory provider registry. IExplainService (V2-02), providers (V2-03) and
