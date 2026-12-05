@@ -17,7 +17,7 @@ import { IWorkspace, IWorkspaceContextService, toWorkspaceFolder } from '../../.
 import { ExplainErrorCode, ExplainSettings } from '../../../common/explain.js';
 import { ExplainProviderError, IExplainPrompt } from '../../../common/explainProvider.js';
 import { FixtureExplainProvider } from '../../../common/providers/fixtureProvider.js';
-import { EXPLAIN_MAX_RESPONSE_BYTES } from '../../../common/providers/openAICompatibleProvider.js';
+import { EXPLAIN_MAX_RESPONSE_BYTES } from '../../../common/providers/explainProviderLimits.js';
 
 const PROMPT: IExplainPrompt = { system: 'SYSTEM', user: 'USER', maxOutputTokens: 100 };
 

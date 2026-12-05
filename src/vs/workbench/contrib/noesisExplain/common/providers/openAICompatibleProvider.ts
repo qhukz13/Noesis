@@ -15,9 +15,7 @@ import { IRequestService } from '../../../../../platform/request/common/request.
 import { ISecretStorageService } from '../../../../../platform/secrets/common/secrets.js';
 import { EXPLAIN_API_KEY_SECRET, ExplainErrorCode, ExplainProviderIds, ExplainSettingDefaults, ExplainSettings } from '../explain.js';
 import { ExplainProviderError, IExplainEndpoint, IExplainModelProvider, IExplainPrompt, IExplainProviderResponse } from '../explainProvider.js';
-
-/** Hard limit of a provider response body, in bytes. */
-export const EXPLAIN_MAX_RESPONSE_BYTES = 1024 * 1024;
+import { EXPLAIN_MAX_RESPONSE_BYTES } from './explainProviderLimits.js';
 
 /** At most this many bytes of an error response body are read to summarise it. */
 const MAX_ERROR_BODY_BYTES = 64 * 1024;
@@ -25,12 +23,8 @@ const MAX_ERROR_BODY_BYTES = 64 * 1024;
 /** At most this many characters of a provider's error message are kept. */
 const MAX_ERROR_SUMMARY_LENGTH = 200;
 
-/**
- * Optional boolean setting: send `response_format: { type: 'json_object' }`.
- * Off by default because many local servers reject it. Not part of the
- * contract's registered settings.
- */
-export const OPENAI_COMPATIBLE_JSON_RESPONSE_FORMAT_SETTING = 'noesis.explain.openaiCompatible.jsonResponseFormat';
+/** A provider error message that quotes this many consecutive characters of the prompt is dropped. */
+const PROMPT_ECHO_WINDOW = 24;
 
 export interface IOpenAICompatibleProviderOptions {
 	/** Send `response_format: { type: 'json_object' }` (default: off). */
@@ -180,7 +174,7 @@ export class OpenAICompatibleProvider implements IExplainModelProvider {
 			temperature: 0,
 			stream: false,
 		};
-		if (this.options.jsonResponseFormat || this.configurationService.getValue<boolean>(OPENAI_COMPATIBLE_JSON_RESPONSE_FORMAT_SETTING) === true) {
+		if (this.options.jsonResponseFormat) {
 			body.response_format = { type: 'json_object' };
 		}
 
@@ -197,6 +191,8 @@ export class OpenAICompatibleProvider implements IExplainModelProvider {
 			headers,
 			data: JSON.stringify(body),
 			disableCache: true,
+			// A redirect would re-send the prompt (possibly to another host, bypassing consent) as a second request.
+			followRedirects: 0,
 			// The URL may carry credentials: let the request service log the host only.
 			logUrl: false,
 			callSite: 'noesisExplain.openaiCompatible',
@@ -216,7 +212,7 @@ export class OpenAICompatibleProvider implements IExplainModelProvider {
 			if (typeof status !== 'number' || status < 200 || status > 299) {
 				throw new ExplainProviderError(
 					ExplainErrorCode.HttpStatus,
-					await this.describeHttpFailure(status, context.stream, cts.token, apiKey),
+					await this.describeHttpFailure(status, context.stream, cts.token, prompt, apiKey),
 					status,
 				);
 			}
@@ -263,11 +259,11 @@ export class OpenAICompatibleProvider implements IExplainModelProvider {
 	}
 
 	/** A short message for a non-success status. Never contains the request or the API key. */
-	private async describeHttpFailure(status: number | undefined, stream: VSBufferReadableStream, token: CancellationToken, apiKey: string | undefined): Promise<string> {
+	private async describeHttpFailure(status: number | undefined, stream: VSBufferReadableStream, token: CancellationToken, prompt: IExplainPrompt, apiKey: string | undefined): Promise<string> {
 		const prefix = `The provider answered with HTTP status ${status}`;
 		let summary: string | undefined;
 		try {
-			summary = summariseErrorBody(await readBody(stream, MAX_ERROR_BODY_BYTES, token));
+			summary = summariseErrorBody(await readBody(stream, MAX_ERROR_BODY_BYTES, token), prompt, apiKey);
 		} catch (error) {
 			if (token.isCancellationRequested || isCancellationError(error)) {
 				throw error;
@@ -275,9 +271,6 @@ export class OpenAICompatibleProvider implements IExplainModelProvider {
 		}
 		if (!summary) {
 			return `${prefix}.`;
-		}
-		if (apiKey) {
-			summary = summary.split(apiKey).join('[redacted]');
 		}
 		return `${prefix}: ${summary}`;
 	}
@@ -288,8 +281,12 @@ function exceedsLimit(contentLength: string | string[] | undefined, limit: numbe
 	return value !== undefined && Number(value) > limit;
 }
 
-/** `error.message` of a JSON error body if there is one, else nothing. Stripped of control characters and truncated. */
-function summariseErrorBody(text: string): string | undefined {
+/**
+ * `error.message` of a JSON error body if there is one, else nothing. Stripped
+ * of control characters, the API key redacted (before truncating, so a key cannot
+ * be cut in half), dropped if it quotes the prompt, and truncated.
+ */
+function summariseErrorBody(text: string, prompt: IExplainPrompt, apiKey: string | undefined): string | undefined {
 	let message: unknown;
 	try {
 		const parsed: unknown = JSON.parse(text);
@@ -307,10 +304,28 @@ function summariseErrorBody(text: string): string | undefined {
 		cleaned += code < 0x20 || code === 0x7f ? ' ' : char;
 	}
 	cleaned = cleaned.trim();
-	if (!cleaned) {
+	if (apiKey) {
+		cleaned = cleaned.split(apiKey).join('[redacted]');
+	}
+	if (!cleaned || quotesPrompt(cleaned, prompt)) {
 		return undefined;
 	}
 	return cleaned.length > MAX_ERROR_SUMMARY_LENGTH ? `${cleaned.slice(0, MAX_ERROR_SUMMARY_LENGTH)}…` : cleaned;
+}
+
+/** True if `message` contains {@link PROMPT_ECHO_WINDOW} or more consecutive characters of the system or user prompt. */
+function quotesPrompt(message: string, prompt: IExplainPrompt): boolean {
+	// Only the part that could be kept is checked; a window step of a third of the window finds any quote of at least 1.33 windows.
+	const head = message.slice(0, MAX_ERROR_SUMMARY_LENGTH * 5);
+	for (const source of [prompt.system, prompt.user]) {
+		for (let start = 0; start + PROMPT_ECHO_WINDOW <= source.length; start += PROMPT_ECHO_WINDOW / 3) {
+			const window = source.slice(start, start + PROMPT_ECHO_WINDOW);
+			if (window.trim() && head.includes(window)) {
+				return true;
+			}
+		}
+	}
+	return false;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

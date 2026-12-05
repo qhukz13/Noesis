@@ -13,7 +13,7 @@ import { FileOperationError, FileOperationResult, IFileService } from '../../../
 import { IWorkspaceContextService } from '../../../../../platform/workspace/common/workspace.js';
 import { ExplainErrorCode, ExplainProviderIds, ExplainSettings } from '../explain.js';
 import { ExplainProviderError, IExplainEndpoint, IExplainModelProvider, IExplainPrompt, IExplainProviderResponse } from '../explainProvider.js';
-import { EXPLAIN_MAX_RESPONSE_BYTES } from './openAICompatibleProvider.js';
+import { EXPLAIN_MAX_RESPONSE_BYTES } from './explainProviderLimits.js';
 
 /**
  * Deterministic provider for e2e runs and demos: returns the content of the

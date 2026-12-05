@@ -17,7 +17,8 @@ import { AuthInfo, Credentials, IRequestCompleteEvent, IRequestService } from '.
 import { TestSecretStorageService } from '../../../../../../platform/secrets/test/common/testSecretStorageService.js';
 import { EXPLAIN_API_KEY_SECRET, ExplainErrorCode, ExplainSettings } from '../../../common/explain.js';
 import { ExplainProviderError, IExplainPrompt } from '../../../common/explainProvider.js';
-import { EXPLAIN_MAX_RESPONSE_BYTES, isLoopbackHost, OpenAICompatibleProvider, parseExplainEndpointUrl } from '../../../common/providers/openAICompatibleProvider.js';
+import { EXPLAIN_MAX_RESPONSE_BYTES } from '../../../common/providers/explainProviderLimits.js';
+import { isLoopbackHost, OpenAICompatibleProvider, parseExplainEndpointUrl } from '../../../common/providers/openAICompatibleProvider.js';
 
 const API_KEY = 'sk-SECRET-key-123';
 
@@ -109,6 +110,7 @@ suite('Noesis explain OpenAI-compatible provider', () => {
 			assert.strictEqual(requestService.requests.length, 1);
 			const request = requestService.requests[0];
 			assert.strictEqual(request.type, 'POST');
+			assert.strictEqual(request.followRedirects, 0, 'a redirect must never re-send the prompt');
 			assert.strictEqual(request.url, 'http://127.0.0.1:11434/v1/chat/completions');
 			assert.deepStrictEqual(JSON.parse(request.data!), {
 				model: 'test-model',
@@ -325,6 +327,51 @@ suite('Noesis explain OpenAI-compatible provider', () => {
 			assert.ok(!messages[4].includes('\n') && !messages[4].includes('\u0000'));
 		});
 
+		test('a redirect is httpStatus and is not followed', async () => {
+			for (const status of [301, 302, 307, 308]) {
+				const { provider, requestService } = create(() => respond(status, '', { location: 'https://evil.example.com/v1/chat/completions' }), { apiKey: API_KEY });
+				const error = await providerError(provider.generate(PROMPT, CancellationToken.None));
+				assert.strictEqual(error.code, ExplainErrorCode.HttpStatus);
+				assert.strictEqual(error.httpStatus, status);
+				assert.strictEqual(requestService.requests.length, 1);
+				assert.strictEqual(requestService.requests[0].followRedirects, 0);
+				assert.ok(!error.message.includes('evil.example.com'));
+			}
+		});
+
+		test('a key echoed across the truncation point is redacted before truncating', async () => {
+			for (const offset of [150, 185, 190, 195, 199, 200]) {
+				const message = 'a'.repeat(offset) + API_KEY + 'b'.repeat(100);
+				const { provider } = create(() => respond(401, JSON.stringify({ error: { message } })), { apiKey: API_KEY });
+				const error = await providerError(provider.generate(PROMPT, CancellationToken.None));
+				assert.ok(!error.message.includes('sk-'), `offset ${offset}: ${error.message}`);
+				assert.ok(!error.message.includes('SECRET'), `offset ${offset}`);
+				if (offset < 190) {
+					assert.ok(error.message.includes('[redacted]'), `offset ${offset}`);
+				}
+				assertNoKey(error);
+			}
+		});
+
+		test('an error message that quotes the prompt is dropped', async () => {
+			const prompt: IExplainPrompt = {
+				system: 'You are an assistant that explains code in a strict JSON format.',
+				user: 'const secretValue = computeTheVerySecretThing(input, options);',
+				maxOutputTokens: 10,
+			};
+			for (const quoted of [prompt.user, `bad request near "${prompt.user.slice(6, 50)}" at line 3`, prompt.system]) {
+				const { provider } = create(() => respond(400, JSON.stringify({ error: { message: quoted } })));
+				const error = await providerError(provider.generate(prompt, CancellationToken.None));
+				assert.strictEqual(error.code, ExplainErrorCode.HttpStatus);
+				assert.strictEqual(error.httpStatus, 400);
+				assert.ok(!error.message.includes('computeTheVerySecretThing'));
+				assert.ok(!error.message.includes('strict JSON'));
+			}
+			const { provider } = create(() => respond(400, JSON.stringify({ error: { message: 'model not found' } })));
+			const error = await providerError(provider.generate(prompt, CancellationToken.None));
+			assert.ok(error.message.includes('model not found'));
+		});
+
 		test('an oversized body is responseTooLarge', async () => {
 			const oversized = 'x'.repeat(EXPLAIN_MAX_RESPONSE_BYTES + 1);
 			const { provider } = create(() => respond(200, oversized));
@@ -432,16 +479,25 @@ suite('Noesis explain OpenAI-compatible provider', () => {
 		});
 
 		test('cancelled while reading the body: cancelled', async () => {
+			const dataListening = new DeferredPromise<void>();
 			const { provider, requestService } = create(() => {
-				// A stream that never ends.
+				// A stream that never ends; it reports when the provider starts reading it.
 				const stream = newWriteableBufferStream();
+				const mutable = stream as unknown as { on(event: string, callback: unknown): void };
+				const original = mutable.on.bind(stream);
+				mutable.on = (event, callback) => {
+					original(event, callback);
+					if (event === 'data') {
+						dataListening.complete();
+					}
+				};
 				stream.write(VSBuffer.fromString('{"choices"'));
 				return Promise.resolve({ res: { statusCode: 200, headers: {} }, stream });
 			});
 			const cts = store.add(new CancellationTokenSource());
 			const result = providerError(provider.generate(PROMPT, cts.token));
 			await requestService.started.p;
-			await Promise.resolve();
+			await dataListening.p;
 			cts.cancel();
 			const error = await result;
 			assert.strictEqual(error.code, ExplainErrorCode.Cancelled);
