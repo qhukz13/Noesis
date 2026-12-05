@@ -1,19 +1,108 @@
 # Explain with Noesis (`noesisExplain`)
 
-v0.2 "AI-powered Walkthrough": turn a selection and a question into a source-linked walkthrough. This module holds the contract (V2-01). The parallel tasks build against it: V2-02 adds the context collector, compiler and `IExplainService`, V2-03 adds the providers, and V2-04 adds the commands and UI.
+v0.2 "Explain with Noesis": turn a selection and a question into a source-linked walkthrough.
+
+## Status: wired
+
+The whole pipeline is wired. `browser/noesisExplain.contribution.ts` registers the provider registry, `IExplainService` and `IExplainConsentService` (all `InstantiationType.Delayed`). It also imports the two contributions that do the rest: `common/providers/explainProviders.contribution.ts` registers the `openaiCompatible` and `fixture` providers (`WorkbenchPhase.BlockRestore`), and `browser/ui/explainUi.contribution.ts` registers the commands and the editor context menu entry.
+
+**No provider is configured by default.** `noesis.explain.provider` defaults to `none`. With `none` the service fails with `noProvider` before it reads anything. Noesis ships no credentials, API keys or default endpoints.
 
 | File | Contents |
 | --- | --- |
-| `common/explain.ts` | Depths and budgets, request, progress, result, error and issue codes, setting keys, command ids, secret and consent keys |
+| `common/explain.ts` | Depths and budgets, request, progress, result, error and issue codes, setting keys and defaults, command ids, secret and consent keys |
 | `common/explainContext.ts` | `IExplainContext`: the disclosed file windows (`F1`, `F2`, …) |
+| `common/explainContextCollector.ts` | Bounded, read-only collection of the context: exclusions, windows, budgets, redaction, content hash |
+| `common/explainRedaction.ts` | Best-effort secret redaction (see [Known limitations of redaction](#known-limitations-of-best-effort-redaction)) |
+| `common/explainPrompt.ts` | Builds the system and user prompt from the request and the context |
 | `common/explainDraftPlan.ts` | Draft plan schema (the only thing a model may return) and the strict, pure `parseExplainDraftPlan` |
+| `common/explainPlanCompiler.ts` | Draft + the same context → validated walkthrough plan JSON |
+| `common/explainConsent.ts` | `IExplainConsentService` and the remembered-consent entries |
 | `common/explainProvider.ts` | `IExplainModelProvider` (text in, text out), `IExplainPrompt`, `ExplainProviderError`, `IExplainProviderRegistry` |
-| `common/explainService.ts` | `IExplainService` (interface only) |
-| `browser/noesisExplain.contribution.ts` | The provider registry singleton |
-
-**Deferred: settings schema registration.** The setting keys, defaults and bounds are defined in `ExplainSettings` and `ExplainSettingDefaults`, but they are not yet registered with the configuration registry, so they don't appear in the Settings UI. Registering them needs localized descriptions, which means adding a `vs/workbench/contrib/noesisExplain` entry to `build/lib/i18n.resources.json`. That build file is outside V2-01's scope. Until the schema is registered, the consuming code must apply the documented defaults and bounds when it reads the values. When the schema is registered, every setting must use `ConfigurationScope.APPLICATION`.
+| `common/explainProviderRegistry.ts` | The provider registry |
+| `common/explainService.ts` | `IExplainService` (interface) |
+| `common/providers/openAICompatibleProvider.ts` | `openaiCompatible`: Chat Completions over `IRequestService` |
+| `common/providers/fixtureProvider.ts` | `fixture`: returns a file's content verbatim, no network |
+| `common/providers/explainProviderLimits.ts` | `EXPLAIN_MAX_RESPONSE_BYTES` (1 MiB) |
+| `common/providers/explainProviders.contribution.ts` | Registers both providers |
+| `browser/explainServiceImpl.ts` | `ExplainService`: collect → consent → generate → parse → compile |
+| `browser/explainConsentService.ts` | Consent dialog and remembered consent in profile storage |
+| `browser/ui/explainUi.contribution.ts` | Commands, editor context menu entry, progress and error notifications |
+| `browser/noesisExplain.contribution.ts` | Service registrations and the two contribution imports |
 
 `IWalkthroughService.openPlanFromText` (in `noesisWalkthrough`) opens the compiled plan in memory. It uses the same validator, limits and load generation as `openPlan`.
+
+### Commands
+
+| Command id | Title (category Noesis) | Notes |
+| --- | --- | --- |
+| `noesis.explain.explainSelection` | Explain with Noesis | Command Palette, and the editor context menu when the editor's file is in a workspace folder. Asks for an optional question (at most 2000 characters) and a depth (Overview, Standard, Deep), shows cancellable progress and opens the result as a walkthrough preview. |
+| `noesis.explain.setApiKey` | Set API Key for Explain Provider | Password input. An empty value deletes the stored key. |
+| `noesis.explain.revokeConsent` | Revoke Remote Disclosure Consent | Forgets every remembered consent. |
+
+Only one explanation runs at a time. Starting another while one runs asks whether to keep or replace the running one; replacing cancels it.
+
+## Settings
+
+Every key, default and bound comes from `ExplainSettings` and `ExplainSettingDefaults` in `common/explain.ts`; the clamping is done by the code that reads the value.
+
+| Key | Default | Bounds and behaviour |
+| --- | --- | --- |
+| `noesis.explain.provider` | `none` | `none`, `openaiCompatible` or `fixture`. A non-string value counts as `none`. An unknown id gives `noProvider`. |
+| `noesis.explain.openaiCompatible.baseUrl` | none (empty) | Required for `openaiCompatible`. `http` or `https` only. Trailing `/` are removed; the request goes to `<baseUrl>/chat/completions`. An unparsable or ambiguous URL (whitespace, control characters, backslashes, a percent-encoded authority, a malformed port) gives `noProvider`. |
+| `noesis.explain.openaiCompatible.model` | none (empty) | Required for `openaiCompatible`; sent as `model`. |
+| `noesis.explain.fixture.responseFile` | none (empty) | Required for `fixture`. Absolute, or relative to the first workspace folder. |
+| `noesis.explain.maxContextBytes` | 65536 (64 KiB) | Floored and clamped to 4096 (4 KiB) … 262144 (256 KiB). A non-number uses the default. It only lowers a depth's budget: the effective total is `min(depth budget, setting)`. |
+| `noesis.explain.requestTimeoutMs` | 60000 (60 s) | Floored and clamped to 1000 … 600000 (10 min). A non-number uses the default. Exceeding it gives `timeout`. |
+
+Depth budgets (`ExplainDepthBudgets`, UTF-8 bytes of disclosed text):
+
+| Depth | Max steps | Max context | Max files | Max per file | Max output tokens |
+| --- | --- | --- | --- | --- | --- |
+| `overview` | 3 | 32 KiB | 4 | 16 KiB | 2048 |
+| `standard` (default) | 5 | 64 KiB | 8 | 24 KiB | 4096 |
+| `deep` | 8 | 128 KiB | 16 | 32 KiB | 8192 |
+
+With the default `maxContextBytes` of 64 KiB, `deep` is capped at 64 KiB of context; raise the setting to use its full 128 KiB.
+
+**The API key is not a setting.** It is stored only in `ISecretStorageService` under the key `noesis.explain.openaiCompatible.apiKey` (`EXPLAIN_API_KEY_SECRET`) and set or cleared with `noesis.explain.setApiKey`.
+
+**Deferred: settings schema registration.** The keys are not registered with the configuration registry yet, so they don't appear in the Settings UI, have no schema validation, and must be edited in `settings.json` by hand. Registering them needs localized descriptions, which means adding a `vs/workbench/contrib/noesisExplain` entry to `build/lib/i18n.resources.json`; when that is done every key must use `ConfigurationScope.APPLICATION`. **Until then the application scope is not enforced:** the configuration service reads unregistered keys from every settings level, so a trusted workspace's `.vscode/settings.json` can set them (in Restricted Mode unregistered workspace settings are ignored). A workspace could therefore choose the provider and endpoint. Remote endpoints still need consent, and the consent dialog names the host: check it.
+
+## Provider setup
+
+### `fixture`
+
+For demos and e2e runs. It returns the content of `noesis.explain.fixture.responseFile` verbatim and ignores the prompt. It makes **no network calls**, is always local (no consent) and has no endpoint.
+
+```jsonc
+"noesis.explain.provider": "fixture",
+"noesis.explain.fixture.responseFile": "fixtures/explain-response.json" // absolute, or relative to the first workspace folder
+```
+
+- The file is read with a 1 MiB limit (`EXPLAIN_MAX_RESPONSE_BYTES`); a larger file gives `responseTooLarge`.
+- An empty setting, a missing or unreadable file, or a relative path with no workspace folder open gives `noProvider`.
+- The content must still be a valid draft plan: it goes through the same parser and compiler as model output.
+
+### `openaiCompatible`
+
+Any server that implements the OpenAI Chat Completions API (for example a local model server or a hosted service).
+
+```jsonc
+"noesis.explain.provider": "openaiCompatible",
+"noesis.explain.openaiCompatible.baseUrl": "http://127.0.0.1:11434/v1",
+"noesis.explain.openaiCompatible.model": "<model name>"
+```
+
+Then, if the server needs a key, run **Noesis: Set API Key for Explain Provider**. Without a key the request is sent without an `Authorization` header.
+
+- **Request:** `POST <baseUrl>/chat/completions` through `IRequestService` with `model`, a system and a user message, `max_tokens` from the depth budget, `temperature: 0` and `stream: false`. The answer is `choices[0].message.content`. `response_format` is not sent.
+- **Local or remote:** the host is taken after the last `@` of the authority (as URL parsers do). `localhost`, `127.0.0.0/8` and `::1` (`[::1]`) are loopback and count as **local: no consent**. Every other host, including LAN addresses and look-alikes such as `127.0.0.1.example.com`, is **remote and needs consent** before anything is sent.
+- **http and the API key:** `http` to a remote host is allowed (e.g. a LAN server), but the key is sent as `Authorization: Bearer …` **only over `https` or to a loopback host**. Over cleartext `http` to a remote host the request is sent without the key.
+- **No redirects:** `followRedirects: 0`. A 3xx (or an opaque redirect reported as status 0) is an `httpStatus` failure, so the prompt is never re-sent to another host.
+- **Exactly one request per explanation, no retries.** If the provider setting or endpoint changes while the consent dialog is open, nothing is sent and consent is evaluated again for the new endpoint (at most three times, then `consentDenied`); only one request is ever made.
+- **Limits:** a response body over 1 MiB (checked against `Content-Length` and while reading) gives `responseTooLarge`. The timeout is `noesis.explain.requestTimeoutMs`.
+- **Errors:** a non-2xx status gives `httpStatus`. At most 64 KiB of the error body is read; its `error.message` is kept only if it does not quote the prompt, with control characters removed, the API key replaced by `[redacted]`, and cut to 200 characters. Transport errors give `network` with at most a short error code, never the URL. The request service logs the host only (`logUrl: false`).
 
 ## Pipeline
 
@@ -28,33 +117,81 @@ selection + question
   → play                 unchanged v0.1 walkthrough path (anchors re-verified per step)
 ```
 
+The collector discloses `F1`, the selection (or cursor line) plus 15, 30 or 60 surrounding lines by depth, and `F2…`, the heads (at most 80, 150 or 300 lines) of files named by relative imports **inside the disclosed F1 window** (JS/TS `import … from './x'`, `import('./x')`, `require('./x')`, Python `from .x import`), resolved lexically below the workspace folder. An open, possibly unsaved, editor buffer is preferred over the file on disk.
+
 ## Trust boundary
 
 **Model output is untrusted data.** It is never executed, interpreted as instructions or used to choose files, commands or URIs. Text in it that looks like instructions (prompt injection) is shown as text and nothing else.
 
 The draft can only name a context file id (`F1`) and 1-based inclusive line numbers, as shown in the line-numbered context, plus titles and claim text. It has **no fields** for hashes, ranges, step ids, URIs, paths, workspace roots, commands or the `next` chain. Unknown properties are rejected. The parser checks types, lengths, counts, positive integer lines, `startLine <= endLine` and the total input size. Its only leniency is surrounding whitespace and one enclosing markdown code fence.
 
-**Trusted code (the V2-02 compiler)** produces everything else:
+**Trusted code (the compiler)** produces everything else:
 
 - It maps each file id and its lines to the **same snapshot that was sent** (`IExplainContext.files`). It never re-reads the file. A file id that is not in the context is `unknownFile`. Lines outside the disclosed window are `lineOutOfRange`.
 - It checks each `quote` against the disclosed text of the cited lines and drops claims that do not match (`quoteMismatch`).
-- It computes the walkthrough `contentHash` (SHA-256, taken at collection from the document version that the window came from) and the zero-based UTF-16 ranges from the unredacted window.
+- It computes the walkthrough `contentHash` (SHA-256, taken at collection from the snapshot the window came from) and the zero-based UTF-16 ranges from the unredacted window.
 - It assigns step ids and the `next` chain in draft order, uses root `"."` for the request's workspace folder and keeps at most the depth's `maxSteps` (`tooManySteps`).
 - It drops invalid items and reports them as `IExplainIssue`s. If no step survives, the result is `noValidSteps`.
 - It runs `validateWalkthroughPlan` on the result. `openPlanFromText` validates the plan again. Each step's anchors are re-verified against the live document at playback, so an edit after the explanation makes the step stale instead of showing a wrong range.
 
-A verified location shows where a claim points. It does not prove the claim is correct. `inference` claims stay labelled as inferences.
+A verified location shows where a claim points. It does not prove the claim is correct. `inference` claims stay labelled as inferences, and the UI says that source matching does not verify the explanation.
 
 ## Disclosure and consent
 
-- Only the `IExplainContext` is sent: bounded by the depth budget and by `noesis.explain.maxContextBytes`, with sensitive files excluded and secrets redacted. The disclosure summary (files, line windows, bytes, redactions and exclusions, with no content) is shown for consent and in the result.
-- A provider is **remote** unless its endpoint host is loopback (`localhost`, `127.0.0.0/8`, `::1`). Before anything is sent to a remote provider, the user must give explicit consent for that endpoint (host and model). The consent is recorded under `noesis.explain.remoteConsent`. If the endpoint changes, consent is needed again. `noesis.explain.revokeConsent` clears it. Declining it gives `consentDenied`, and nothing is sent.
-- The default provider is `none`, which sends nothing. All `noesis.explain.*` settings must be **application scoped**, so a workspace cannot choose where its own source is sent.
+- Only the `IExplainContext` is sent: bounded by the depth budget and by `noesis.explain.maxContextBytes`, with excluded files left out and secrets redacted (best effort). The disclosure summary (files, line windows, bytes, redaction count and exclusions, with no content) is shown in the consent dialog and returned with the result.
+- **Excluded without reading their content:** paths matched by `files.exclude` (including `when` sibling clauses and excluded ancestor folders); any `.git` or `node_modules` segment; file names starting with `.env` or `id_`, ending in `.pem` or `.key`, or containing `secret` or `credential`; symbolic links; paths outside the workspace folder; files over 2 MiB. Binary files (a NUL byte, or invalid UTF-8 in a file read from disk) are excluded after reading. If the selected file itself is excluded the result is `contextEmpty`.
+- A provider is **remote** unless its endpoint host is loopback (`localhost`, `127.0.0.0/8`, `::1`); `fixture` is always local. Before anything is sent to a remote provider the user must confirm a dialog ("Send code to <host>?") that lists the model, the files with line ranges and bytes, the totals, and a note that redaction is best effort. The choices are **Send once**, **Always for this workspace** and **Cancel**. Cancelling gives `consentDenied`, and nothing is sent.
+- **Always for this workspace** remembers the consent for one workspace folder, one endpoint host and one model, in profile storage for this machine only (`noesis.explain.remoteConsent`, `StorageScope.PROFILE`, `StorageTarget.MACHINE`; never per workspace, never synced). A change of any of the three asks again. `noesis.explain.revokeConsent` forgets every remembered consent.
+- The provider and endpoint are read again after collection and checked again synchronously right before the request, so consent always applies to the endpoint that is actually used.
 
 ## Secrets
 
-The API key lives **only** in `ISecretStorageService`, under `noesis.explain.openaiCompatible.apiKey`, and is set with `noesis.explain.setApiKey`. It is never stored in settings, plans, logs, issues or error messages.
+The API key lives **only** in `ISecretStorageService`, under `noesis.explain.openaiCompatible.apiKey`, and is set with `noesis.explain.setApiKey`. It is never stored in settings. It is not written to plans or logs, and it is replaced by `[redacted]` in a provider's error message before that message is shown.
+
+## Known limitations of best-effort redaction
+
+`common/explainRedaction.ts` runs on every disclosed file after the name-based exclusions. It is a heuristic, **not** a guarantee. **Treat the consent dialog as the real control**: read which files and lines are about to be sent before you send them to a remote provider. Redaction preserves the line count; each redacted range becomes `[REDACTED]`.
+
+**Covered:**
+
+- **Private-key PEM blocks:** `-----BEGIN … PRIVATE KEY-----` … `-----END … PRIVATE KEY-----` (including `RSA`, `EC`, `OPENSSH`, `ENCRYPTED` and `PGP PRIVATE KEY BLOCK`). Multiline blocks are hidden line by line up to the END marker; several blocks on one line (e.g. in a string with `\n` escapes) are each redacted. A BEGIN marker without an END hides everything to the end of the file.
+- **Token prefixes** (on a word boundary):
+  - `sk-` + at least 20 characters (OpenAI-style, including `sk-proj-` and `sk-ant-`);
+  - GitHub `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_` + at least 20, and `github_pat_` + at least 20;
+  - AWS access key ids `AKIA` / `ASIA` + 16 upper-case letters or digits;
+  - Slack `xoxa-`, `xoxb-`, `xoxp-`, `xoxo-`, `xoxs-`, `xoxr-` + at least 10;
+  - Google API keys `AIza` + 35.
+- **Secret-named assignments:** a name containing `password`, `passwd`, `secret`, `token` or `api_key` / `api-key` / `apikey` (case-insensitive, with any prefix or suffix such as `DB_PASSWORD` or `tokenValue`, and an optionally quoted key as in JSON), followed by `=`, `:` or `:=` (an optional type annotation such as `secret: string = …` is skipped), followed directly by a **quoted string**. The whole value is replaced, whatever it contains. Quotes may be `"`, `'`, `` ` `` (template strings) or triple `"""` / `'''`; escaped quotes and other quote kinds inside the value belong to it.
+- **Multiline secret strings:** a secret-named value whose string is not closed on its line is hidden to the end of that line, on every following line, and up to the closing delimiter of the same kind.
+- **Fail-closed open-string rule:** a string that is still open at the end of a line becomes secret if it is secret-named or contains a BEGIN marker (also when the marker appears on a later line of a string opened by a non-secret line). If the closing delimiter never comes, everything to the end of the file is hidden.
+
+**Not covered (examples, not an exhaustive list):**
+
+- Secrets without a recognised name or prefix: bare values, `const k = "…"`, secrets in comments, URLs with embedded credentials (`https://user:pass@host`), connection strings, JWTs, AWS secret access keys, and most other providers' formats (e.g. Stripe's `sk_live_…`, which uses an underscore, and Azure keys).
+- Other secret names: `auth`, `credential`, `private_key`, `access_key`, `pwd`, `bearer` and so on, unless the name also contains one of the keywords above.
+- Unquoted values: `.properties`, YAML `password: hunter2`, shell `PASSWORD=hunter2`, INI and similar.
+- Values that do not start with a quote right after the operator: Python `f"…"`, `r"…"`, `b"…"`, function calls, concatenations (`"ab" + "cd"`) or values split across variables.
+- Encodings: base64, hex, URL-encoding, escapes or any other transformation of a secret.
+- Assignments whose whitespace around the operator or type annotation exceeds 64 characters, and private-key markers that are not exactly in the `-----BEGIN … PRIVATE KEY-----` form.
+- Sensitive files whose names are not in the exclusion list (e.g. `.npmrc`, `.netrc`, `*.p12`, `*.pfx`, kubeconfig) unless `files.exclude` covers them.
+
+The redaction count in the disclosure summary shows how many ranges were hidden, not whether any secret was missed.
 
 ## Read-only
 
-The explanation path reads documents and workspace files and nothing else. It runs no shell commands and no git. It writes no files and performs no edits. It executes no editor commands or tools. Providers receive text and return text, with no tools. The compiled plan is opened in memory with `openPlanFromText`; it is not written to disk.
+The explanation path reads documents and workspace files and nothing else. It runs no shell commands and no git. It writes no files and performs no edits. It executes no editor commands or tools. Providers receive text and return text, with no tools. The compiled plan is opened in memory with `openPlanFromText`; it is not written to disk. Remembered consent and the API key are written only by the user's explicit choice in the consent dialog or the Set API Key command.
+
+## Testing
+
+| Location | Runner | Covers |
+| --- | --- | --- |
+| `test/common/**` | Node unit tests (also run in Electron) | Draft parser, provider registry, providers (`test/common/providers/`), collector, compiler, prompt and redaction (`test/common/core/`) |
+| `test/browser/**` | Electron renderer tests | Service and consent service (`test/browser/core/`), UI (`test/browser/ui/`) |
+
+The orchestration helper runs the checks used for this module:
+
+```bash
+scripts/noesis-check.sh typecheck lint transpile unit unit-browser
+```
+
+Without the helper, the runners from [TESTING](../../../../../docs/noesis/development/TESTING.md) apply with a `noesisExplain` glob, e.g. `--runGlob '**/noesisExplain/test/{common,node}/**/*.test.js'` for Node and `--runGlob '**/noesisExplain/test/browser/**/*.test.js'` for `./scripts/test.sh`.
