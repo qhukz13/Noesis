@@ -22,7 +22,9 @@
  *   binaries, symbolic links, paths outside the workspace folder and files
  *   over 2 MiB. No content of an excluded file is read.
  * - An open text model (including a dirty buffer) is preferred over the file
- *   on disk. Each file is read exactly once; its window, redaction and
+ *   on disk; an open model whose file does not exist (an orphaned buffer) is
+ *   used too, after the same path checks on the existing ancestor folders.
+ *   Each file is read exactly once; its window, redaction and
  *   content hash all come from that one snapshot. The hash uses the
  *   walkthrough helper, so the compiled plan's anchors verify at playback.
  *
@@ -41,13 +43,18 @@ import { EndOfLinePreference } from '../../../../editor/common/model.js';
 import { IModelService } from '../../../../editor/common/services/model.js';
 import { IResolvedTextEditorModel, ITextModelService } from '../../../../editor/common/services/resolverService.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
-import { IFileService } from '../../../../platform/files/common/files.js';
+import { FileOperationResult, FileSystemProviderErrorCode, IFileService, toFileOperationResult, toFileSystemProviderErrorCode } from '../../../../platform/files/common/files.js';
 import { computeWalkthroughContentHash, normalizeWalkthroughText } from '../../noesisWalkthrough/common/walkthroughAnchor.js';
 import { WalkthroughPlanLimits } from '../../noesisWalkthrough/common/walkthroughPlan.js';
 import { getForbiddenPathReason, utf8ByteLength } from '../../noesisWalkthrough/common/walkthroughPlanValidator.js';
 import { ExplainDepth, ExplainDepthBudgets, ExplainSettingDefaults, ExplainSettings, IExplainDepthBudget, IExplainRequest } from './explain.js';
 import { ExplainExclusionReason, explainContextFileId, IExplainContext, IExplainContextExclusion, IExplainContextFile } from './explainContext.js';
 import { countExplainRedactions, IExplainRedaction, redactExplainText } from './explainRedaction.js';
+
+/** Whether a stat failed because the resource does not exist. */
+function isFileNotFound(error: unknown): boolean {
+	return error instanceof Error && (toFileSystemProviderErrorCode(error) === FileSystemProviderErrorCode.FileNotFound || toFileOperationResult(error) === FileOperationResult.FILE_NOT_FOUND);
+}
 
 /** Lines of context above and below the selection in F1, per depth. */
 export const EXPLAIN_SEED_CONTEXT_LINES: Readonly<Record<ExplainDepth, number>> = Object.freeze({ overview: 15, standard: 30, deep: 60 });
@@ -352,7 +359,10 @@ export class ExplainContextCollector {
 		return result();
 	}
 
-	/** Returns the first candidate that exists, or undefined. Only stats. */
+	/**
+	 * Returns the first candidate that exists, as a file or as an open model
+	 * without a file (an orphaned buffer), or undefined. Only stats.
+	 */
 	private async _firstExisting(candidates: readonly URI[], token: CancellationToken): Promise<URI | undefined> {
 		for (const candidate of candidates) {
 			let exists = false;
@@ -362,7 +372,7 @@ export class ExplainContextCollector {
 				if (e instanceof CancellationError) {
 					throw e;
 				}
-				exists = false;
+				exists = isFileNotFound(e) && !!this._modelService.getModel(candidate);
 			}
 			throwIfCancelled(token);
 			if (exists) {
@@ -389,14 +399,26 @@ export class ExplainContextCollector {
 			return ExplainExclusionReason.Sensitive;
 		}
 
-		// No symbolic link may be traversed below the workspace folder.
+		// No symbolic link may be traversed below the workspace folder. A path
+		// that stops existing at some segment is acceptable only for an open
+		// model (an orphaned buffer): there is nothing below it to traverse.
 		let current = root;
 		let isFile = false;
+		let orphaned = false;
 		let size = 0;
 		try {
 			for (const segment of relativePath.split('/')) {
 				current = joinPath(current, segment);
-				const stat = await raceExplainCancellation(this._fileService.stat(current), token);
+				let stat: Awaited<ReturnType<IFileService['stat']>>;
+				try {
+					stat = await raceExplainCancellation(this._fileService.stat(current), token);
+				} catch (e) {
+					if (!(e instanceof CancellationError) && isFileNotFound(e) && this._modelService.getModel(resource)) {
+						orphaned = true;
+						break;
+					}
+					throw e;
+				}
 				if (stat.isSymbolicLink) {
 					return ExplainExclusionReason.Unavailable;
 				}
@@ -409,7 +431,7 @@ export class ExplainContextCollector {
 			}
 			return ExplainExclusionReason.Unavailable;
 		}
-		if (!isFile) {
+		if (!isFile && !orphaned) {
 			return ExplainExclusionReason.Unavailable;
 		}
 

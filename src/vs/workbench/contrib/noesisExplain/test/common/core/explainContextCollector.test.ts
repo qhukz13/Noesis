@@ -183,6 +183,46 @@ suite('Noesis explain context collector', () => {
 		assert.deepStrictEqual(files.reads, [], 'open documents are not read from disk');
 	});
 
+	test('an orphaned dirty seed (open model, no file on disk) is collected from the model; path checks still apply', async () => {
+		const unsaved = URI.joinPath(ROOT, 'src/new/unsaved.ts');
+		const text = 'export const unsaved = 1;\nconst password = "s3cr3t";';
+		open(unsaved, text);
+		const context = await collect(unsaved);
+		assert.deepStrictEqual(context.files.map(f => f.relativePath), ['src/new/unsaved.ts']);
+		assert.strictEqual(context.files[0].sourceText, text);
+		assert.strictEqual(context.files[0].text, 'export const unsaved = 1;\nconst password = "[REDACTED]";');
+		assert.strictEqual(context.files[0].contentHash, await computeWalkthroughContentHash(text));
+		assert.deepStrictEqual(files.reads, []);
+
+		// Below a symbolic link folder: unavailable even though the file itself does not exist.
+		await files.createFolder(URI.joinPath(ROOT, 'linked'));
+		provider.symlinks.add(URI.joinPath(ROOT, 'linked'));
+		const behindLink = URI.joinPath(ROOT, 'linked/ghost.ts');
+		open(behindLink, 'ghost');
+		assert.deepStrictEqual(excluded(await collect(behindLink)), { [ExplainExclusionReason.Unavailable]: 1 });
+
+		// Outside the workspace folder, a sensitive name, or no model at all: as before.
+		const outside = URI.parse('explain-test:/elsewhere/orphan.ts');
+		open(outside, 'outside');
+		assert.deepStrictEqual(excluded(await collect(outside)), { [ExplainExclusionReason.Unavailable]: 1 });
+		const env = URI.joinPath(ROOT, 'unsaved/.env');
+		open(env, 'TOKEN=1');
+		assert.deepStrictEqual(excluded(await collect(env)), { [ExplainExclusionReason.Sensitive]: 1 });
+		assert.deepStrictEqual(excluded(await collect(URI.joinPath(ROOT, 'src/new/missing.ts'))), { [ExplainExclusionReason.Unavailable]: 1 });
+	});
+
+	test('an orphaned dirty related buffer is resolved and collected from the model', async () => {
+		const main = await write('src/main.ts', 'import { ghost } from \'./ghost\';\nconsole.log(ghost);');
+		const ghost = URI.joinPath(ROOT, 'src/ghost.ts');
+		open(ghost, 'export const ghost = 1; // unsaved');
+		files.reads.length = 0;
+		const context = await collect(main);
+		assert.deepStrictEqual(context.files.map(f => f.relativePath), ['src/main.ts', 'src/ghost.ts']);
+		assert.strictEqual(context.files[1].text, 'export const ghost = 1; // unsaved');
+		assert.strictEqual(context.files[1].contentHash, await computeWalkthroughContentHash('export const ghost = 1; // unsaved'));
+		assert.deepStrictEqual(files.reads, ['/workspace/src/main.ts'], 'the orphaned buffer is not read from disk');
+	});
+
 	test('relative JS/TS imports resolve lexically below the workspace folder', async () => {
 		const main = await write('src/app/main.ts', [
 			'import { a } from \'./a\';',
@@ -594,6 +634,34 @@ suite('Noesis explain context collector', () => {
 		]);
 		assert.strictEqual(f1.redactions, 3);
 		assert.strictEqual(context.totalRedactions, 3);
+	});
+
+	test('triple-quoted secrets, single-line and multi-line, are not disclosed', async () => {
+		const doc = [
+			'password = """hunter2"""',
+			'api_key = \'\'\'',
+			'line-one-secret',
+			'line-two \' still',
+			'\'\'\'',
+			'after()',
+		].join('\n');
+		const main = await write('settings.py', doc);
+		const context = await collect(main, 'standard', 0);
+		const f1 = context.files[0];
+		assert.strictEqual(f1.sourceText, doc);
+		assert.strictEqual(f1.contentHash, await computeWalkthroughContentHash(doc));
+		for (const secret of ['hunter2', 'line-one-secret', 'still']) {
+			assert.ok(!f1.text.includes(secret), secret);
+		}
+		assert.deepStrictEqual(f1.text.split('\n'), [
+			'password = """[REDACTED]"""',
+			'api_key = \'\'\'',
+			'[REDACTED]',
+			'[REDACTED]',
+			'\'\'\'',
+			'after()',
+		]);
+		assert.strictEqual(f1.redactions, 2);
 	});
 
 	test('cancellation while a stat is stalled rejects promptly', async () => {

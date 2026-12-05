@@ -336,6 +336,55 @@ suite('Noesis explain redaction', () => {
 		]);
 	});
 
+	test('triple-quoted secret values are redacted on one line', () => {
+		const input = [
+			'password = """hunter2"""',
+			'secret = \'\'\'it\'s "quoted"\'\'\'; visible = 1',
+			'token = """"""',
+		].join('\n');
+		const result = redactExplainText(input);
+		assert.deepStrictEqual(result.text.split('\n'), [
+			`password = """${EXPLAIN_REDACTED}"""`,
+			`secret = '''${EXPLAIN_REDACTED}'''; visible = 1`,
+			'token = """"""',
+		]);
+		for (const secret of ['hunter2', 'it\'s', 'quoted']) {
+			assert.ok(!result.text.includes(secret), secret);
+		}
+		assert.deepStrictEqual(result.redactions, [
+			{ kind: ExplainRedactionKind.Assignment, startLine: 0, endLine: 0 },
+			{ kind: ExplainRedactionKind.Assignment, startLine: 1, endLine: 1 },
+		]);
+	});
+
+	test('a multi-line triple-quoted secret is hidden until the matching triple delimiter', () => {
+		const input = [
+			'api_key = \'\'\'',
+			'line-one-secret',
+			'line-two \' still "secret"',
+			'\'\'\'',
+			'token = """first-secret',
+			'last-secret""" + visible',
+			'after()',
+		].join('\n');
+		const result = redactExplainText(input);
+		assert.strictEqual(lineCount(result.text), lineCount(input));
+		assert.deepStrictEqual(result.text.split('\n'), [
+			'api_key = \'\'\'',
+			EXPLAIN_REDACTED,
+			EXPLAIN_REDACTED,
+			'\'\'\'',
+			`token = """${EXPLAIN_REDACTED}`,
+			`${EXPLAIN_REDACTED}""" + visible`,
+			'after()',
+		]);
+		assert.ok(!result.text.includes('secret'));
+		assert.deepStrictEqual(result.redactions, [
+			{ kind: ExplainRedactionKind.Assignment, startLine: 0, endLine: 3 },
+			{ kind: ExplainRedactionKind.Assignment, startLine: 4, endLine: 5 },
+		]);
+	});
+
 	test('many PEM blocks on one line are scanned in linear time', () => {
 		const block = '"-----BEGIN PRIVATE KEY-----\\nSECRETBODY\\n-----END PRIVATE KEY-----",';
 		const input = block.repeat(20_000);

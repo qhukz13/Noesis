@@ -106,38 +106,65 @@ function isQuote(code: number): boolean {
 	return code === 0x22 /* " */ || code === 0x27 /* ' */ || code === 0x60 /* ` */;
 }
 
+/** A string delimiter: one quote character, or three (`"""`, `'''`). */
+interface IDelimiter {
+	readonly quote: number;
+	readonly triple: boolean;
+}
+
+function delimiterLength(delimiter: IDelimiter): number {
+	return delimiter.triple ? 3 : 1;
+}
+
+/** Whether a `"` or `'` at `i` starts a triple delimiter. */
+function isTripleAt(line: string, i: number): boolean {
+	const quote = line.charCodeAt(i);
+	return (quote === 0x22 || quote === 0x27) && line.charCodeAt(i + 1) === quote && line.charCodeAt(i + 2) === quote;
+}
+
 /**
- * Finds the next unescaped quote of a kind at or after a position in O(1),
- * from a table built once per line and quote kind in O(line length) (built
- * lazily: only for lines with a candidate assignment and only for the quote
- * kinds actually used). A quote is escaped if an odd run of backslashes
- * precedes it.
+ * Finds the next unescaped delimiter of a kind at or after a position in
+ * O(1), from a table built once per line and delimiter kind in O(line length)
+ * (built lazily: only for the kinds actually used). A quote is escaped if an
+ * odd run of backslashes precedes it; a triple delimiter is three quotes of
+ * which the first is unescaped.
  */
 class QuoteFinder {
 	private readonly _next = new Map<number, Int32Array>();
+	private _escaped: Uint8Array | undefined;
 
 	constructor(private readonly _line: string) { }
 
-	/** Index of the first unescaped `quote` at or after `from`, or the line length if none. */
-	next(quote: number, from: number): number {
-		let table = this._next.get(quote);
+	/** Index of the first unescaped closing `delimiter` at or after `from`, or the line length if none. */
+	close(delimiter: IDelimiter, from: number): number {
+		return this._table(delimiter.quote, delimiter.triple)[Math.min(from, this._line.length)];
+	}
+
+	private _table(quote: number, triple: boolean): Int32Array {
+		const key = triple ? -quote : quote;
+		let table = this._next.get(key);
 		if (!table) {
-			const n = this._line.length;
+			const line = this._line;
+			const n = line.length;
 			// Escape state left to right, then the "next" table right to left.
-			const escaped = new Uint8Array(n);
-			let backslashes = 0;
-			for (let j = 0; j < n; j++) {
-				escaped[j] = backslashes % 2;
-				backslashes = this._line.charCodeAt(j) === 0x5c ? backslashes + 1 : 0;
+			let escaped = this._escaped;
+			if (!escaped) {
+				escaped = this._escaped = new Uint8Array(n);
+				let backslashes = 0;
+				for (let j = 0; j < n; j++) {
+					escaped[j] = backslashes % 2;
+					backslashes = line.charCodeAt(j) === 0x5c ? backslashes + 1 : 0;
+				}
 			}
 			table = new Int32Array(n + 1);
 			table[n] = n;
 			for (let j = n - 1; j >= 0; j--) {
-				table[j] = this._line.charCodeAt(j) === quote && escaped[j] === 0 ? j : table[j + 1];
+				const match = line.charCodeAt(j) === quote && escaped[j] === 0 && (!triple || (line.charCodeAt(j + 1) === quote && line.charCodeAt(j + 2) === quote));
+				table[j] = match ? j : table[j + 1];
 			}
-			this._next.set(quote, table);
+			this._next.set(key, table);
 		}
-		return table[Math.min(from, this._line.length)];
+		return table;
 	}
 }
 
@@ -163,7 +190,12 @@ interface IAssignmentScan {
 	/** Terminated, non-empty values, in order and non-overlapping. */
 	readonly ranges: IRange[];
 	/** The first value whose string is not closed on the line: it runs from `start` to the end of the line. */
-	readonly open: { readonly start: number; readonly quote: number } | undefined;
+	readonly open: IOpenDelimiter | undefined;
+}
+
+/** A string left open at the end of a line: its content start and delimiter. */
+interface IOpenDelimiter extends IDelimiter {
+	readonly start: number;
 }
 
 /**
@@ -195,11 +227,11 @@ function scanSecretAssignments(line: string, quotes: QuoteFinder, from = 0): IAs
 		const value = parseAssignmentValue(line, i, quotes);
 		if (value && value.end >= 0) {
 			ranges.push({ start: value.start, end: value.end });
-			from = value.end + 1;
+			from = value.end + (value.triple ? 3 : 1);
 		} else if (value && !open) {
-			// No unescaped closing quote follows, so any later assignment lies
+			// No unescaped closing delimiter follows, so any later assignment lies
 			// inside this string: the first open value is the outermost one.
-			open = { start: value.start, quote: value.quote };
+			open = { start: value.start, quote: value.quote, triple: value.triple };
 		}
 	}
 	return { ranges, open };
@@ -207,9 +239,10 @@ function scanSecretAssignments(line: string, quotes: QuoteFinder, from = 0): IAs
 
 /**
  * Parses `['"]? gap (: annotation)? gap (:= | = | :) gap quote value quote` at `i`.
- * `end` is -1 if the string is not closed on the line.
+ * The quote may be tripled (`"""…"""`, `'''…'''`). `end` is -1 if the string
+ * is not closed on the line.
  */
-function parseAssignmentValue(line: string, i: number, quotes: QuoteFinder): { start: number; end: number; quote: number } | undefined {
+function parseAssignmentValue(line: string, i: number, quotes: QuoteFinder): { start: number; end: number; quote: number; triple: boolean } | undefined {
 	// The closing quote of a quoted key: `"api_key": "…"`.
 	if (i < line.length && (line.charCodeAt(i) === 0x22 || line.charCodeAt(i) === 0x27)) {
 		i++;
@@ -247,15 +280,17 @@ function parseAssignmentValue(line: string, i: number, quotes: QuoteFinder): { s
 		return undefined;
 	}
 	const quote = line.charCodeAt(i);
-	const start = i + 1;
-	const end = quotes.next(quote, start);
+	// Checked before the empty-string case: `"""` is a delimiter, not `""` plus a quote.
+	const triple = isTripleAt(line, i);
+	const start = i + (triple ? 3 : 1);
+	const end = quotes.close({ quote, triple }, start);
 	if (end >= line.length) {
-		return { start, end: -1, quote }; // Unterminated.
+		return { start, end: -1, quote, triple }; // Unterminated.
 	}
 	if (end === start) {
 		return undefined; // Empty.
 	}
-	return { start, end, quote };
+	return { start, end, quote, triple };
 }
 
 /** Finds `pattern` (a global PEM marker pattern) in `line` at or after `from`. */
@@ -329,11 +364,12 @@ function isMarker(line: string, range: IRange): boolean {
 
 /**
  * The string still open at the end of `line` when it is read from `from`
- * (outside any string) on: its content start and quote. A backslash escapes
- * the next character, as in {@link QuoteFinder}.
+ * (outside any string) on: its content start and delimiter (triple quotes
+ * included). A backslash escapes the next character, as in {@link QuoteFinder}.
  */
-function findOpenString(line: string, from: number): { readonly start: number; readonly quote: number } | undefined {
+function findOpenString(line: string, from: number): IOpenDelimiter | undefined {
 	let quote = -1;
+	let triple = false;
 	let start = -1;
 	for (let j = from; j < line.length; j++) {
 		const code = line.charCodeAt(j);
@@ -342,19 +378,26 @@ function findOpenString(line: string, from: number): { readonly start: number; r
 		} else if (quote < 0) {
 			if (isQuote(code)) {
 				quote = code;
+				triple = isTripleAt(line, j);
+				if (triple) {
+					j += 2;
+				}
 				start = j + 1;
 			}
-		} else if (code === quote) {
+		} else if (code === quote && (!triple || isTripleAt(line, j))) {
+			if (triple) {
+				j += 2;
+			}
 			quote = -1;
 		}
 	}
-	return quote >= 0 ? { start, quote } : undefined;
+	return quote >= 0 ? { start, quote, triple } : undefined;
 }
 
 /** A secret string that continues on the following lines. */
 interface IOpenSecretString {
 	/** The delimiter that closes it (unescaped). */
-	readonly quote: number;
+	readonly delimiter: IDelimiter;
 	readonly startLine: number;
 	/** A secret-named assignment opened it or lies in it: counted once. */
 	readonly assignment: boolean;
@@ -376,7 +419,8 @@ interface IOpenSecretString {
  * - Open secret string: a secret-named assignment, or any string containing a
  *   BEGIN marker, whose string is not closed on its line. Its content is hidden
  *   to the end of the line, every following line is replaced in full, and the
- *   line with the unescaped closing delimiter of the same quote type is hidden
+ *   line with the unescaped closing delimiter of the same kind (one quote, or
+ *   a triple `"""`/`'''` for a string opened by one) is hidden
  *   up to that delimiter; scanning resumes after it. A string left open by a
  *   non-secret line becomes secret when a BEGIN marker appears in it.
  * - Key block: a BEGIN marker outside any string with no END on its line;
@@ -396,8 +440,8 @@ export function redactExplainText(text: string): IExplainRedactedText {
 
 	let secret: IOpenSecretString | undefined = undefined;
 	let block: { readonly startLine: number } | undefined = undefined;
-	// Quote of a (not secret) string left open by the previous line, or -1.
-	let pending = -1;
+	// Delimiter of a (not secret) string left open by the previous line.
+	let pending: IDelimiter | undefined = undefined;
 
 	for (let i = 0; i < lines.length; i++) {
 		const line = lines[i];
@@ -407,15 +451,15 @@ export function redactExplainText(text: string): IExplainRedactedText {
 		let stringFrom = 0; // Where string tracking starts, outside any string.
 		let stillPending = false;
 
-		const pendingQuote = pending;
-		pending = -1;
-		if (!secret && !block && pendingQuote >= 0) {
-			const close = quotes.next(pendingQuote, 0);
+		const pendingDelimiter: IDelimiter | undefined = pending;
+		pending = undefined;
+		if (!secret && !block && pendingDelimiter) {
+			const close = quotes.close(pendingDelimiter, 0);
 			const begin = findPem(PEM_BEGIN, line, 0);
 			if (begin && begin.index < close) {
-				secret = { quote: pendingQuote, startLine: i, assignment: false, pem: true };
+				secret = { delimiter: pendingDelimiter, startLine: i, assignment: false, pem: true };
 			} else if (close < line.length) {
-				stringFrom = close + 1;
+				stringFrom = close + delimiterLength(pendingDelimiter);
 			} else {
 				stringFrom = line.length;
 				stillPending = true;
@@ -424,7 +468,7 @@ export function redactExplainText(text: string): IExplainRedactedText {
 
 		// 1. The part of the line still inside a multi-line state.
 		if (secret) {
-			const close = quotes.next(secret.quote, 0);
+			const close = quotes.close(secret.delimiter, 0);
 			if (!secret.pem) {
 				const begin = findPem(PEM_BEGIN, line, 0);
 				secret.pem = !!begin && begin.index < close;
@@ -442,8 +486,8 @@ export function redactExplainText(text: string): IExplainRedactedText {
 			if (secret.pem) {
 				record(ExplainRedactionKind.PrivateKey, secret.startLine, i);
 			}
+			p = stringFrom = close + delimiterLength(secret.delimiter);
 			secret = undefined;
-			p = stringFrom = close + 1;
 		} else if (block) {
 			const end = findPem(PEM_END, line, 0);
 			if (!end) {
@@ -505,7 +549,7 @@ export function redactExplainText(text: string): IExplainRedactedText {
 
 		// 4. The state for the next line.
 		if (trigger) {
-			secret = { quote: trigger.quote, startLine: i, assignment: !!scan.open || assignments.some(range => range.start >= s), pem: lastBegin >= s };
+			secret = { delimiter: { quote: trigger.quote, triple: trigger.triple }, startLine: i, assignment: !!scan.open || assignments.some(range => range.start >= s), pem: lastBegin >= s };
 			if (s < line.length) {
 				ranges.push({ start: s, end: line.length });
 			}
@@ -513,7 +557,7 @@ export function redactExplainText(text: string): IExplainRedactedText {
 			block = { startLine: i };
 			keys.push({ start: openBegin, end: line.length });
 		} else {
-			pending = open ? open.quote : stillPending ? pendingQuote : -1;
+			pending = open ? { quote: open.quote, triple: open.triple } : stillPending ? pendingDelimiter : undefined;
 		}
 
 		// 5. Tokens, counted only outside everything above.
