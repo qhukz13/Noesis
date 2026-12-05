@@ -24,6 +24,7 @@ const CONSENT_TARGET = StorageTarget.MACHINE;
 export function explainConsentDetail(summary: IExplainDisclosureSummary): string {
 	const lines: string[] = [];
 	if (summary.endpoint) {
+		lines.push(localize('noesisExplain.consent.origin', "Endpoint: {0}", summary.endpoint.origin));
 		lines.push(localize('noesisExplain.consent.model', "Model: {0}", summary.endpoint.model));
 	}
 	lines.push(localize('noesisExplain.consent.files', "Files:"));

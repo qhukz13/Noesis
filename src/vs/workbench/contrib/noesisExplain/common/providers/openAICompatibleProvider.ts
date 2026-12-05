@@ -107,7 +107,25 @@ export function isLoopbackHost(host: string): boolean {
 	return !!octets && octets.slice(1).every(octet => Number(octet) <= 255);
 }
 
+/** Normalised endpoint origin, without credentials, path, query or fragment. */
+export function explainEndpointOrigin(value: string): string | undefined {
+	const parsed = parseExplainEndpointUrl(value);
+	if (!parsed || (parsed.scheme !== 'http' && parsed.scheme !== 'https')) {
+		return undefined;
+	}
+	const authority = URI.parse(value, true).authority;
+	const hostAndPort = authority.slice(authority.lastIndexOf('@') + 1);
+	const portText = hostAndPort.slice(parsed.host.length);
+	const port = portText ? Number(portText.slice(1)) : undefined;
+	if (port !== undefined && port > 65535) {
+		return undefined;
+	}
+	const defaultPort = parsed.scheme === 'http' ? 80 : 443;
+	return `${parsed.scheme}://${parsed.host}${port === undefined || port === defaultPort ? '' : `:${port}`}`;
+}
+
 interface IResolvedEndpoint {
+	readonly origin: string;
 	readonly baseUrl: string;
 	readonly model: string;
 	readonly host: string;
@@ -140,7 +158,7 @@ export class OpenAICompatibleProvider implements IExplainModelProvider {
 	describeEndpoint(): IExplainEndpoint | undefined {
 		try {
 			const endpoint = this.resolveEndpoint();
-			return endpoint ? { host: endpoint.host, model: endpoint.model } : undefined;
+			return endpoint ? { host: endpoint.host, origin: endpoint.origin, model: endpoint.model } : undefined;
 		} catch {
 			return undefined;
 		}
@@ -247,7 +265,11 @@ export class OpenAICompatibleProvider implements IExplainModelProvider {
 		if (parsed.scheme !== 'http' && parsed.scheme !== 'https') {
 			throw new ExplainProviderError(ExplainErrorCode.NoProvider, 'The OpenAI-compatible base URL must use http or https.');
 		}
-		return { baseUrl: baseUrl.replace(/\/+$/, ''), model, host: parsed.host, secure: parsed.scheme === 'https', loopback: isLoopbackHost(parsed.host) };
+		const origin = explainEndpointOrigin(baseUrl);
+		if (!origin) {
+			throw new ExplainProviderError(ExplainErrorCode.NoProvider, 'The OpenAI-compatible base URL is not a valid http(s) URL.');
+		}
+		return { baseUrl: baseUrl.replace(/\/+$/, ''), model, host: parsed.host, origin, secure: parsed.scheme === 'https', loopback: isLoopbackHost(parsed.host) };
 	}
 
 	private readString(key: string): string {

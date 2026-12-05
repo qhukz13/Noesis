@@ -99,7 +99,7 @@ export interface IExplainDisclosureSummary {
 	readonly providerDisplayName: string;
 	/** True if the endpoint is not a loopback host; requires consent. */
 	readonly remote: boolean;
-	readonly endpoint?: { readonly host: string; readonly model: string };
+	readonly endpoint?: { readonly host: string; readonly origin: string; readonly model: string };
 	/**
 	 * Workspace folder of the request. Remembered consent is keyed by this
 	 * folder, the endpoint host and the model; without it consent can only be

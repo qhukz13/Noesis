@@ -18,7 +18,7 @@ import { TestSecretStorageService } from '../../../../../../platform/secrets/tes
 import { EXPLAIN_API_KEY_SECRET, ExplainErrorCode, ExplainSettings } from '../../../common/explain.js';
 import { ExplainProviderError, IExplainPrompt } from '../../../common/explainProvider.js';
 import { EXPLAIN_MAX_RESPONSE_BYTES } from '../../../common/providers/explainProviderLimits.js';
-import { isLoopbackHost, OpenAICompatibleProvider, parseExplainEndpointUrl } from '../../../common/providers/openAICompatibleProvider.js';
+import { explainEndpointOrigin, isLoopbackHost, OpenAICompatibleProvider, parseExplainEndpointUrl } from '../../../common/providers/openAICompatibleProvider.js';
 
 const API_KEY = 'sk-SECRET-key-123';
 
@@ -206,7 +206,7 @@ suite('Noesis explain OpenAI-compatible provider', () => {
 				assert.ok(!JSON.stringify(request).includes(API_KEY), baseUrl);
 			}
 			const { provider } = create(() => respond(200, completion('ok')), { baseUrl: 'http://10.0.0.1:8080/v1', model: 'lan-model' });
-			assert.deepStrictEqual(provider.describeEndpoint(), { host: '10.0.0.1', model: 'lan-model' });
+			assert.deepStrictEqual(provider.describeEndpoint(), { host: '10.0.0.1', origin: 'http://10.0.0.1:8080', model: 'lan-model' });
 		});
 
 		test('the API key is sent over https and over http to loopback only', async () => {
@@ -301,18 +301,33 @@ suite('Noesis explain OpenAI-compatible provider', () => {
 			assert.strictEqual(parseExplainEndpointUrl('http://exa mple.com'), undefined);
 		});
 
-		test('describeEndpoint is the host and model only', () => {
+		test('normalises origins and strips credentials, paths and queries', () => {
+			for (const [url, origin] of [
+				['http://example.com:80/v1', 'http://example.com'],
+				['https://example.com:443', 'https://example.com'],
+				['https://example.com:8443', 'https://example.com:8443'],
+				['http://[::1]:8080/v1', 'http://[::1]:8080'],
+				['HTTPS://EXAMPLE.COM:443', 'https://example.com'],
+				['https://user:password@example.com/v1?secret=yes#fragment', 'https://example.com'],
+			]) {
+				assert.strictEqual(explainEndpointOrigin(url), origin, url);
+			}
+			assert.strictEqual(explainEndpointOrigin('not a url'), undefined);
+			assert.strictEqual(explainEndpointOrigin('https://example.com:65536'), undefined);
+		});
+
+		test('describeEndpoint is the host, origin and model only', () => {
 			const { provider } = create(() => respond(200, ''), {
 				baseUrl: `https://user:${API_KEY}@api.example.com:8443/secret/path/v1?token=${API_KEY}`,
 				model: 'gpt-test',
 				apiKey: API_KEY,
 			});
 			const endpoint = provider.describeEndpoint();
-			assert.deepStrictEqual(endpoint, { host: 'api.example.com', model: 'gpt-test' });
+			assert.deepStrictEqual(endpoint, { host: 'api.example.com', origin: 'https://api.example.com:8443', model: 'gpt-test' });
 			assert.ok(!JSON.stringify(endpoint).includes(API_KEY));
 			assert.strictEqual(provider.isRemote(), true);
 
-			assert.deepStrictEqual(create(() => respond(200, ''), { baseUrl: 'http://[::1]:1234/v1' }).provider.describeEndpoint(), { host: '[::1]', model: 'test-model' });
+			assert.deepStrictEqual(create(() => respond(200, ''), { baseUrl: 'http://[::1]:1234/v1' }).provider.describeEndpoint(), { host: '[::1]', origin: 'http://[::1]:1234', model: 'test-model' });
 		});
 
 		test('id and display name', () => {

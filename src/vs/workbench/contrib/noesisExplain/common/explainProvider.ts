@@ -31,6 +31,8 @@ export interface IExplainProviderResponse {
 }
 
 export interface IExplainEndpoint {
+	/** Lower-cased scheme and host, optional non-default port; no userinfo, path or query. */
+	readonly origin: string;
 	/** Host name (no credentials, path or query), e.g. `127.0.0.1` or `api.example.com`. */
 	readonly host: string;
 	readonly model: string;

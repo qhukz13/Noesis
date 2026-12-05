@@ -6,7 +6,7 @@
 /**
  * Remote disclosure consent. Before any context is sent to a remote provider
  * the user confirms it once, or remembers it for one workspace folder, one
- * endpoint host and one model. A change of any of the three needs consent
+ * endpoint origin and one model. A change of any of the three needs consent
  * again. Remembered consent is revocable (`noesis.explain.revokeConsent`).
  */
 
@@ -23,12 +23,12 @@ export interface IExplainConsentService {
 
 	/**
 	 * Asks the user whether `summary` may be sent. `always` also remembers the
-	 * consent for the summary's workspace folder, host and model. Resolves
+	 * consent for the summary's workspace folder, origin and model. Resolves
 	 * `deny` if the user cancels or `token` is cancelled.
 	 */
 	confirm(summary: IExplainDisclosureSummary, token: CancellationToken): Promise<ExplainConsentDecision>;
 
-	/** Whether consent is remembered for the summary's workspace folder, endpoint host and model. */
+	/** Whether consent is remembered for the summary's workspace folder, endpoint origin and model. */
 	hasRemembered(summary: IExplainDisclosureSummary): boolean;
 
 	/** Forgets every remembered consent. */
@@ -38,7 +38,7 @@ export interface IExplainConsentService {
 /** One remembered consent. */
 export interface IExplainConsentEntry {
 	readonly workspaceFolder: string;
-	readonly host: string;
+	readonly origin: string;
 	readonly model: string;
 }
 
@@ -47,14 +47,14 @@ export function explainConsentEntry(summary: IExplainDisclosureSummary): IExplai
 	if (!summary.remote || !summary.endpoint || !summary.workspaceFolder) {
 		return undefined;
 	}
-	return { workspaceFolder: summary.workspaceFolder.toString(), host: summary.endpoint.host.toLowerCase(), model: summary.endpoint.model };
+	return { workspaceFolder: summary.workspaceFolder.toString(), origin: summary.endpoint.origin, model: summary.endpoint.model };
 }
 
 export function isSameExplainConsentEntry(a: IExplainConsentEntry, b: IExplainConsentEntry): boolean {
-	return a.workspaceFolder === b.workspaceFolder && a.host === b.host && a.model === b.model;
+	return a.workspaceFolder === b.workspaceFolder && a.origin === b.origin && a.model === b.model;
 }
 
-/** Parses the stored entries; anything malformed is ignored. */
+/** Parses stored entries; malformed and legacy host-only entries are ignored (fail closed). */
 export function parseExplainConsentEntries(raw: string | undefined): IExplainConsentEntry[] {
 	if (!raw) {
 		return [];
@@ -71,8 +71,8 @@ export function parseExplainConsentEntries(raw: string | undefined): IExplainCon
 	const entries: IExplainConsentEntry[] = [];
 	for (const item of json) {
 		if (typeof item === 'object' && item !== null
-			&& typeof item.workspaceFolder === 'string' && typeof item.host === 'string' && typeof item.model === 'string') {
-			entries.push({ workspaceFolder: item.workspaceFolder, host: item.host, model: item.model });
+			&& typeof item.workspaceFolder === 'string' && typeof item.origin === 'string' && typeof item.model === 'string') {
+			entries.push({ workspaceFolder: item.workspaceFolder, origin: item.origin, model: item.model });
 		}
 	}
 	return entries;
