@@ -12,7 +12,9 @@ node test/noesis/e2e/explain.e2e.mjs
 node test/noesis/e2e/explain.e2e.mjs --repo /path/to/built/checkout --out /tmp/noesis-explain-e2e
 ```
 
-`--repo` supplies both the built app and fixtures. `--out` must be outside both the script checkout and built checkout; its default is a fresh temp directory. Optional `--port` chooses the CDP port (otherwise a free loopback port); `--keep-temp` retains disposable profiles and workspace copies. Extensions are always disabled. Unlike the walkthrough harness, Explain has no `--keep-open` or `--enable-extensions` option.
+`--repo` supplies the built app, `.build/electron` and Playwright dependencies (with dependency lookup falling back to the script checkout). The sample workspace and all three Explain responses always come from `../fixtures/` relative to `explain.e2e.mjs`, so a separate built checkout need not contain the new fixtures. Before launching any app, the harness checks that all three response files and the sample's `order.mjs`, `pricing.mjs` and `fulfillment.py` exist; a missing file produces a clear harness error naming its path and a non-zero exit.
+
+`--out` must be outside both the script checkout and built checkout; its default is a fresh temp directory. Optional `--port` chooses the CDP port (otherwise a free loopback port); `--keep-temp` retains disposable profiles and workspace copies. Extensions are always disabled. Unlike the walkthrough harness, Explain has no `--keep-open` or `--enable-extensions` option.
 
 Each of a–c launches a fresh app/profile against a separate copy of the complete `walkthrough-sample` tree. Only that app's isolated `portable/user-data/User/settings.json` receives `noesis.explain.provider: "fixture"` and an absolute `noesis.explain.fixture.responseFile`. Portable mode, explicit user-data/extensions directories, and removal of inherited editor environment variables prevent reuse of the real profile. There are no mid-run settings reloads. Startup overlays are dismissed before observation starts; no dialogs are accepted or dismissed during an Explain request.
 

@@ -722,10 +722,16 @@ const watchdog = setTimeout(() => abort('585 second run deadline exceeded', 1), 
 const workspaces = [];
 const configurations = [];
 const launchedGroups = [];
-const sample = path.join(REPO, 'test/noesis/fixtures/walkthrough-sample');
-const fixtures = path.join(REPO, 'test/noesis/fixtures/explain');
+const sample = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/walkthrough-sample');
+const fixtures = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/explain');
 let sourceBefore;
 try {
+	for (const file of [
+		...['order.mjs', 'pricing.mjs', 'fulfillment.py'].map(name => path.join(sample, name)),
+		...['order-flow', 'malformed', 'all-invalid'].map(name => path.join(fixtures, name + '.draft.json')),
+	]) {
+		assert(fs.statSync(file, { throwIfNoEntry: false })?.isFile(), 'Missing required fixture file in the harness checkout: ' + file);
+	}
 	sourceBefore = hashTree(sample);
 	const chromium = await loadChromium();
 	for (const [id, fixture, run] of [
@@ -751,6 +757,7 @@ try {
 		await stopApp();
 	}
 } catch (error) {
+	log('HARNESS ERROR: ' + String(error.message ?? error));
 	report.harnessErrors.push(String(error.stack ?? error));
 } finally {
 	await stopApp().catch(error => report.harnessErrors.push(String(error)));
