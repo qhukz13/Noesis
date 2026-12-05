@@ -217,12 +217,16 @@ class DraftReader {
 	}
 
 	fileId(value: unknown, path: string): string | undefined {
-		const id = this.string(value, path, 8);
-		if (id !== undefined && !EXPLAIN_CONTEXT_FILE_ID_PATTERN.test(id)) {
+		if (typeof value !== 'string') {
+			this.report(ExplainIssueCode.Schema, path, 'expected a string');
+			return undefined;
+		}
+		// The pattern bounds the length: any non-id string is a schema error.
+		if (!EXPLAIN_CONTEXT_FILE_ID_PATTERN.test(value)) {
 			this.report(ExplainIssueCode.Schema, path, `expected a context file id such as 'F1'`);
 			return undefined;
 		}
-		return id;
+		return value;
 	}
 
 	line(value: unknown, path: string): number | undefined {
