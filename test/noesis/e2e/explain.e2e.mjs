@@ -787,4 +787,3 @@ if (opts['keep-temp']) {
 	fs.rmSync(root, { recursive: true, force: true });
 }
 process.exitCode = exitCode;
-
