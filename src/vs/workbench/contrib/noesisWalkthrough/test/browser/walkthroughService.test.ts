@@ -6,7 +6,7 @@
 import assert from 'assert';
 import { DeferredPromise } from '../../../../../base/common/async.js';
 import { VSBuffer } from '../../../../../base/common/buffer.js';
-import { CancellationToken } from '../../../../../base/common/cancellation.js';
+import { CancellationToken, CancellationTokenSource } from '../../../../../base/common/cancellation.js';
 import { Event } from '../../../../../base/common/event.js';
 import { combinedDisposable, DisposableStore, toDisposable } from '../../../../../base/common/lifecycle.js';
 import { hasKey } from '../../../../../base/common/types.js';
@@ -34,6 +34,7 @@ import { TestContextService } from '../../../../test/common/workbenchTestService
 import { createEditorPart, TestEditorPart, workbenchInstantiationService, workbenchTeardown } from '../../../../test/browser/workbenchTestServices.js';
 import { WalkthroughService } from '../../browser/walkthroughServiceImpl.js';
 import { WalkthroughSessionState } from '../../common/walkthrough.js';
+import { computeWalkthroughContentHash } from '../../common/walkthroughAnchor.js';
 import { WalkthroughAnchorStatus, WalkthroughPlanLimits, WalkthroughPlanIssueCode } from '../../common/walkthroughPlan.js';
 import { sourcePlan, sourceStep, TestGate, WalkthroughFiles } from '../common/walkthroughTestServices.js';
 
@@ -493,6 +494,152 @@ suite('Noesis walkthrough workbench service', () => {
 		assert.strictEqual(service.view?.range, undefined);
 		assert.strictEqual(service.editor, undefined);
 		assert.strictEqual(service.view?.anchor.status, WalkthroughAnchorStatus.HashMismatch);
+	});
+
+	suite('openPlanFromText', () => {
+		const origin = URI.from({ scheme: 'noesis-explain', path: '/explanation-1' });
+
+		async function textPlan(id = 'text-plan'): Promise<string> {
+			const ref = await fixture.source(`${id}.txt`, `${id} content`);
+			return JSON.stringify(sourcePlan([sourceStep(ref)], id));
+		}
+
+		test('valid text opens in preview, plays through the file path and writes nothing', async () => {
+			const text = await textPlan();
+			const operations: string[] = [];
+			store.add(fixture.files.onDidRunOperation(e => operations.push(`${e.operation} ${e.resource.toString()}`)));
+			const result = await service.openPlanFromText(text, origin, fixture.root, CancellationToken.None);
+			assert.deepStrictEqual(result, { ok: true });
+			assert.strictEqual(service.view?.planId, 'text-plan');
+			assert.strictEqual(service.view?.state, WalkthroughSessionState.Preview);
+			assert.strictEqual(editors.activeEditor?.resource?.toString(), original.toString(), 'opening does not navigate');
+			await service.start();
+			assert.strictEqual(service.view?.state, WalkthroughSessionState.Playing);
+			assert.strictEqual(service.editor?.getModel()?.uri.toString(), URI.joinPath(fixture.root, 'text-plan.txt').toString());
+			assert.deepStrictEqual(operations, []);
+		});
+
+		test('invalid text returns issues and leaves the current session untouched', async () => {
+			for (const invalid of ['', 'not json', '{}', '{"schemaVersion":2}']) {
+				const result = await service.openPlanFromText(invalid, origin, fixture.root, CancellationToken.None);
+				assert.ok(!result.ok);
+				assert.ok(result.issues.length > 0);
+				assert.strictEqual(service.view?.planId, 'test');
+				assert.strictEqual(service.view?.state, WalkthroughSessionState.Preview);
+			}
+		});
+
+		test('invalid text installs no session when none exists', async () => {
+			await service.stop();
+			const result = await service.openPlanFromText('{"schemaVersion":1}', origin, fixture.root, CancellationToken.None);
+			assert.ok(!result.ok);
+			assert.strictEqual(service.view, undefined);
+		});
+
+		test('multi-byte text is accepted at the byte limit and rejected above it', async () => {
+			const ref = await fixture.source('size.txt');
+			const json = JSON.stringify({ ...sourcePlan([sourceStep(ref)], 'sized'), coverageGaps: Array.from({ length: 30 }, () => 'é'.repeat(4000)) });
+			const exact = json + ' '.repeat(WalkthroughPlanLimits.maxPlanFileBytes - VSBuffer.fromString(json).byteLength);
+			const tooLarge = await service.openPlanFromText(exact + 'é', origin, fixture.root, CancellationToken.None);
+			assert.ok(!tooLarge.ok);
+			assert.strictEqual(tooLarge.issues[0].code, WalkthroughPlanIssueCode.LimitExceeded);
+			assert.strictEqual(service.view?.planId, 'test');
+			assert.strictEqual((await service.openPlanFromText(exact, origin, fixture.root, CancellationToken.None)).ok, true);
+			assert.strictEqual(service.view?.planId, 'sized');
+		});
+
+		test('root "." resolves against the given workspace folder', async () => {
+			const otherRoot = URI.parse('walkthrough-test:/other');
+			await fixture.files.createFolder(otherRoot);
+			const otherFile = URI.joinPath(otherRoot, 'shared.txt');
+			await fixture.files.writeFile(otherFile, VSBuffer.fromString('other content'));
+			await fixture.write('shared.txt', 'workspace content');
+			instantiation.stub(IWorkspaceContextService, new TestContextService(new Workspace('walkthrough', [toWorkspaceFolder(fixture.root), toWorkspaceFolder(otherRoot)], false, null, () => false)));
+			service.dispose();
+			service = store.add(instantiation.createInstance(WalkthroughService));
+			const ref = {
+				workspaceRootId: '.', relativePath: 'shared.txt',
+				snapshot: { kind: 'buffer' as const, contentHash: await computeWalkthroughContentHash('other content') },
+				range: { startLine: 0, startColumn: 0, endLine: 0, endColumn: 5 },
+			};
+			const text = JSON.stringify(sourcePlan([sourceStep(ref)], 'shared'));
+
+			assert.strictEqual((await service.openPlanFromText(text, origin, otherRoot, CancellationToken.None)).ok, true);
+			await service.start();
+			assert.strictEqual(service.view?.anchor.status, WalkthroughAnchorStatus.Ok);
+			assert.strictEqual(service.editor?.getModel()?.uri.toString(), otherFile.toString());
+			await service.stop();
+
+			// The same text against the first folder cites a file with other content.
+			assert.strictEqual((await service.openPlanFromText(text, origin, fixture.root, CancellationToken.None)).ok, true);
+			await service.start();
+			assert.strictEqual(service.view?.anchor.status, WalkthroughAnchorStatus.HashMismatch);
+			await service.stop();
+
+			// A folder that is not open (including a sub-folder of an open one) is rejected.
+			for (const notOpen of [URI.parse('walkthrough-test:/missing'), URI.joinPath(otherRoot, 'sub')]) {
+				const result = await service.openPlanFromText(text, origin, notOpen, CancellationToken.None);
+				assert.ok(!result.ok);
+				assert.strictEqual(service.view, undefined);
+			}
+		});
+
+		test('stop while openPlanFromText is pending: the stale result is never installed', async () => {
+			const pending = service.openPlanFromText(await textPlan(), origin, fixture.root, CancellationToken.None);
+			service.stop();
+			assert.strictEqual((await pending).ok, false);
+			assert.strictEqual(service.view, undefined);
+		});
+
+		test('openPlan while openPlanFromText is pending wins', async () => {
+			const ref = await fixture.source('file.txt');
+			const filePlan = await fixture.write('file.walkthrough.json', JSON.stringify(sourcePlan([sourceStep(ref)], 'file-plan')));
+			const pendingText = service.openPlanFromText(await textPlan(), origin, fixture.root, CancellationToken.None);
+			const pendingFile = service.openPlan(filePlan, CancellationToken.None);
+			assert.strictEqual((await pendingText).ok, false);
+			assert.strictEqual((await pendingFile).ok, true);
+			assert.strictEqual(service.view?.planId, 'file-plan');
+		});
+
+		test('openPlanFromText wins over a delayed earlier openPlan read', async () => {
+			const text = await textPlan();
+			const gate = new TestGate();
+			fixture.files.readGate = { resource: plan, gate };
+			const pendingFile = service.openPlan(plan, CancellationToken.None);
+			await gate.reached.p;
+			assert.strictEqual((await service.openPlanFromText(text, origin, fixture.root, CancellationToken.None)).ok, true);
+			gate.release();
+			assert.strictEqual((await pendingFile).ok, false);
+			assert.strictEqual(service.view?.planId, 'text-plan');
+		});
+
+		test('stop from a listener while the previous session is replaced cancels the install', async () => {
+			const text = await textPlan();
+			let stopped = false;
+			const listener = service.onDidChange(() => {
+				if (!stopped) {
+					stopped = true;
+					service.stop();
+				}
+			});
+			try {
+				const result = await service.openPlanFromText(text, origin, fixture.root, CancellationToken.None);
+				assert.strictEqual(result.ok, false);
+				assert.ok(stopped);
+				assert.strictEqual(service.view, undefined);
+			} finally {
+				listener.dispose();
+			}
+		});
+
+		test('a cancelled token cancels openPlanFromText', async () => {
+			const cts = new CancellationTokenSource();
+			const pending = service.openPlanFromText(await textPlan(), origin, fixture.root, cts.token);
+			cts.cancel();
+			cts.dispose();
+			assert.strictEqual((await pending).ok, false);
+			assert.strictEqual(service.view?.planId, 'test');
+		});
 	});
 
 	ensureNoDisposablesAreLeakedInTestSuite();

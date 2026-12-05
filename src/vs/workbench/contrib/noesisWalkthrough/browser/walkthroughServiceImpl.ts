@@ -146,12 +146,40 @@ export class WalkthroughService extends Disposable implements IWalkthroughServic
 
 	//#region Plan
 
-	async openPlan(resource: URI, token: CancellationToken): Promise<WalkthroughOpenResult> {
+	openPlan(resource: URI, token: CancellationToken): Promise<WalkthroughOpenResult> {
+		return this._loadPlan(
+			loadToken => this._readPlanText(resource, loadToken),
+			() => this._workspaceContextService.getWorkspaceFolder(resource) ?? undefined,
+			token);
+	}
+
+	openPlanFromText(text: string, origin: URI, workspaceFolder: URI, token: CancellationToken): Promise<WalkthroughOpenResult> {
+		const findFolder = () => this._workspaceContextService.getWorkspace().folders.find(folder => isEqual(folder.uri, workspaceFolder));
+		return this._loadPlan(
+			async () => findFolder()
+				? text
+				: { code: WalkthroughPlanIssueCode.ParseError, message: `The workspace folder '${workspaceFolder.toString()}' of plan '${origin.toString()}' is not open.` },
+			findFolder,
+			token);
+	}
+
+	/**
+	 * The one plan load path for files and text: `readText` supplies the text,
+	 * then the shared validator (with its byte-size limit) runs. Loads share
+	 * `_loadId`/`_loadCts`, so a newer load or `stop()` cancels a pending one
+	 * and an obsolete load never installs its session. `readText` is always
+	 * awaited, so even a text load settles asynchronously. Nothing is written.
+	 */
+	private async _loadPlan(
+		readText: (token: CancellationToken) => Promise<string | IWalkthroughPlanIssue>,
+		resolvePlanFolder: () => IWorkspaceFolder | undefined,
+		token: CancellationToken,
+	): Promise<WalkthroughOpenResult> {
 		const loadId = ++this._loadId;
 		this._loadCts?.dispose(true);
 		const cts = this._loadCts = new CancellationTokenSource(token);
 		try {
-			const read = await this._readPlanText(resource, cts.token);
+			const read = await readText(cts.token);
 			if (loadId !== this._loadId || cts.token.isCancellationRequested) {
 				return { ok: false, issues: [{ code: WalkthroughPlanIssueCode.ParseError, message: 'Opening the plan was cancelled.' }] };
 			}
@@ -176,7 +204,7 @@ export class WalkthroughService extends Disposable implements IWalkthroughServic
 			store.add(session.onDidChange(() => this._onSessionChange(session)));
 			this._sessionStore.value = store;
 			this._session = session;
-			this._planFolder = this._workspaceContextService.getWorkspaceFolder(resource) ?? undefined;
+			this._planFolder = resolvePlanFolder();
 			this._userTookOver = false;
 			this._captured = undefined;
 			this._onDidChange.fire();
