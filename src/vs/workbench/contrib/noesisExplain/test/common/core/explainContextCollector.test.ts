@@ -358,6 +358,21 @@ suite('Noesis explain context collector', () => {
 		assert.strictEqual(s1.bytes, utf8ByteLength(s1.text));
 	});
 
+	test('an adversarial ~1.4 MB line is redacted in linear time; the window budget then excludes it', async () => {
+		// The whole document is redacted before windowing, so this line is scanned in full.
+		const adversarial = 'a.'.repeat(400_000) + 'token: ' + 'token '.repeat(100_000) + 'password = "tail-secret"';
+		const doc = ['const password = "s3cr3t";', adversarial, 'const after = 1;'].join('\n');
+		const main = await write('main.ts', doc);
+		const context = await collect(main, 'deep', 0);
+		const f1 = context.files[0];
+		// Line 2 alone exceeds the 32 KiB cap, so growth stops before it.
+		assert.deepStrictEqual([f1.startLine, f1.endLine, f1.truncated], [1, 1, true]);
+		assert.strictEqual(f1.text, 'const password = "[REDACTED]";');
+		assert.strictEqual(f1.sourceText, 'const password = "s3cr3t";');
+		assert.strictEqual(f1.redactions, 1);
+		assert.strictEqual(f1.contentHash, await computeWalkthroughContentHash(doc));
+	});
+
 	test('prefix-sum window byte accounting equals the UTF-8 size of the joined window', () => {
 		const sample = ['', 'a', 'é', '😀x', '', '中文', '\t  '];
 		const bytes = new ExplainLineBytes(sample);

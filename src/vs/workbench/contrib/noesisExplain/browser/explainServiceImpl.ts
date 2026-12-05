@@ -120,6 +120,11 @@ export class ExplainService extends Disposable implements IExplainService {
 		// Single flight: a new explanation cancels the previous one.
 		this._current?.cancel();
 		const cts = new CancellationTokenSource(token);
+		// A child source learns of an already-cancelled parent only asynchronously:
+		// propagate it now so no work (and no request) starts for a cancelled token.
+		if (token.isCancellationRequested) {
+			cts.cancel();
+		}
 		this._current = cts;
 		this._setBusy(true);
 
@@ -249,7 +254,9 @@ export class ExplainService extends Disposable implements IExplainService {
 			}
 
 			report(ExplainPhase.Generating);
-			// Synchronous from this check to the provider call: no await in between.
+			// Synchronous from these checks to the provider call: no await in between.
+			// The progress callback may have cancelled this run or started another one.
+			checkCancelled();
 			if (!isSameEndpointState(state, this._endpointState())) {
 				this._logService.trace('[noesisExplain] provider endpoint changed before dispatch; re-evaluating consent');
 				continue;
@@ -308,6 +315,10 @@ export class ExplainService extends Disposable implements IExplainService {
 
 	/** Calls the provider under the configured timeout; maps every failure to a typed one. */
 	private async _generate(provider: IExplainModelProvider, prompt: IExplainPrompt, token: CancellationToken): Promise<IExplainProviderResponse> {
+		// Never create a request for a cancelled run (see the note in `explain`).
+		if (token.isCancellationRequested) {
+			throw failure(ExplainErrorCode.Cancelled, 'The explanation was cancelled.');
+		}
 		const timeoutMs = getExplainRequestTimeoutMs(this._configurationService.getValue(ExplainSettings.requestTimeoutMs));
 		const requestCts = new CancellationTokenSource(token);
 		let timedOut = false;
@@ -317,6 +328,9 @@ export class ExplainService extends Disposable implements IExplainService {
 		}, timeoutMs);
 		try {
 			let pending: Promise<IExplainProviderResponse>;
+			if (requestCts.token.isCancellationRequested || token.isCancellationRequested) {
+				throw failure(ExplainErrorCode.Cancelled, 'The explanation was cancelled.');
+			}
 			try {
 				pending = Promise.resolve(provider.generate(prompt, requestCts.token));
 			} catch (e) {

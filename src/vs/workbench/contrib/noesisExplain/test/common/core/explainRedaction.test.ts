@@ -179,6 +179,46 @@ suite('Noesis explain redaction', () => {
 		assert.strictEqual(countExplainRedactions(redactions, 4, 5), 2);
 	});
 
+	test('adversarial long lines are scanned in linear time and still redacted correctly', () => {
+		// Each of these made the former backtracking assignment pattern quadratic or worse
+		// (about 1e10 steps for the first); the scanner handles them in one pass.
+		const dotted = 'a.'.repeat(100_000);
+		assert.strictEqual(redactExplainText(dotted).text, dotted);
+
+		const names = 'token'.repeat(100_000);
+		assert.strictEqual(redactExplainText(names).text, names);
+
+		// Quotes pair up left to right: 50,000 openers form 25,000 complete values.
+		const openers = 'token = "'.repeat(50_000);
+		const paired = redactExplainText(openers);
+		assert.strictEqual(paired.redactions.length, 25_000);
+		assert.strictEqual(paired.text, `token = "${EXPLAIN_REDACTED}"`.repeat(25_000));
+
+		// One opener followed by a long run with no closing quote: unterminated, unchanged.
+		const unterminated = 'token = "' + 'x token = '.repeat(50_000);
+		assert.strictEqual(redactExplainText(unterminated).text, unterminated);
+
+		const annotations = 'token: ' + 'token '.repeat(50_000);
+		assert.strictEqual(redactExplainText(annotations).text, annotations);
+
+		const backslashes = 'secret = "' + '\\'.repeat(200_001) + '"';
+		// An odd run of backslashes escapes the final quote: unterminated, unchanged.
+		assert.strictEqual(redactExplainText(backslashes).text, backslashes);
+
+		// A real secret after a long adversarial prefix is still found.
+		const tail = `${dotted} password = "s3cr3t-value"`;
+		const result = redactExplainText(tail);
+		assert.strictEqual(result.text, `${dotted} password = "${EXPLAIN_REDACTED}"`);
+		assert.strictEqual(result.redactions.length, 1);
+	});
+
+	test('many assignments on one line are all redacted', () => {
+		const input = Array.from({ length: 1000 }, (_, i) => `token${i} = "v${i}";`).join(' ');
+		const result = redactExplainText(input);
+		assert.strictEqual(result.redactions.length, 1000);
+		assert.ok(!/"v\d+"/.test(result.text));
+	});
+
 	test('line count is preserved for many lines and empty input', () => {
 		assert.strictEqual(redactExplainText('').text, '');
 		const input = Array.from({ length: 50 }, (_, i) => i % 7 === 0 ? `secret = "v${i}"` : `line ${i}`).join('\n');

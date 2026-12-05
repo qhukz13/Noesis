@@ -482,6 +482,61 @@ suite('Noesis explain service', () => {
 		assert.strictEqual(service.busy, false);
 	});
 
+	test('an already-cancelled token: nothing is read, asked or sent', async () => {
+		const provider = register(new FakeProvider('fixture', respondWith(VALID_DRAFT)));
+		for (const makeToken of [() => CancellationToken.Cancelled, () => { const cts = new CancellationTokenSource(); cts.cancel(); return cts.token; }]) {
+			const { result, progress } = await explain(request(), makeToken());
+			assert.strictEqual(failure(result).error.code, ExplainErrorCode.Cancelled);
+			assert.deepStrictEqual(progress.map(p => p.phase), [ExplainPhase.Done]);
+		}
+		assert.strictEqual(provider.prompts.length, 0);
+		assert.deepStrictEqual(files.reads, []);
+		assert.strictEqual(service.busy, false);
+
+		// Remote provider: no consent dialog either.
+		const remoteProvider = await remote();
+		const cts = new CancellationTokenSource();
+		cts.cancel();
+		assert.strictEqual(failure((await explain(request(), cts.token)).result).error.code, ExplainErrorCode.Cancelled);
+		assert.strictEqual(consent.summaries.length, 0);
+		assert.strictEqual(remoteProvider.prompts.length, 0);
+		cts.dispose();
+	});
+
+	test('cancellation from the Generating progress callback: the provider is never called', async () => {
+		const provider = register(new FakeProvider('fixture', respondWith(VALID_DRAFT)));
+		const cts = new CancellationTokenSource();
+		const phases: ExplainPhase[] = [];
+		const result = await service.explain(request(), p => {
+			phases.push(p.phase);
+			if (p.phase === ExplainPhase.Generating) {
+				cts.cancel();
+			}
+		}, cts.token);
+		assert.strictEqual(failure(result).error.code, ExplainErrorCode.Cancelled);
+		assert.strictEqual(provider.prompts.length, 0);
+		assert.deepStrictEqual(phases, [ExplainPhase.Collecting, ExplainPhase.Generating, ExplainPhase.Done]);
+		assert.strictEqual(service.busy, false);
+		cts.dispose();
+	});
+
+	test('a new explain started from the Generating progress callback replaces the run before it dispatches', async () => {
+		const provider = register(new FakeProvider('fixture', respondWith(VALID_DRAFT)));
+		let second: Promise<IExplainResult> | undefined;
+		const first = await service.explain(request(), p => {
+			if (p.phase === ExplainPhase.Generating && !second) {
+				second = service.explain(request({ question: 'second' }), () => { }, CancellationToken.None);
+			}
+		}, CancellationToken.None);
+		assert.strictEqual(failure(first).error.code, ExplainErrorCode.Cancelled);
+		assert.ok(second);
+		const secondResult = await second;
+		assert.ok(secondResult.ok);
+		assert.strictEqual(provider.prompts.length, 1, 'only the replacing run reached the provider');
+		assert.ok(provider.prompts[0].user.includes('"second"'));
+		assert.strictEqual(service.busy, false);
+	});
+
 	function blockCollection() {
 		const gate = { resource: main, reached: new DeferredPromise<void>(), release: new DeferredPromise<void>() };
 		files.statGate = gate;
