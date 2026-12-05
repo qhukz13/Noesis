@@ -94,7 +94,7 @@ class FakeConsent implements IExplainConsentService {
 	readonly summaries: IExplainDisclosureSummary[] = [];
 	private readonly _remembered = new Set<string>();
 	revoked = 0;
-	private _key(s: IExplainDisclosureSummary) { return `${s.workspaceFolder?.toString()}|${s.endpoint?.host}|${s.endpoint?.model}`; }
+	private _key(s: IExplainDisclosureSummary) { return `${s.workspaceFolder?.toString()}|${s.endpoint?.origin}|${s.endpoint?.model}`; }
 	/** Runs while the dialog is "open" (before the answer), e.g. to change the provider endpoint. */
 	whileOpen: ((summary: IExplainDisclosureSummary) => void) | undefined;
 	/** Per-call answers; `decision` is used once these run out. */
@@ -197,7 +197,7 @@ suite('Noesis explain service', () => {
 		return provider;
 	}
 
-	async function remote(respond: Respond = respondWith(VALID_DRAFT), endpoint: IExplainEndpoint = { host: 'api.example.com', model: 'model-a' }): Promise<FakeProvider> {
+	async function remote(respond: Respond = respondWith(VALID_DRAFT), endpoint: IExplainEndpoint = { host: 'api.example.com', origin: 'https://api.example.com', model: 'model-a' }): Promise<FakeProvider> {
 		// The service reads the provider setting on every request.
 		await configuration.setUserConfiguration('noesis.explain.provider', 'openaiCompatible');
 		return register(new FakeProvider('openaiCompatible', respond, endpoint, 'Remote'));
@@ -290,7 +290,7 @@ suite('Noesis explain service', () => {
 		assert.strictEqual(provider.prompts.length, 0);
 		assert.strictEqual(consent.summaries.length, 1);
 		const summary = consent.summaries[0];
-		assert.deepStrictEqual(summary.endpoint, { host: 'api.example.com', model: 'model-a' });
+		assert.deepStrictEqual(summary.endpoint, { host: 'api.example.com', origin: 'https://api.example.com', model: 'model-a' });
 		assert.strictEqual(summary.remote, true);
 		assert.strictEqual(summary.workspaceFolder?.toString(), ROOT.toString());
 		assert.ok(summary.files.length === 1 && summary.files[0].bytes > 0);
@@ -321,10 +321,35 @@ suite('Noesis explain service', () => {
 		assert.strictEqual(failure((await explain()).result).error.code, ExplainErrorCode.ConsentDenied);
 	});
 
+	test('remembered https consent does not cover http on another port of the same host', async () => {
+		const provider = await remote(respondWith(VALID_DRAFT), { host: 'h', origin: 'https://h', model: 'model-a' });
+		consent.decision = 'always';
+		assert.ok((await explain()).result.ok);
+		provider.endpoint = { host: 'h', origin: 'http://h:8080', model: 'model-a' };
+		consent.decision = 'deny';
+		assert.strictEqual(failure((await explain()).result).error.code, ExplainErrorCode.ConsentDenied);
+		assert.deepStrictEqual(consent.summaries.map(s => s.endpoint?.origin), ['https://h', 'http://h:8080']);
+		assert.deepStrictEqual(provider.dispatchedTo, [{ host: 'h', origin: 'https://h', model: 'model-a' }]);
+	});
+
+	for (const origin of ['http://api.example.com', 'https://api.example.com:8080']) {
+		test(`origin changed while consent is open: ${origin} requires consent again`, async () => {
+			const provider = await remote();
+			consent.whileOpen = () => {
+				provider.endpoint = { host: 'api.example.com', origin, model: 'model-a' };
+				consent.whileOpen = undefined;
+			};
+			consent.decisions.push('always', 'deny');
+			assert.strictEqual(failure((await explain()).result).error.code, ExplainErrorCode.ConsentDenied);
+			assert.deepStrictEqual(consent.summaries.map(s => s.endpoint?.origin), ['https://api.example.com', origin]);
+			assert.strictEqual(provider.prompts.length, 0);
+		});
+	}
+
 	test('host changed while the consent dialog is open: consent is asked again for the new host; declining sends nothing', async () => {
 		const provider = await remote();
 		consent.whileOpen = () => {
-			provider.endpoint = { host: 'other.example.net', model: 'model-a' };
+			provider.endpoint = { host: 'other.example.net', origin: 'https://other.example.net', model: 'model-a' };
 			consent.whileOpen = undefined;
 		};
 		consent.decisions.push('once', 'deny');
@@ -338,21 +363,21 @@ suite('Noesis explain service', () => {
 	test('host changed while the consent dialog is open: the request goes only to the host approved last', async () => {
 		const provider = await remote();
 		consent.whileOpen = () => {
-			provider.endpoint = { host: 'other.example.net', model: 'model-a' };
+			provider.endpoint = { host: 'other.example.net', origin: 'https://other.example.net', model: 'model-a' };
 			consent.whileOpen = undefined;
 		};
 		consent.decisions.push('once', 'once');
 		const { result } = await explain();
 		assert.ok(result.ok);
 		assert.deepStrictEqual(consent.summaries.map(s => s.endpoint?.host), ['api.example.com', 'other.example.net']);
-		assert.deepStrictEqual(provider.dispatchedTo, [{ host: 'other.example.net', model: 'model-a' }]);
-		assert.deepStrictEqual(result.disclosure.endpoint, { host: 'other.example.net', model: 'model-a' });
+		assert.deepStrictEqual(provider.dispatchedTo, [{ host: 'other.example.net', origin: 'https://other.example.net', model: 'model-a' }]);
+		assert.deepStrictEqual(result.disclosure.endpoint, { host: 'other.example.net', origin: 'https://other.example.net', model: 'model-a' });
 	});
 
 	test('model changed while "always" is being given: the new model needs its own consent', async () => {
 		const provider = await remote();
 		consent.whileOpen = () => {
-			provider.endpoint = { host: 'api.example.com', model: 'model-b' };
+			provider.endpoint = { host: 'api.example.com', origin: 'https://api.example.com', model: 'model-b' };
 			consent.whileOpen = undefined;
 		};
 		consent.decisions.push('always', 'deny');
@@ -363,12 +388,12 @@ suite('Noesis explain service', () => {
 	});
 
 	test('loopback provider turned remote during collection: consent is required before anything is sent', async () => {
-		const provider = register(new FakeProvider('fixture', respondWith(VALID_DRAFT), { host: '127.0.0.1', model: 'local' }));
+		const provider = register(new FakeProvider('fixture', respondWith(VALID_DRAFT), { host: '127.0.0.1', origin: 'https://127.0.0.1', model: 'local' }));
 		const gate = blockCollection();
 		consent.decision = 'deny';
 		const pending = explain();
 		await gate.reached.p;
-		provider.endpoint = { host: 'api.example.com', model: 'model-a' };
+		provider.endpoint = { host: 'api.example.com', origin: 'https://api.example.com', model: 'model-a' };
 		gate.release.complete();
 		const failed = failure((await pending).result);
 		assert.strictEqual(failed.error.code, ExplainErrorCode.ConsentDenied);
@@ -380,7 +405,7 @@ suite('Noesis explain service', () => {
 
 	test('provider setting switched to a remote provider during collection: consent is required for it', async () => {
 		const local = register(new FakeProvider('fixture', respondWith(VALID_DRAFT)));
-		const other = register(new FakeProvider('openaiCompatible', respondWith(VALID_DRAFT), { host: 'api.example.com', model: 'model-a' }));
+		const other = register(new FakeProvider('openaiCompatible', respondWith(VALID_DRAFT), { host: 'api.example.com', origin: 'https://api.example.com', model: 'model-a' }));
 		const gate = blockCollection();
 		consent.decision = 'deny';
 		const pending = explain();
@@ -400,18 +425,18 @@ suite('Noesis explain service', () => {
 		const result = await service.explain(request(), p => {
 			if (p.phase === ExplainPhase.Generating && !changed) {
 				changed = true;
-				provider.endpoint = { host: 'late.example.net', model: 'model-a' };
+				provider.endpoint = { host: 'late.example.net', origin: 'https://late.example.net', model: 'model-a' };
 			}
 		}, CancellationToken.None);
 		assert.ok(result.ok);
 		assert.deepStrictEqual(consent.summaries.map(s => s.endpoint?.host), ['api.example.com', 'late.example.net']);
-		assert.deepStrictEqual(provider.dispatchedTo, [{ host: 'late.example.net', model: 'model-a' }]);
+		assert.deepStrictEqual(provider.dispatchedTo, [{ host: 'late.example.net', origin: 'https://late.example.net', model: 'model-a' }]);
 	});
 
 	test('an endpoint that keeps changing is never sent to', async () => {
 		const provider = await remote();
 		let n = 0;
-		consent.whileOpen = () => { provider.endpoint = { host: `host${++n}.example.net`, model: 'model-a' }; };
+		consent.whileOpen = () => { provider.endpoint = { host: `host${++n}.example.net`, origin: `https://host${n}.example.net`, model: 'model-a' }; };
 		consent.decision = 'once';
 		const failed = failure((await explain()).result);
 		assert.strictEqual(failed.error.code, ExplainErrorCode.ConsentDenied);

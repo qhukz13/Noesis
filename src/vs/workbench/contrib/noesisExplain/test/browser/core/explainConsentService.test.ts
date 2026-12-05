@@ -42,7 +42,7 @@ function summary(overrides: Partial<IExplainDisclosureSummary> = {}): IExplainDi
 		providerId: 'openaiCompatible',
 		providerDisplayName: 'OpenAI-compatible',
 		remote: true,
-		endpoint: { host: 'api.example.com', model: 'model-a' },
+		endpoint: { host: 'api.example.com', origin: 'https://api.example.com', model: 'model-a' },
 		workspaceFolder: FOLDER,
 		files: [
 			{ id: 'F1', relativePath: 'src/main.ts', startLine: 10, endLine: 40, bytes: 1234, redactions: 1 },
@@ -77,6 +77,7 @@ suite('Noesis explain consent service', () => {
 		assert.strictEqual(prompt.message, 'Send code to api.example.com?');
 		assert.strictEqual(prompt.custom, undefined, 'a plain native dialog');
 		const detail = prompt.detail ?? '';
+		assert.ok(detail.includes('Endpoint: https://api.example.com'));
 		assert.strictEqual(detail, explainConsentDetail(summary()));
 		for (const fragment of ['model-a', 'F1 src/main.ts, lines 10–40, 1234 bytes', 'F2 src/util.ts, lines 1–80, 2000 bytes', 'Total: 3234 bytes, 1 redactions', 'best effort']) {
 			assert.ok(detail.includes(fragment), fragment);
@@ -94,13 +95,13 @@ suite('Noesis explain consent service', () => {
 		assert.strictEqual(storage.get(EXPLAIN_CONSENT_STORAGE_KEY, StorageScope.PROFILE), undefined);
 	});
 
-	test('always is remembered per workspace folder, host and model, in profile storage; revokeAll forgets it', async () => {
+	test('always is remembered per workspace folder, origin and model, in profile storage; revokeAll forgets it', async () => {
 		dialog.answer = 'always';
 		assert.strictEqual(await consent.confirm(summary(), CancellationToken.None), 'always');
 		assert.strictEqual(consent.hasRemembered(summary()), true);
-		assert.strictEqual(consent.hasRemembered(summary({ endpoint: { host: 'API.EXAMPLE.COM', model: 'model-a' } })), true, 'host names are case-insensitive');
-		assert.strictEqual(consent.hasRemembered(summary({ endpoint: { host: 'other.example.com', model: 'model-a' } })), false);
-		assert.strictEqual(consent.hasRemembered(summary({ endpoint: { host: 'api.example.com', model: 'model-b' } })), false);
+		assert.strictEqual(consent.hasRemembered(summary({ endpoint: { host: 'API.EXAMPLE.COM', origin: 'https://api.example.com', model: 'model-a' } })), true, 'host names are case-insensitive');
+		assert.strictEqual(consent.hasRemembered(summary({ endpoint: { host: 'other.example.com', origin: 'https://other.example.com', model: 'model-a' } })), false);
+		assert.strictEqual(consent.hasRemembered(summary({ endpoint: { host: 'api.example.com', origin: 'https://api.example.com', model: 'model-b' } })), false);
 		assert.strictEqual(consent.hasRemembered(summary({ workspaceFolder: URI.parse('file:///work/other') })), false);
 		assert.strictEqual(consent.hasRemembered(summary({ remote: false })), false);
 		assert.ok(storage.get(EXPLAIN_CONSENT_STORAGE_KEY, StorageScope.PROFILE));
@@ -139,6 +140,28 @@ suite('Noesis explain consent service', () => {
 		await new Promise<void>(resolve => queueMicrotask(resolve));
 		assert.strictEqual(consent.hasRemembered(summary()), false, 'a late answer after cancellation is not remembered');
 		open.dispose();
+	});
+
+	test('remembered consent requires the same scheme and port', async () => {
+		dialog.answer = 'always';
+		await consent.confirm(summary(), CancellationToken.None);
+		for (const origin of ['http://api.example.com', 'https://api.example.com:8080']) {
+			assert.strictEqual(consent.hasRemembered(summary({ endpoint: { host: 'api.example.com', origin, model: 'model-a' } })), false, origin);
+		}
+	});
+
+	test('old host-only consent is ignored and the next save rewrites the list', async () => {
+		storage.store(EXPLAIN_CONSENT_STORAGE_KEY, JSON.stringify([{ workspaceFolder: FOLDER.toString(), host: 'api.example.com', model: 'model-a' }]), StorageScope.PROFILE, StorageTarget.MACHINE);
+		assert.strictEqual(consent.hasRemembered(summary()), false);
+		dialog.answer = 'always';
+		assert.strictEqual(await consent.confirm(summary(), CancellationToken.None), 'always');
+		assert.strictEqual(dialog.prompts.length, 1);
+		assert.deepStrictEqual(JSON.parse(storage.get(EXPLAIN_CONSENT_STORAGE_KEY, StorageScope.PROFILE)!), [
+			{ workspaceFolder: FOLDER.toString(), origin: 'https://api.example.com', model: 'model-a' },
+		]);
+		assert.strictEqual(consent.hasRemembered(summary()), true);
+		await consent.revokeAll();
+		assert.strictEqual(storage.get(EXPLAIN_CONSENT_STORAGE_KEY, StorageScope.PROFILE), undefined);
 	});
 
 	test('malformed stored consent is ignored', () => {

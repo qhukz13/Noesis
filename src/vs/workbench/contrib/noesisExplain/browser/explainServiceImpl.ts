@@ -36,7 +36,7 @@ import { ExplainContextCollector } from '../common/explainContextCollector.js';
 import { parseExplainDraftPlan } from '../common/explainDraftPlan.js';
 import { compileExplainDraftPlan } from '../common/explainPlanCompiler.js';
 import { buildExplainPrompt } from '../common/explainPrompt.js';
-import { ExplainProviderError, IExplainModelProvider, IExplainPrompt, IExplainProviderRegistry, IExplainProviderResponse } from '../common/explainProvider.js';
+import { ExplainProviderError, IExplainEndpoint, IExplainModelProvider, IExplainPrompt, IExplainProviderRegistry, IExplainProviderResponse } from '../common/explainProvider.js';
 import { IExplainService } from '../common/explainService.js';
 
 /** Returns the request timeout setting, defaulted and clamped to its documented bounds. */
@@ -52,13 +52,13 @@ const MAX_ENDPOINT_ATTEMPTS = 3;
 interface IEndpointState {
 	readonly provider: IExplainModelProvider;
 	readonly remote: boolean;
-	readonly endpoint?: { readonly host: string; readonly model: string };
+	readonly endpoint?: IExplainEndpoint;
 }
 
 function isSameEndpointState(a: IEndpointState, b: IEndpointState): boolean {
 	return a.provider === b.provider
 		&& a.remote === b.remote
-		&& a.endpoint?.host === b.endpoint?.host
+		&& a.endpoint?.origin === b.endpoint?.origin
 		&& a.endpoint?.model === b.endpoint?.model;
 }
 
@@ -286,11 +286,11 @@ export class ExplainService extends Disposable implements IExplainService {
 	private _endpointState(): IEndpointState {
 		const provider = this._resolveProvider();
 		let remote: boolean;
-		let endpoint: { host: string; model: string } | undefined;
+		let endpoint: IExplainEndpoint | undefined;
 		try {
 			remote = provider.isRemote();
 			const described = provider.describeEndpoint();
-			endpoint = described ? { host: described.host, model: described.model } : undefined;
+			endpoint = described ? { host: described.host, origin: described.origin, model: described.model } : undefined;
 		} catch {
 			throw failure(ExplainErrorCode.NoProvider, `The explanation provider '${provider.id}' is not configured.`);
 		}
