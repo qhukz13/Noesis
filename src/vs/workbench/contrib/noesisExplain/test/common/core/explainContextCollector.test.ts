@@ -26,7 +26,7 @@ import { computeWalkthroughContentHash } from '../../../../noesisWalkthrough/com
 import { utf8ByteLength } from '../../../../noesisWalkthrough/common/walkthroughPlanValidator.js';
 import { ExplainDepth, ExplainDepthBudgets, IExplainRequest } from '../../../common/explain.js';
 import { ExplainExclusionReason, IExplainContext } from '../../../common/explainContext.js';
-import { ExplainContextCollector, findExplainImportCandidates, isExplainSensitivePath } from '../../../common/explainContextCollector.js';
+import { ExplainContextCollector, ExplainLineBytes, findExplainImportCandidates, isExplainSensitivePath } from '../../../common/explainContextCollector.js';
 
 const ROOT = URI.parse('explain-test:/workspace');
 
@@ -334,6 +334,39 @@ suite('Noesis explain context collector', () => {
 		// The import is inside the window, but the remaining 82 bytes cannot hold one line of r1.
 		assert.deepStrictEqual(context.files.length, 1);
 		assert.deepStrictEqual(excluded(context), { [ExplainExclusionReason.Budget]: 1 });
+	});
+
+	test('large selections of empty or short lines: window bytes stay within budget (linear window construction)', async () => {
+		// Deep: the F1 cap is min(32 KiB, 64 KiB default setting) = 32768 bytes.
+		const cap = ExplainDepthBudgets.deep.maxFileBytes;
+		assert.strictEqual(cap, 32768);
+		const collector = new ExplainContextCollector(files, models, models.modelService, configuration);
+
+		// 40,000 empty lines: n lines are n - 1 bytes, so 32,769 lines fit exactly.
+		const empty = await write('empty.ts', '\n'.repeat(39_999));
+		const emptyContext = await collector.collect({ workspaceFolder: ROOT, resource: empty, selection: { startLine: 0, startColumn: 0, endLine: 39_999, endColumn: 0 }, question: '', depth: 'deep' }, CancellationToken.None);
+		const e1 = emptyContext.files[0];
+		assert.deepStrictEqual([e1.startLine, e1.endLine, e1.bytes, e1.truncated], [1, 32_769, 32_768, true]);
+		assert.strictEqual(e1.documentLineCount, 40_000);
+		assert.strictEqual(e1.text.split('\n').length, 32_769);
+
+		// 20,000 lines of 'ab': n lines are 3n - 1 bytes, so 10,923 lines are exactly 32,768 bytes.
+		const short = await write('short.ts', lines(20_000, () => 'ab'));
+		const shortContext = await collector.collect({ workspaceFolder: ROOT, resource: short, selection: { startLine: 100, startColumn: 0, endLine: 19_999, endColumn: 2 }, question: '', depth: 'deep' }, CancellationToken.None);
+		const s1 = shortContext.files[0];
+		assert.deepStrictEqual([s1.startLine, s1.endLine, s1.bytes, s1.truncated], [101, 11_023, 32_768, true]);
+		assert.strictEqual(s1.bytes, utf8ByteLength(s1.text));
+	});
+
+	test('prefix-sum window byte accounting equals the UTF-8 size of the joined window', () => {
+		const sample = ['', 'a', 'é', '😀x', '', '中文', '\t  '];
+		const bytes = new ExplainLineBytes(sample);
+		for (let a = 0; a < sample.length; a++) {
+			assert.strictEqual(bytes.line(a), utf8ByteLength(sample[a]));
+			for (let b = a; b < sample.length; b++) {
+				assert.strictEqual(bytes.window(a, b), utf8ByteLength(sample.slice(a, b + 1).join('\n')), `${a}-${b}`);
+			}
+		}
 	});
 
 	test('imports outside the disclosed F1 window are not followed', async () => {

@@ -125,20 +125,31 @@ export function redactExplainText(text: string): IExplainRedactedText {
 				continue;
 			}
 			// Multi-line block: redact up to and including the END line, or to the end of the text.
+			// Text kept before BEGIN and after END is redacted like any other line.
 			const startLine = i;
-			out.push(`${prefix}${EXPLAIN_REDACTED}`);
+			const prefixKinds: ExplainRedactionKind[] = [];
+			out.push(`${redactLine(prefix, prefixKinds)}${EXPLAIN_REDACTED}`);
 			i++;
+			let suffixLine = -1;
+			const suffixKinds: ExplainRedactionKind[] = [];
 			while (i < lines.length) {
 				const end = PEM_END.exec(lines[i]);
 				if (end) {
-					out.push(`${EXPLAIN_REDACTED}${lines[i].substring(end.index + end[0].length)}`);
+					out.push(`${EXPLAIN_REDACTED}${redactLine(lines[i].substring(end.index + end[0].length), suffixKinds)}`);
+					suffixLine = i;
 					i++;
 					break;
 				}
 				out.push(EXPLAIN_REDACTED);
 				i++;
 			}
+			for (const kind of prefixKinds) {
+				redactions.push({ kind, startLine, endLine: startLine });
+			}
 			redactions.push({ kind: ExplainRedactionKind.PrivateKey, startLine, endLine: i - 1 });
+			for (const kind of suffixKinds) {
+				redactions.push({ kind, startLine: suffixLine, endLine: suffixLine });
+			}
 			continue;
 		}
 		const kinds: ExplainRedactionKind[] = [];

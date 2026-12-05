@@ -113,6 +113,35 @@ suite('Noesis explain redaction', () => {
 		assert.deepStrictEqual(result.redactions, [{ kind: ExplainRedactionKind.PrivateKey, startLine: 1, endLine: 4 }]);
 	});
 
+	test('secrets before a multi-line BEGIN marker and after its END marker are redacted and counted', () => {
+		const input = [
+			'x();',
+			'password = "p4ssw0rd"; const key = `-----BEGIN RSA PRIVATE KEY-----',
+			'MIIEowIBAAKCAQEA1',
+			`-----END RSA PRIVATE KEY-----\`; const t = "${AWS}"; const api_key = 'k3y';`,
+			'after();',
+		].join('\n');
+		const result = redactExplainText(input);
+		assert.strictEqual(lineCount(result.text), lineCount(input));
+		assert.deepStrictEqual(result.text.split('\n'), [
+			'x();',
+			`password = "${EXPLAIN_REDACTED}"; const key = \`${EXPLAIN_REDACTED}`,
+			EXPLAIN_REDACTED,
+			`${EXPLAIN_REDACTED}\`; const t = "${EXPLAIN_REDACTED}"; const api_key = '${EXPLAIN_REDACTED}';`,
+			'after();',
+		]);
+		for (const secret of ['p4ssw0rd', AWS, 'k3y']) {
+			assert.ok(!result.text.includes(secret), secret);
+		}
+		assert.deepStrictEqual(result.redactions, [
+			{ kind: ExplainRedactionKind.Assignment, startLine: 1, endLine: 1 },
+			{ kind: ExplainRedactionKind.PrivateKey, startLine: 1, endLine: 3 },
+			{ kind: ExplainRedactionKind.Assignment, startLine: 3, endLine: 3 },
+			{ kind: ExplainRedactionKind.Token, startLine: 3, endLine: 3 },
+		]);
+		assert.strictEqual(countExplainRedactions(result.redactions, 3, 3), 3, 'a window starting at the END line counts its suffix secrets');
+	});
+
 	test('single-line and unterminated PEM blocks', () => {
 		const single = redactExplainText('const k = "-----BEGIN PRIVATE KEY-----\\nMIIabc\\n-----END PRIVATE KEY-----";');
 		assert.strictEqual(single.text, `const k = "${EXPLAIN_REDACTED}";`);

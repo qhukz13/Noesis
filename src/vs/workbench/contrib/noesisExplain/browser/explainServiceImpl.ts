@@ -45,6 +45,23 @@ export function getExplainRequestTimeoutMs(value: unknown): number {
 	return Math.min(Math.max(ms, ExplainSettingDefaults.minRequestTimeoutMs), ExplainSettingDefaults.maxRequestTimeoutMs);
 }
 
+/** How often consent is re-evaluated because the endpoint changed before dispatch. */
+const MAX_ENDPOINT_ATTEMPTS = 3;
+
+/** The provider and the endpoint it would send to, read at one instant. */
+interface IEndpointState {
+	readonly provider: IExplainModelProvider;
+	readonly remote: boolean;
+	readonly endpoint?: { readonly host: string; readonly model: string };
+}
+
+function isSameEndpointState(a: IEndpointState, b: IEndpointState): boolean {
+	return a.provider === b.provider
+		&& a.remote === b.remote
+		&& a.endpoint?.host === b.endpoint?.host
+		&& a.endpoint?.model === b.endpoint?.model;
+}
+
 /** Thrown internally to end a run with a typed failure. */
 class ExplainRunFailure extends Error {
 	constructor(readonly error: IExplainError, readonly issues: readonly IExplainIssue[] = []) {
@@ -174,19 +191,7 @@ export class ExplainService extends Disposable implements IExplainService {
 		checkCancelled();
 
 		// Provider first: with no provider nothing is read at all.
-		const provider = this._resolveProvider();
-		let remote: boolean;
-		let endpoint: { host: string; model: string } | undefined;
-		try {
-			remote = provider.isRemote();
-			const described = provider.describeEndpoint();
-			endpoint = described ? { host: described.host, model: described.model } : undefined;
-		} catch {
-			throw failure(ExplainErrorCode.NoProvider, `The explanation provider '${provider.id}' is not configured.`);
-		}
-		if (remote && !endpoint) {
-			throw failure(ExplainErrorCode.NoProvider, `The explanation provider '${provider.id}' has no endpoint configured.`);
-		}
+		this._endpointState();
 
 		if (!isEqualOrParent(request.resource, request.workspaceFolder)) {
 			throw failure(ExplainErrorCode.ContextEmpty, 'The document is not inside the workspace folder.');
@@ -200,33 +205,61 @@ export class ExplainService extends Disposable implements IExplainService {
 		// guarantees a cancelled or replaced run settles even if any step stalls.
 		const context = await raceCancellationError(this._collector.collect(normalizedRequest, token), token);
 		checkCancelled();
-		const disclosure = this._summary(provider, remote, endpoint, context, request);
-		setDisclosure(disclosure);
 		this._logService.trace(`[noesisExplain] collected ${context.files.length} files, ${context.totalBytes} bytes, ${context.totalRedactions} redactions`);
+
+		// The provider, its remoteness and its endpoint are re-read after
+		// collection (they may have changed meanwhile), consent is obtained for
+		// exactly that state, and the state is checked again synchronously right
+		// before dispatch. If it changed in between (e.g. host A → host B while
+		// the dialog was open, or loopback → remote), nothing is sent and consent
+		// is evaluated again for the new state.
+		let state = this._endpointState();
+		let disclosure = this._summary(state, context, request);
+		setDisclosure(disclosure);
 		if (context.files.length === 0) {
 			throw failure(ExplainErrorCode.ContextEmpty, 'Nothing could be disclosed: the selected file is excluded or unreadable.');
 		}
 
-		if (remote && !this._consent.hasRemembered(disclosure)) {
-			report(ExplainPhase.AwaitingConsent);
-			let decision: ExplainConsentDecision;
-			try {
-				decision = await raceCancellationError(this._consent.confirm(disclosure, token), token);
-			} catch (e) {
-				checkCancelled();
-				throw isCancellationError(e) ? e : failure(ExplainErrorCode.ConsentDenied, 'Consent could not be obtained.');
-			}
-			checkCancelled();
-			if (decision !== 'once' && decision !== 'always') {
-				throw failure(ExplainErrorCode.ConsentDenied, 'Sending the code was declined.');
-			}
-		}
-
-		report(ExplainPhase.Generating);
 		const budget = ExplainDepthBudgets[request.depth] ?? ExplainDepthBudgets.standard;
 		const prompt = buildExplainPrompt(normalizedRequest, context);
-		const response = await this._generate(provider, prompt, token);
+		let response: IExplainProviderResponse | undefined;
+		for (let attempt = 0; response === undefined; attempt++) {
+			if (attempt >= MAX_ENDPOINT_ATTEMPTS) {
+				throw failure(ExplainErrorCode.ConsentDenied, 'The provider endpoint kept changing before the request could be sent; nothing was sent.');
+			}
+			if (attempt > 0) {
+				state = this._endpointState();
+				disclosure = this._summary(state, context, request);
+				setDisclosure(disclosure);
+			}
+
+			if (state.remote && !this._consent.hasRemembered(disclosure)) {
+				report(ExplainPhase.AwaitingConsent);
+				let decision: ExplainConsentDecision;
+				try {
+					decision = await raceCancellationError(this._consent.confirm(disclosure, token), token);
+				} catch (e) {
+					checkCancelled();
+					throw isCancellationError(e) ? e : failure(ExplainErrorCode.ConsentDenied, 'Consent could not be obtained.');
+				}
+				checkCancelled();
+				if (decision !== 'once' && decision !== 'always') {
+					throw failure(ExplainErrorCode.ConsentDenied, 'Sending the code was declined.');
+				}
+			}
+
+			report(ExplainPhase.Generating);
+			// Synchronous from this check to the provider call: no await in between.
+			if (!isSameEndpointState(state, this._endpointState())) {
+				this._logService.trace('[noesisExplain] provider endpoint changed before dispatch; re-evaluating consent');
+				continue;
+			}
+			response = await this._generate(state.provider, prompt, token);
+		}
 		checkCancelled();
+		if (!response) {
+			throw failure(ExplainErrorCode.MalformedOutput, 'The provider returned no text.');
+		}
 
 		report(ExplainPhase.Compiling);
 		const parsed = parseExplainDraftPlan(response.text);
@@ -240,6 +273,24 @@ export class ExplainService extends Disposable implements IExplainService {
 		}
 		checkCancelled();
 		return { ok: true, planText: compiled.planText, issues: compiled.issues, disclosure };
+	}
+
+	/** Resolves the configured provider and reads its remoteness and endpoint now. */
+	private _endpointState(): IEndpointState {
+		const provider = this._resolveProvider();
+		let remote: boolean;
+		let endpoint: { host: string; model: string } | undefined;
+		try {
+			remote = provider.isRemote();
+			const described = provider.describeEndpoint();
+			endpoint = described ? { host: described.host, model: described.model } : undefined;
+		} catch {
+			throw failure(ExplainErrorCode.NoProvider, `The explanation provider '${provider.id}' is not configured.`);
+		}
+		if (remote && !endpoint) {
+			throw failure(ExplainErrorCode.NoProvider, `The explanation provider '${provider.id}' has no endpoint configured.`);
+		}
+		return endpoint ? { provider, remote, endpoint } : { provider, remote };
 	}
 
 	private _resolveProvider(): IExplainModelProvider {
@@ -316,7 +367,8 @@ export class ExplainService extends Disposable implements IExplainService {
 		}
 	}
 
-	private _summary(provider: IExplainModelProvider, remote: boolean, endpoint: { host: string; model: string } | undefined, context: IExplainContext, request: IExplainRequest): IExplainDisclosureSummary {
+	private _summary(state: IEndpointState, context: IExplainContext, request: IExplainRequest): IExplainDisclosureSummary {
+		const { provider, remote, endpoint } = state;
 		const base = {
 			providerId: provider.id,
 			providerDisplayName: provider.displayName,

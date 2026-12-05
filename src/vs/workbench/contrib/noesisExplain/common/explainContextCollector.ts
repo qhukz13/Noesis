@@ -241,13 +241,31 @@ export function raceExplainCancellation<T>(promise: Promise<T>, token: Cancellat
 	});
 }
 
-/** Byte accounting of a window over redacted lines: lines plus `\n` separators. */
-function windowBytes(lineBytes: readonly number[], start: number, end: number): number {
-	let bytes = end - start;
-	for (let i = start; i <= end; i++) {
-		bytes += lineBytes[i];
+/**
+ * Byte accounting of windows over redacted lines (lines plus `\n`
+ * separators) with prefix sums: built once in O(lines), each window is O(1),
+ * so growing a window line by line stays linear even for huge selections.
+ */
+export class ExplainLineBytes {
+	private readonly _prefix: number[];
+
+	constructor(lines: readonly string[]) {
+		this._prefix = new Array<number>(lines.length + 1);
+		this._prefix[0] = 0;
+		for (let i = 0; i < lines.length; i++) {
+			this._prefix[i + 1] = this._prefix[i] + utf8ByteLength(lines[i]);
+		}
 	}
-	return bytes;
+
+	/** UTF-8 bytes of the zero-based line `i`, without separator. */
+	line(i: number): number {
+		return this._prefix[i + 1] - this._prefix[i];
+	}
+
+	/** UTF-8 bytes of the zero-based inclusive window `[start, end]` joined with `\n`. */
+	window(start: number, end: number): number {
+		return this._prefix[end + 1] - this._prefix[start] + (end - start);
+	}
 }
 
 export class ExplainContextCollector {
@@ -509,13 +527,13 @@ export class ExplainContextCollector {
 			e--;
 		}
 		const radius = EXPLAIN_SEED_CONTEXT_LINES[request.depth] ?? EXPLAIN_SEED_CONTEXT_LINES.standard;
-		const lineBytes = snapshot.redactedLines.map(utf8ByteLength);
-		if (lineBytes[s] > cap) {
+		const bytes = new ExplainLineBytes(snapshot.redactedLines);
+		if (bytes.line(s) > cap) {
 			return undefined;
 		}
 		let a = s;
 		let b = s;
-		while (b < e && windowBytes(lineBytes, a, b + 1) <= cap) {
+		while (b < e && bytes.window(a, b + 1) <= cap) {
 			b++;
 		}
 		const wantedStart = Math.max(0, s - radius);
@@ -524,38 +542,38 @@ export class ExplainContextCollector {
 		let canGrowDown = b === e;
 		while (canGrowUp || canGrowDown) {
 			if (canGrowUp) {
-				canGrowUp = a > wantedStart && windowBytes(lineBytes, a - 1, b) <= cap;
+				canGrowUp = a > wantedStart && bytes.window(a - 1, b) <= cap;
 				if (canGrowUp) {
 					a--;
 				}
 			}
 			if (canGrowDown) {
-				canGrowDown = b < wantedEnd && windowBytes(lineBytes, a, b + 1) <= cap;
+				canGrowDown = b < wantedEnd && bytes.window(a, b + 1) <= cap;
 				if (canGrowDown) {
 					b++;
 				}
 			}
 		}
 		const truncated = a > wantedStart || b < wantedEnd;
-		return this._file(snapshot, explainContextFileId(1), a, b, lineBytes, truncated);
+		return this._file(snapshot, explainContextFileId(1), a, b, bytes, truncated);
 	}
 
 	/** Related file: its head, at most `maxLines` lines and `cap` bytes. */
 	private _headWindow(snapshot: ISnapshot, id: string, maxLines: number, cap: number): IExplainContextFile | undefined {
-		const lineBytes = snapshot.redactedLines.map(utf8ByteLength);
-		if (lineBytes[0] > cap) {
+		const bytes = new ExplainLineBytes(snapshot.redactedLines);
+		if (bytes.line(0) > cap) {
 			return undefined;
 		}
 		const last = Math.min(snapshot.lines.length, maxLines) - 1;
 		let b = 0;
-		while (b < last && windowBytes(lineBytes, 0, b + 1) <= cap) {
+		while (b < last && bytes.window(0, b + 1) <= cap) {
 			b++;
 		}
-		return this._file(snapshot, id, 0, b, lineBytes, b < snapshot.lines.length - 1);
+		return this._file(snapshot, id, 0, b, bytes, b < snapshot.lines.length - 1);
 	}
 
 	/** Builds the context file for the zero-based inclusive window `[a, b]`. */
-	private _file(snapshot: ISnapshot, id: string, a: number, b: number, lineBytes: readonly number[], truncated: boolean): IExplainContextFile {
+	private _file(snapshot: ISnapshot, id: string, a: number, b: number, lineBytes: ExplainLineBytes, truncated: boolean): IExplainContextFile {
 		return {
 			id,
 			relativePath: snapshot.relativePath,
@@ -565,7 +583,7 @@ export class ExplainContextCollector {
 			text: snapshot.redactedLines.slice(a, b + 1).join('\n'),
 			sourceText: snapshot.lines.slice(a, b + 1).join('\n'),
 			contentHash: snapshot.contentHash,
-			bytes: windowBytes(lineBytes, a, b),
+			bytes: lineBytes.window(a, b),
 			redactions: countExplainRedactions(snapshot.redactions, a, b),
 			truncated,
 		};

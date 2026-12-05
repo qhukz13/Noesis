@@ -66,15 +66,19 @@ class FakeProvider implements IExplainModelProvider {
 	readonly prompts: IExplainPrompt[] = [];
 	readonly tokens: CancellationToken[] = [];
 	readonly called = new DeferredPromise<void>();
+	/** The endpoint each prompt was actually sent to (read inside `generate`). */
+	readonly dispatchedTo: (IExplainEndpoint | undefined)[] = [];
 	constructor(
 		readonly id: string,
 		public respond: Respond,
-		private readonly _endpoint?: IExplainEndpoint,
+		/** Mutable, like a provider reading its settings: tests change it mid-run. */
+		public endpoint?: IExplainEndpoint,
 		readonly displayName = 'Fake provider',
 	) { }
-	isRemote(): boolean { return this._endpoint !== undefined && this._endpoint.host !== '127.0.0.1'; }
-	describeEndpoint(): IExplainEndpoint | undefined { return this._endpoint; }
+	isRemote(): boolean { return this.endpoint !== undefined && this.endpoint.host !== '127.0.0.1'; }
+	describeEndpoint(): IExplainEndpoint | undefined { return this.endpoint; }
 	generate(prompt: IExplainPrompt, token: CancellationToken): Promise<IExplainProviderResponse> {
+		this.dispatchedTo.push(this.endpoint ? { ...this.endpoint } : undefined);
 		this.prompts.push(prompt);
 		this.tokens.push(token);
 		this.called.complete();
@@ -91,14 +95,20 @@ class FakeConsent implements IExplainConsentService {
 	private readonly _remembered = new Set<string>();
 	revoked = 0;
 	private _key(s: IExplainDisclosureSummary) { return `${s.workspaceFolder?.toString()}|${s.endpoint?.host}|${s.endpoint?.model}`; }
+	/** Runs while the dialog is "open" (before the answer), e.g. to change the provider endpoint. */
+	whileOpen: ((summary: IExplainDisclosureSummary) => void) | undefined;
+	/** Per-call answers; `decision` is used once these run out. */
+	readonly decisions: ExplainConsentDecision[] = [];
 	async confirm(summary: IExplainDisclosureSummary, _token: CancellationToken): Promise<ExplainConsentDecision> {
 		this.summaries.push(summary);
 		this.asked.complete();
 		await this.gate?.p;
-		if (this.decision === 'always') {
+		this.whileOpen?.(summary);
+		const decision = this.decisions.shift() ?? this.decision;
+		if (decision === 'always') {
 			this._remembered.add(this._key(summary));
 		}
-		return this.decision;
+		return decision;
 	}
 	hasRemembered(summary: IExplainDisclosureSummary): boolean { return this._remembered.has(this._key(summary)); }
 	async revokeAll(): Promise<void> { this._remembered.clear(); this.revoked++; }
@@ -309,6 +319,104 @@ suite('Noesis explain service', () => {
 		await service.revokeConsent();
 		assert.strictEqual(consent.revoked, 1);
 		assert.strictEqual(failure((await explain()).result).error.code, ExplainErrorCode.ConsentDenied);
+	});
+
+	test('host changed while the consent dialog is open: consent is asked again for the new host; declining sends nothing', async () => {
+		const provider = await remote();
+		consent.whileOpen = () => {
+			provider.endpoint = { host: 'other.example.net', model: 'model-a' };
+			consent.whileOpen = undefined;
+		};
+		consent.decisions.push('once', 'deny');
+		const failed = failure((await explain()).result);
+		assert.strictEqual(failed.error.code, ExplainErrorCode.ConsentDenied);
+		assert.deepStrictEqual(consent.summaries.map(s => s.endpoint?.host), ['api.example.com', 'other.example.net']);
+		assert.strictEqual(provider.prompts.length, 0, 'nothing reached the unapproved host');
+		assert.strictEqual(failed.disclosure?.endpoint?.host, 'other.example.net');
+	});
+
+	test('host changed while the consent dialog is open: the request goes only to the host approved last', async () => {
+		const provider = await remote();
+		consent.whileOpen = () => {
+			provider.endpoint = { host: 'other.example.net', model: 'model-a' };
+			consent.whileOpen = undefined;
+		};
+		consent.decisions.push('once', 'once');
+		const { result } = await explain();
+		assert.ok(result.ok);
+		assert.deepStrictEqual(consent.summaries.map(s => s.endpoint?.host), ['api.example.com', 'other.example.net']);
+		assert.deepStrictEqual(provider.dispatchedTo, [{ host: 'other.example.net', model: 'model-a' }]);
+		assert.deepStrictEqual(result.disclosure.endpoint, { host: 'other.example.net', model: 'model-a' });
+	});
+
+	test('model changed while "always" is being given: the new model needs its own consent', async () => {
+		const provider = await remote();
+		consent.whileOpen = () => {
+			provider.endpoint = { host: 'api.example.com', model: 'model-b' };
+			consent.whileOpen = undefined;
+		};
+		consent.decisions.push('always', 'deny');
+		const failed = failure((await explain()).result);
+		assert.strictEqual(failed.error.code, ExplainErrorCode.ConsentDenied);
+		assert.deepStrictEqual(consent.summaries.map(s => s.endpoint?.model), ['model-a', 'model-b']);
+		assert.strictEqual(provider.prompts.length, 0);
+	});
+
+	test('loopback provider turned remote during collection: consent is required before anything is sent', async () => {
+		const provider = register(new FakeProvider('fixture', respondWith(VALID_DRAFT), { host: '127.0.0.1', model: 'local' }));
+		const gate = blockCollection();
+		consent.decision = 'deny';
+		const pending = explain();
+		await gate.reached.p;
+		provider.endpoint = { host: 'api.example.com', model: 'model-a' };
+		gate.release.complete();
+		const failed = failure((await pending).result);
+		assert.strictEqual(failed.error.code, ExplainErrorCode.ConsentDenied);
+		assert.strictEqual(consent.summaries.length, 1);
+		assert.strictEqual(consent.summaries[0].remote, true);
+		assert.strictEqual(consent.summaries[0].endpoint?.host, 'api.example.com');
+		assert.strictEqual(provider.prompts.length, 0);
+	});
+
+	test('provider setting switched to a remote provider during collection: consent is required for it', async () => {
+		const local = register(new FakeProvider('fixture', respondWith(VALID_DRAFT)));
+		const other = register(new FakeProvider('openaiCompatible', respondWith(VALID_DRAFT), { host: 'api.example.com', model: 'model-a' }));
+		const gate = blockCollection();
+		consent.decision = 'deny';
+		const pending = explain();
+		await gate.reached.p;
+		await configuration.setUserConfiguration('noesis.explain.provider', 'openaiCompatible');
+		gate.release.complete();
+		const failed = failure((await pending).result);
+		assert.strictEqual(failed.error.code, ExplainErrorCode.ConsentDenied);
+		assert.strictEqual(failed.disclosure?.providerId, 'openaiCompatible');
+		assert.strictEqual(local.prompts.length + other.prompts.length, 0);
+	});
+
+	test('an endpoint change from a progress listener right before dispatch is caught', async () => {
+		const provider = await remote();
+		consent.decision = 'once';
+		let changed = false;
+		const result = await service.explain(request(), p => {
+			if (p.phase === ExplainPhase.Generating && !changed) {
+				changed = true;
+				provider.endpoint = { host: 'late.example.net', model: 'model-a' };
+			}
+		}, CancellationToken.None);
+		assert.ok(result.ok);
+		assert.deepStrictEqual(consent.summaries.map(s => s.endpoint?.host), ['api.example.com', 'late.example.net']);
+		assert.deepStrictEqual(provider.dispatchedTo, [{ host: 'late.example.net', model: 'model-a' }]);
+	});
+
+	test('an endpoint that keeps changing is never sent to', async () => {
+		const provider = await remote();
+		let n = 0;
+		consent.whileOpen = () => { provider.endpoint = { host: `host${++n}.example.net`, model: 'model-a' }; };
+		consent.decision = 'once';
+		const failed = failure((await explain()).result);
+		assert.strictEqual(failed.error.code, ExplainErrorCode.ConsentDenied);
+		assert.strictEqual(consent.summaries.length, 3);
+		assert.strictEqual(provider.prompts.length, 0);
 	});
 
 	test('cancellation while waiting for consent resolves cancelled and sends nothing', async () => {
