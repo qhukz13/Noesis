@@ -15,6 +15,7 @@ import { Action2, MenuId, registerAction2 } from '../../../../../platform/action
 import { IContextKeyService, RawContextKey } from '../../../../../platform/contextkey/common/contextkey.js';
 import { IDialogService } from '../../../../../platform/dialogs/common/dialogs.js';
 import { ServicesAccessor } from '../../../../../platform/instantiation/common/instantiation.js';
+import { ILabelService } from '../../../../../platform/label/common/label.js';
 import { INotificationService, Severity } from '../../../../../platform/notification/common/notification.js';
 import { IProgressService, ProgressLocation } from '../../../../../platform/progress/common/progress.js';
 import { IQuickInputService, IQuickPickItem } from '../../../../../platform/quickinput/common/quickInput.js';
@@ -23,7 +24,7 @@ import { IWorkspaceContextService } from '../../../../../platform/workspace/comm
 import { IEditorService } from '../../../../services/editor/common/editorService.js';
 import { IPreferencesService } from '../../../../services/preferences/common/preferences.js';
 import { IWalkthroughService } from '../../../noesisWalkthrough/browser/walkthroughService.js';
-import { EXPLAIN_API_KEY_SECRET, EXPLAIN_MAX_QUESTION_LENGTH, EXPLAIN_ORIGIN_SCHEME, ExplainCommandIds, ExplainDepth, ExplainDepthBudgets, ExplainErrorCode, ExplainPhase, IExplainFailure, IExplainIssue, IExplainRequest } from '../../common/explain.js';
+import { EXPLAIN_API_KEY_SECRET, EXPLAIN_MAX_QUESTION_LENGTH, EXPLAIN_ORIGIN_SCHEME, ExplainCommandIds, ExplainDepth, ExplainDepthBudgets, ExplainErrorCode, ExplainPhase, IExplainFailure, IExplainRequest } from '../../common/explain.js';
 import { IExplainService } from '../../common/explainService.js';
 
 const category = localize2('noesis', "Noesis");
@@ -43,7 +44,7 @@ class ExplainEditorContext extends Disposable {
 		update();
 	}
 }
-registerEditorContribution('noesis.explain.editorContext', ExplainEditorContext, EditorContributionInstantiation.Eager);
+registerEditorContribution('noesis.explain.editorContext', ExplainEditorContext, EditorContributionInstantiation.AfterFirstRender);
 
 /** Native inputs with explicit accessible names and deterministic disposal on Escape. */
 async function input(quick: IQuickInputService, title: string, placeholder: string, prompt: string, password = false): Promise<string | undefined> {
@@ -51,7 +52,6 @@ async function input(quick: IQuickInputService, title: string, placeholder: stri
 	try {
 		const box = store.add(quick.createInputBox());
 		box.title = title;
-		box.ariaLabel = title;
 		box.placeholder = placeholder;
 		box.prompt = prompt;
 		box.password = password;
@@ -97,7 +97,7 @@ async function pick<T extends IQuickPickItem>(quick: IQuickInputService, title: 
 	}
 }
 
-function showIssues(dialogs: IDialogService, issues: readonly Pick<IExplainIssue, 'code' | 'message'>[]): Promise<void> {
+function showIssues(dialogs: IDialogService, issues: readonly { code: string; message: string }[]): Promise<void> {
 	return dialogs.info(localize('detailsTitle', "Explanation Details"), issues.length
 		? issues.map(issue => localize('issue', "{0}: {1}", issue.code, issue.message)).join('\n')
 		: localize('noDetails', "The provider returned no additional details."));
@@ -152,7 +152,18 @@ export class ExplainSelectionAction extends Action2 {
 		const resource = model.uri;
 		// Snapshot the source before quick input takes focus. Monaco columns are already UTF-16.
 		const range = { startLine: selection.startLineNumber - 1, startColumn: selection.startColumn - 1, endLine: selection.endLineNumber - 1, endColumn: selection.endColumn - 1 };
-		const excerpt = model.getValueInRange(selection).slice(0, 160).replace(/\s+/g, ' ');
+		const selectedText = model.getValueInRange(selection).replace(/\s+/g, ' ');
+		let excerpt = '';
+		// Iterate code points so the UTF-16 length limit cannot split a surrogate pair.
+		for (const character of selectedText) {
+			if (excerpt.length + character.length > 160) { break; }
+			excerpt += character;
+		}
+		const contextPrompt = excerpt
+			? excerpt.length < selectedText.length
+				? localize('selectionContextTruncated', "Selected code: {0}…", excerpt)
+				: localize('selectionContext', "Selected code: {0}", excerpt)
+			: localize('cursorContext', "Explain code around the cursor in {0}.", accessor.get(ILabelService).getUriLabel(resource, { relative: true }));
 		const quick = accessor.get(IQuickInputService);
 		const service = accessor.get(IExplainService);
 		const walkthrough = accessor.get(IWalkthroughService);
@@ -165,9 +176,7 @@ export class ExplainSelectionAction extends Action2 {
 				const replace = { label: localize('replace', "Replace Running Explanation") };
 				if (await pick(quick, localize('busy', "An Explanation Is Running"), [keep, replace], keep) !== replace) { return; }
 			}
-			const question = await input(quick, localize('questionTitle', "Explain with Noesis — Question"), localize('questionPlaceholder', "What do you want to understand? (optional)"), excerpt
-				? localize('selectionContext', "Selected code: {0}…", excerpt)
-				: localize('cursorContext', "Explain code around the cursor in {0}.", resource.path));
+			const question = await input(quick, localize('questionTitle', "Explain with Noesis — Question"), localize('questionPlaceholder', "What do you want to understand? (optional)"), contextPrompt);
 			if (question === undefined) { return; }
 			const depths = (['overview', 'standard', 'deep'] satisfies ExplainDepth[]).map(depth => ({
 				depth,
@@ -198,7 +207,10 @@ export class ExplainSelectionAction extends Action2 {
 					}
 					const caveat = localize('caveat', "Source matching does not verify the explanation's correctness.");
 					if (result.issues.length) {
-						notifications.prompt(Severity.Info, localize('dropped', "{0} items were dropped. {1}", result.issues.length, caveat), [{ label: localize('details', "Show Details"), run: () => showIssues(dialogs, result.issues) }]);
+						const message = result.issues.length === 1
+							? localize('droppedOne', "1 item was dropped. {0}", caveat)
+							: localize('dropped', "{0} items were dropped. {1}", result.issues.length, caveat);
+						notifications.prompt(Severity.Info, message, [{ label: localize('details', "Show Details"), run: () => showIssues(dialogs, result.issues) }]);
 					} else { notifications.info(caveat); }
 				}, () => cancellation.cancel());
 			} catch (error) {
