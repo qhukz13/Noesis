@@ -34,7 +34,7 @@ Option 2 reuses all of this and keeps every v0.2 guarantee. The model still retu
 
 - **Opaque destination.** An extension decides where a native request goes, so a "local" vendor such as Ollama cannot be verified and is treated as remote. Its authentication never implies consent.
 - **Extension trust.** A malicious installed extension can register a vendor or a model. Consent names the vendor, the extension id and the model, and the pre-dispatch check catches a change of any of them. It cannot protect against an extension the user has already chosen to trust.
-- **Strict output.** Only text parts form the draft and count toward the 1 MiB UTF-8 response limit. Data parts (including usage and stateful markers) and thinking parts are dropped without interpreting, logging or forwarding their content. Tool calls and unknown part types are rejected as malformed. This allows Copilot's trailing provider metadata without exposing reasoning or executing tools.
+- **Strict output.** Tool calls, data and thinking parts are rejected as malformed. A provider that always streams thinking parts will not work until this is relaxed deliberately.
 - **System role.** A provider that ignores the system message loses the draft schema. Its output then fails parsing (`malformedOutput`); nothing unsafe happens.
 - **No output token budget.** The output token budget is not passed, because native options are provider-specific. The 1 MiB response limit and the request timeout still apply.
 - **Unenforced setting scope.** The settings schema is still unregistered, so application scope is not enforced (see the module README).
