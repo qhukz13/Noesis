@@ -1,6 +1,6 @@
-# Noesis — Phase 1 build record
+# Noesis — build record
 
-Status: **Complete — build, UI edit/save and clean shutdown verified** · Recorded: 2026-11-29 · Task: P1-001
+Historical Phase 1 status: **Complete — build, UI edit/save and clean shutdown verified** · Recorded: 2026-11-29 · Task: P1-001
 
 ## Checkout and environment
 
@@ -102,4 +102,27 @@ Ctrl+Shift+W closed the editor window. The launch process exited 0 and the exten
 
 **P1-001 / Phase 1 complete; ENG-001 satisfied on this machine.** Pinned dependencies, client/extensions/Copilot build, real X11 launch, disposable-file edit/save and clean shutdown all succeeded. Logs/screenshots/fixture remain outside the repository for inspection. No Noesis feature implementation, product rebranding, upstream source/license changes, commit or push was performed.
 
-Stop here. Next feature task is P2-001: minimal deterministic fixture-driven walkthrough schema/session engine, validated file/range anchors and source-linked playback through existing editor services. Include stale/missing references and cancellation/restoration checks; no model integration or source writes. See CURRENT_TASK.md and HANDOFF.md.
+The Phase 1 stopping point above is historical. Current authorization is in [CURRENT_TASK](CURRENT_TASK.md); v0.1 results and the next milestone are in [HANDOFF](HANDOFF.md).
+
+## Walkthrough prototype
+
+Recorded: 2026-12-04 · **v0.1 complete on `066441e` (orch/integration)**
+
+Verified on integrated revision `066441e` (2026-12-05): NW-01 + NW-04c fixtures + NW-02b engine head `995f09e` + NW-03 UI head `6058ee3` + NW-05/05b/05c harness. Full client typecheck (`tsc -p src/tsconfig.json --noEmit --skipLibCheck`), oxlint on the contribution and fast transpile pass. Node unit tests: 100 passing; renderer tests: 31 passing, 0 failing; fixture oracle: 22 passing; real-app e2e: 10/10 scenarios pass. [TESTING](TESTING.md) records coverage and limitations.
+
+Full compile: `gulp compile` finished with 0 errors (2.17 min). The Copilot extension compile (`pnpm -C extensions/copilot run compile`) passed. `pnpm run compile` itself is not usable here because a nested pnpm v11.8.0 is on PATH; the gulp entry point was run directly under Node 24.22.3.
+
+```bash
+export PATH=$HOME/.local/share/noesis-toolchain/node-v24.22.3-linux-x64/bin:$PATH
+# in a checkout of orch/integration with dependencies installed (e.g. ~/Projects/noesis-worktrees/_build)
+node build/next/index.ts transpile
+WS=$(bash test/noesis/demo-workspace.sh)
+VSCODE_SKIP_PRELAUNCH=1 ./scripts/code.sh "$WS" --user-data-dir /tmp/noesis-demo/profile --extensions-dir /tmp/noesis-demo/extensions
+# tests
+node --test test/noesis/fixtures.test.mjs
+node node_modules/mocha/bin/mocha.js test/unit/node/index.ts --delay --ui=tdd --exit --runGlob '**/noesisWalkthrough/test/{common,node}/**/*.test.js'
+VSCODE_SKIP_PRELAUNCH=1 ./scripts/test.sh --runGlob '**/noesisWalkthrough/test/browser/**/*.test.js'
+node test/noesis/e2e/walkthrough.e2e.mjs --out /tmp/noesis-e2e
+```
+
+See the [handoff demo](HANDOFF.md#demo). Verification is limited to Void Linux X11; no screen-reader test yet.
