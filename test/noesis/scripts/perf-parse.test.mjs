@@ -2,6 +2,10 @@
 // Licensed under the MIT License.
 
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { describe, test } from 'node:test';
 import {
 	PROCESS_CLASSES,
@@ -9,6 +13,8 @@ import {
 	classifyProcess,
 	computeIdleCpuSummary,
 	computeStartupTimers,
+	createPeakMemoryTracker,
+	finalizePeakMemory,
 	formatSummaryMarkdown,
 	isOtherHeavyProcess,
 	parseAuxvClkTck,
@@ -22,7 +28,10 @@ import {
 	parseStatusVmRss,
 	selectProcessTreePids,
 	summarizeNumbers,
+	summarizeProcessMemorySnapshot,
+	updatePeakMemoryTracker,
 } from '../../../scripts/noesis/perf/metrics.mjs';
+import { createIsolatedScratchFile } from '../../../scripts/noesis/perf/bench.mjs';
 
 describe('parseSmapsRollup', () => {
 	test('parses Linux /proc/<pid>/smaps_rollup KiB metrics', () => {
@@ -530,5 +539,176 @@ describe('summarizeNumbers, aggregateRuns and formatSummaryMarkdown', () => {
 		});
 		assert.match(md, /PARTIAL \(interactive:/);
 		assert.match(md, /200\.0 MiB/);
+	});
+});
+
+describe('PSS fallback separation, incomplete totals, and aggregate exclusion', () => {
+	test('summarizeProcessMemorySnapshot stores fallback RSS separately and marks incomplete PSS totals null', () => {
+		const complete = summarizeProcessMemorySnapshot([
+			{ pid: 10, comm: 'code-oss', class: 'main', pssKb: 61440, rssKb: 90000, fallbackRssKb: null, pssFallbackUsed: false },
+			{ pid: 11, comm: 'code-oss', class: 'renderer', pssKb: 143360, rssKb: 220000, fallbackRssKb: null, pssFallbackUsed: false },
+		]);
+		assert.equal(complete.pssComplete, true);
+		assert.equal(complete.pssStatus, 'complete');
+		assert.equal(complete.pssFallbackUsed, false);
+		assert.equal(complete.totalPssKb, 204800);
+		assert.equal(complete.totalPssMiB, 200);
+		assert.equal(complete.byClass.main.pssMiB, 60);
+		assert.equal(complete.byClass.renderer.pssMiB, 140);
+		assert.deepEqual(complete.fallbackProcessRss, []);
+
+		const fallback = summarizeProcessMemorySnapshot([
+			{ pid: 10, comm: 'code-oss', class: 'main', pssKb: 61440, rssKb: 90000, fallbackRssKb: null, pssFallbackUsed: false },
+			{ pid: 11, comm: 'code-oss', class: 'renderer', pssKb: null, rssKb: 220000, fallbackRssKb: 220000, pssFallbackUsed: true },
+		]);
+		assert.equal(fallback.pssComplete, false);
+		assert.equal(fallback.pssStatus, 'incomplete');
+		assert.equal(fallback.pssFallbackUsed, true);
+		// Incomplete PSS totals MUST be null (never include fallback RSS).
+		assert.equal(fallback.totalPssKb, null);
+		assert.equal(fallback.totalPssMiB, null);
+		assert.equal(fallback.partialPssKb, 61440);
+		assert.equal(fallback.partialPssMiB, 60);
+		// Affected class PSS is unavailable; unaffected class keeps its real PSS.
+		assert.equal(fallback.byClass.main.pssComplete, true);
+		assert.equal(fallback.byClass.main.pssMiB, 60);
+		assert.equal(fallback.byClass.renderer.pssComplete, false);
+		assert.equal(fallback.byClass.renderer.pssKb, null);
+		assert.equal(fallback.byClass.renderer.pssMiB, null);
+		assert.deepEqual(fallback.fallbackPids, [11]);
+		assert.deepEqual(fallback.fallbackProcessRss, [
+			{ pid: 11, class: 'renderer', comm: 'code-oss', rssKb: 220000, rssMiB: 214.84 },
+		]);
+		assert.equal('totalRssKb' in fallback, false);
+	});
+
+	test('peak memory tracker excludes fallback-RSS samples and marks peak unavailable when incomplete', () => {
+		const tracker = createPeakMemoryTracker();
+		const completeSnap = summarizeProcessMemorySnapshot([
+			{ pid: 10, comm: 'code-oss', class: 'main', pssKb: 102400, rssKb: 120000, fallbackRssKb: null, pssFallbackUsed: false },
+		]);
+		const incompleteSnap = summarizeProcessMemorySnapshot([
+			{ pid: 10, comm: 'code-oss', class: 'main', pssKb: 102400, rssKb: 120000, fallbackRssKb: null, pssFallbackUsed: false },
+			{ pid: 11, comm: 'code-oss', class: 'renderer', pssKb: null, rssKb: 500000, fallbackRssKb: 500000, pssFallbackUsed: true },
+		]);
+
+		updatePeakMemoryTracker(tracker, completeSnap, 1000, 'startup');
+		updatePeakMemoryTracker(tracker, incompleteSnap, 2000, 'settle');
+
+		const peak = finalizePeakMemory(tracker);
+		assert.equal(peak.pssComplete, false);
+		assert.equal(peak.pssStatus, 'incomplete');
+		assert.equal(peak.pssFallbackUsed, true);
+		assert.equal(peak.peakPssKb, null);
+		assert.equal(peak.peakPssMiB, null);
+		assert.equal(peak.incompleteSampleCount, 1);
+		assert.deepEqual(peak.fallbackPids, [11]);
+		// Complete observation is kept separate as diagnostic, never polluted by 500000 kB RSS.
+		assert.equal(peak.observedCompletePeakPssKb, 102400);
+		assert.equal(peak.observedCompletePeakPssMiB, 100);
+	});
+
+	test('aggregateRuns and formatSummaryMarkdown exclude incomplete PSS runs from PSS aggregates', () => {
+		const completeSettle = summarizeProcessMemorySnapshot([
+			{ pid: 10, comm: 'code-oss', class: 'main', pssKb: 61440, rssKb: 80000, fallbackRssKb: null, pssFallbackUsed: false },
+			{ pid: 11, comm: 'code-oss', class: 'renderer', pssKb: 143360, rssKb: 200000, fallbackRssKb: null, pssFallbackUsed: false },
+		]);
+		const fallbackSettle = summarizeProcessMemorySnapshot([
+			{ pid: 20, comm: 'code-oss', class: 'main', pssKb: 61440, rssKb: 80000, fallbackRssKb: null, pssFallbackUsed: false },
+			{ pid: 21, comm: 'code-oss', class: 'renderer', pssKb: null, rssKb: 900000, fallbackRssKb: 900000, pssFallbackUsed: true },
+		]);
+		const completePeakTracker = createPeakMemoryTracker();
+		updatePeakMemoryTracker(completePeakTracker, completeSettle, 1500, 'settle');
+		const incompletePeakTracker = createPeakMemoryTracker();
+		updatePeakMemoryTracker(incompletePeakTracker, fallbackSettle, 1500, 'settle');
+
+		const runs = [
+			{
+				runIndex: 1,
+				loadAvgBefore: [0.3, 0.2, 0.2],
+				highLoadWarning: false,
+				otherHeavyProcesses: [],
+				error: null,
+				startup: { wall: { workbenchReadyMs: 3000, editorInteractiveMs: 3400 }, timers: { ellapsed: 2800 } },
+				memoryAtSettle: completeSettle,
+				peakMemory: finalizePeakMemory(completePeakTracker),
+				idleCpu: { totalCpuSeconds: 0.2, totalAvgPctOfOneCore: 0.7, byClass: {} },
+			},
+			{
+				runIndex: 2,
+				loadAvgBefore: [0.4, 0.2, 0.2],
+				highLoadWarning: false,
+				otherHeavyProcesses: [],
+				error: null,
+				startup: { wall: { workbenchReadyMs: 3100, editorInteractiveMs: 3500 }, timers: { ellapsed: 2900 } },
+				memoryAtSettle: fallbackSettle,
+				peakMemory: finalizePeakMemory(incompletePeakTracker),
+				idleCpu: { totalCpuSeconds: 0.3, totalAvgPctOfOneCore: 1.0, byClass: {} },
+			},
+		];
+
+		const summary = aggregateRuns(runs);
+		assert.equal(summary.completedRuns, 2);
+		assert.equal(summary.memoryAtSettle.anyPssFallbackUsed, true);
+		assert.equal(summary.memoryAtSettle.excludedIncompleteRuns, 1);
+		assert.equal(summary.memoryAtSettle.totalPssMiB.count, 1);
+		assert.equal(summary.memoryAtSettle.totalPssMiB.median, 200);
+		assert.equal(summary.memoryAtSettle.byClassPssMiB.main.count, 2);
+		assert.equal(summary.memoryAtSettle.byClassPssMiB.renderer.count, 1);
+		assert.equal(summary.memoryAtSettle.byClassPssMiB.renderer.median, 140);
+		assert.equal(summary.peakMemory.anyPssFallbackUsed, true);
+		assert.equal(summary.peakMemory.excludedIncompleteRuns, 1);
+		assert.equal(summary.peakMemory.peakPssMiB.count, 1);
+		assert.equal(summary.peakMemory.peakPssMiB.median, 200);
+
+		const md = formatSummaryMarkdown({
+			timestamp: '2026-12-08T00:00:00.000Z',
+			config: { runs: 2, settleSeconds: 10, idleSeconds: 10, extensionsEnabled: false, workspaceMode: 'copy', workspaceSource: '/tmp/ws', targetFile: 'order.mjs' },
+			environment: { buildMode: { kind: 'dev', isDevBuild: true, entry: 'out/ via scripts/code.sh' } },
+			warnings: ['Run 2: smaps_rollup PSS unavailable for PID(s) 21'],
+			runs,
+			summary,
+		});
+		assert.match(md, /unavailable \(PSS incomplete\)/);
+		assert.match(md, /excluded from PSS aggregates/);
+		assert.doesNotMatch(md, /Total.*RSS/i);
+	});
+});
+
+describe('isolated scratch buffer protects autosave-enabled readonly workspaces', () => {
+	test('creates scratch file outside an autosave-enabled workspace and leaves workspace files unchanged', () => {
+		const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'noesis-perf-scratch-test-'));
+		try {
+			const ws = path.join(tmp, 'readonly-ws');
+			const runTmp = path.join(tmp, 'run-1');
+			fs.mkdirSync(path.join(ws, '.vscode'), { recursive: true });
+			const settingsPath = path.join(ws, '.vscode', 'settings.json');
+			const targetPath = path.join(ws, 'order.mjs');
+			fs.writeFileSync(settingsPath, JSON.stringify({
+				'files.autoSave': 'afterDelay',
+				'files.autoSaveDelay': 1,
+				'[javascript]': { 'files.autoSave': 'afterDelay' },
+			}, null, '\t'));
+			fs.writeFileSync(targetPath, 'export const order = 1;\n');
+
+			const hash = p => createHash('sha256').update(fs.readFileSync(p)).digest('hex');
+			const beforeTarget = hash(targetPath);
+			const beforeSettings = hash(settingsPath);
+
+			const scratchPath = createIsolatedScratchFile(runTmp, targetPath, [ws]);
+			assert.equal(path.basename(scratchPath), 'noesis-perf-scratch.txt');
+			assert.equal(path.relative(fs.realpathSync(ws), scratchPath).startsWith('..'), true);
+			assert.equal(fs.readFileSync(scratchPath, 'utf8'), 'export const order = 1;\n');
+
+			// Simulate autosave writing typed text into the scratch buffer.
+			fs.writeFileSync(scratchPath, 'xexport const order = 1;\n');
+			assert.equal(hash(targetPath), beforeTarget);
+			assert.equal(hash(settingsPath), beforeSettings);
+
+			// Guard refuses creating a scratch buffer inside the protected workspace.
+			assert.throws(() => createIsolatedScratchFile(path.join(ws, 'nested'), targetPath, [ws]), /must be outside/);
+		} finally {
+			fs.rmSync(tmp, { recursive: true, force: true });
+		}
 	});
 });

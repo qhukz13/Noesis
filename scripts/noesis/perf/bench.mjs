@@ -27,6 +27,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import { createRequire } from 'node:module';
 import * as net from 'node:net';
@@ -35,11 +36,12 @@ import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import {
-	PROCESS_CLASSES,
 	aggregateRuns,
 	classifyProcess,
 	computeIdleCpuSummary,
 	computeStartupTimers,
+	createPeakMemoryTracker,
+	finalizePeakMemory,
 	formatSummaryMarkdown,
 	isOtherHeavyProcess,
 	kbToMiB,
@@ -53,6 +55,8 @@ import {
 	parseStatusVmRss,
 	roundTo,
 	selectProcessTreePids,
+	summarizeProcessMemorySnapshot,
+	updatePeakMemoryTracker,
 } from './metrics.mjs';
 
 const DEFAULT_REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -379,29 +383,15 @@ function detectOtherHeavyProcesses(excludePids = new Set()) {
  * Sample the launched process tree from /proc:
  * - Discovers all processes in rootPgid + descendants of rootPid via ppid.
  * - Reads /proc/<pid>/cmdline + /proc/<pid>/environ to classify each process.
- * - Reads /proc/<pid>/smaps_rollup for PSS (explicit RSS fallback flagged if unavailable).
+ * - Reads /proc/<pid>/smaps_rollup for PSS.
+ * - If smaps_rollup Pss is unavailable for a process, stores fallback RSS separately
+ *   (`fallbackRssKb`, never in `pssKb`) and marks tree/class PSS incomplete (`null`).
  * - Never sums RSS as a headline metric.
  */
 function sampleProcessTree(rootPid, rootPgid) {
 	const allStats = readAllProcStats();
 	const treePids = selectProcessTreePids(allStats, rootPid, rootPgid);
-	const byClass = {};
-	for (const cls of PROCESS_CLASSES) {
-		byClass[cls] = {
-			count: 0,
-			pssKb: 0,
-			pssMiB: 0,
-			pssAnonKb: 0,
-			pssFileKb: 0,
-			pssShmemKb: 0,
-			swapPssKb: 0,
-			pssFallbackUsed: false,
-		};
-	}
-
 	const processes = [];
-	const fallbackPids = [];
-	let totalPssKb = 0;
 
 	for (const st of allStats) {
 		if (!treePids.has(st.pid)) {
@@ -413,8 +403,9 @@ function sampleProcessTree(rootPid, rootPgid) {
 		const environ = parseProcEnviron(envBuf);
 		const cls = classifyProcess(cmdline, environ, st.comm);
 
-		let pssKb = 0;
+		let pssKb = null;
 		let rssKb = null;
+		let fallbackRssKb = null;
 		let pssAnonKb = null;
 		let pssFileKb = null;
 		let pssShmemKb = null;
@@ -442,30 +433,18 @@ function sampleProcessTree(rootPid, rootPgid) {
 				swapPssKb = rollup.swapPssKb;
 				source = 'smaps_rollup';
 			} else {
-				// Explicit RSS fallback with flag (only when smaps_rollup Pss is unavailable)
+				// smaps_rollup Pss unavailable: keep pssKb null and store fallback RSS separately.
 				const statusText = safeReadFileText(`/proc/${st.pid}/status`);
 				if (statusText === null && !fs.existsSync(`/proc/${st.pid}`)) {
 					continue;
 				}
 				const fallbackRss = rollup?.rssKb ?? parseStatusVmRss(statusText) ?? (st.rssPages * 4);
-				pssKb = fallbackRss;
+				pssKb = null;
 				rssKb = fallbackRss;
+				fallbackRssKb = fallbackRss;
 				source = 'rss-fallback';
 				pssFallbackUsed = true;
-				fallbackPids.push(st.pid);
 			}
-		}
-
-		totalPssKb += pssKb;
-		const bucket = byClass[cls] ?? byClass.other;
-		bucket.count += 1;
-		bucket.pssKb += pssKb;
-		bucket.pssAnonKb += pssAnonKb ?? 0;
-		bucket.pssFileKb += pssFileKb ?? 0;
-		bucket.pssShmemKb += pssShmemKb ?? 0;
-		bucket.swapPssKb += swapPssKb ?? 0;
-		if (pssFallbackUsed) {
-			bucket.pssFallbackUsed = true;
 		}
 
 		processes.push({
@@ -481,6 +460,8 @@ function sampleProcessTree(rootPid, rootPgid) {
 			pssKb,
 			pssMiB: kbToMiB(pssKb),
 			rssKb,
+			fallbackRssKb,
+			fallbackRssMiB: kbToMiB(fallbackRssKb),
 			pssAnonKb,
 			pssFileKb,
 			pssShmemKb,
@@ -491,19 +472,40 @@ function sampleProcessTree(rootPid, rootPgid) {
 		});
 	}
 
-	for (const cls of PROCESS_CLASSES) {
-		byClass[cls].pssMiB = kbToMiB(byClass[cls].pssKb);
-	}
-
+	const summary = summarizeProcessMemorySnapshot(processes);
 	return {
-		processCount: processes.length,
-		totalPssKb,
-		totalPssMiB: kbToMiB(totalPssKb),
-		pssFallbackUsed: fallbackPids.length > 0,
-		fallbackPids,
-		byClass,
+		...summary,
 		processes,
 	};
+}
+
+function sha256File(filePath) {
+	return createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+}
+
+/**
+ * Create an isolated scratch buffer outside the workspace (and checkouts) seeded
+ * from the workspace target file so keystrokes can never mutate --workspace-readonly
+ * even if workspace/language settings enable files.autoSave.
+ */
+export function createIsolatedScratchFile(runTmp, absTargetFile, protectedDirs) {
+	const scratchDir = realpathOfNearestExisting(path.join(runTmp, 'scratch'));
+	const scratchFile = path.join(scratchDir, 'noesis-perf-scratch.txt');
+	for (const dir of protectedDirs) {
+		const resolvedDir = realpathOfNearestExisting(dir);
+		assert(!isInside(scratchFile, resolvedDir), `Scratch buffer must be outside ${resolvedDir}: ${scratchFile}`);
+	}
+	fs.mkdirSync(scratchDir, { recursive: true });
+	let seed = '// Noesis perf interactive scratch buffer\n';
+	try {
+		const buf = fs.readFileSync(absTargetFile);
+		const text = buf.subarray(0, 64 * 1024).toString('utf8');
+		if (text.trim().length > 0) {
+			seed = text;
+		}
+	} catch { /* fallback seed */ }
+	fs.writeFileSync(scratchFile, seed, 'utf8');
+	return scratchFile;
 }
 
 async function loadChromium(repoDir, defaultRepoDir) {
@@ -856,6 +858,7 @@ async function measureEditorInteractive(page, absTargetFile, spawnStartMs, progr
 			continue;
 		}
 		const before = await editorProbe(page);
+		assert.equal(before.activeTab, targetBasename, `Refusing to type into non-scratch tab: ${before.activeTab}`);
 		beforeViewText = before.viewText;
 		await page.keyboard.type('x');
 
@@ -1085,6 +1088,15 @@ async function main() {
 				fs.cpSync(workspaceSource, runWorkspace, { recursive: true });
 			}
 			const absTargetFile = path.join(runWorkspace, targetRelFile);
+			const scratchFile = createIsolatedScratchFile(runTmp, absTargetFile, [runWorkspace, workspaceSource, repoDir, DEFAULT_REPO]);
+			const readonlyChecks = [];
+			if (workspaceMode === 'readonly') {
+				readonlyChecks.push({ filePath: absTargetFile, beforeSha256: sha256File(absTargetFile) });
+				const wsSettingsPath = path.join(runWorkspace, '.vscode', 'settings.json');
+				if (fs.statSync(wsSettingsPath, { throwIfNoEntry: false })?.isFile()) {
+					readonlyChecks.push({ filePath: wsSettingsPath, beforeSha256: sha256File(wsSettingsPath) });
+				}
+			}
 			const launchLogPath = path.join(outDir, `run-${runIndex}-launch.log`);
 
 			const runRecord = {
@@ -1098,6 +1110,7 @@ async function main() {
 				memoryAtSettle: null,
 				peakMemory: null,
 				idleCpu: null,
+				readonlyIntegrity: null,
 				error: null,
 			};
 
@@ -1106,7 +1119,7 @@ async function main() {
 			let samplerTimer = null;
 			let samplerInFlight = Promise.resolve();
 			let currentPhase = 'startup';
-			let peakMemory = null;
+			const peakTracker = createPeakMemoryTracker();
 			let idleCpuSnapshots = null;
 
 			const recordTreeSample = (spawnStartMs, captureIdleSnapshot = false) => {
@@ -1118,22 +1131,7 @@ async function main() {
 					activeSeenPids.add(p.pid);
 				}
 				if (snap.processCount > 0) {
-					if (!peakMemory || snap.totalPssKb > peakMemory.peakPssKb) {
-						const byClassPssMiB = {};
-						for (const cls of PROCESS_CLASSES) {
-							byClassPssMiB[cls] = snap.byClass[cls].pssMiB;
-						}
-						peakMemory = {
-							peakPssKb: snap.totalPssKb,
-							peakPssMiB: snap.totalPssMiB,
-							atMs: Math.round(performance.now() - spawnStartMs),
-							phase: currentPhase,
-							processCount: snap.processCount,
-							pssFallbackUsed: snap.pssFallbackUsed,
-							fallbackPids: snap.fallbackPids,
-							byClassPssMiB,
-						};
-					}
+					updatePeakMemoryTracker(peakTracker, snap, Math.round(performance.now() - spawnStartMs), currentPhase);
 				}
 				if (captureIdleSnapshot && Array.isArray(idleCpuSnapshots)) {
 					idleCpuSnapshots.push(
@@ -1163,7 +1161,7 @@ async function main() {
 				const launchArgs = [
 					'./scripts/code.sh',
 					runWorkspace,
-					absTargetFile,
+					scratchFile,
 					`--user-data-dir=${userDataDir}`,
 					`--extensions-dir=${extensionsDir}`,
 					`--remote-debugging-port=${port}`,
@@ -1301,13 +1299,15 @@ async function main() {
 				const workbenchReadyMs = Math.round(performance.now() - spawnStartMs);
 				await page.bringToFront().catch(() => { });
 
-				// Measure "editor interactive" without letting a failure of this one metric
-				// discard the run's startup marks, settled PSS, peak PSS, and idle CPU.
+				// Measure "editor interactive" against the isolated scratch buffer outside the
+				// workspace (never typing into workspace files, so workspace/language autosave
+				// overrides cannot modify --workspace-readonly). A failure of this metric does
+				// not discard startup marks, settled PSS, peak PSS, or idle CPU.
 				currentPhase = 'interactive';
 				const interactiveProgress = { editorTextVisibleMs: null, editorInteractiveMs: null };
 				let editorInteractiveError = null;
 				try {
-					await measureEditorInteractive(page, absTargetFile, spawnStartMs, interactiveProgress);
+					await measureEditorInteractive(page, scratchFile, spawnStartMs, interactiveProgress);
 				} catch (err) {
 					editorInteractiveError = String(err?.message ?? err);
 					const w = `Run ${runIndex}: editor-interactive check failed (continuing to memory/CPU): ${editorInteractiveError}`;
@@ -1359,16 +1359,21 @@ async function main() {
 					},
 				};
 
-				// Detailed settled process-tree memory snapshot (PSS primary).
+				// Detailed settled process-tree memory snapshot (PSS primary; incomplete PSS marked null).
 				const settledSnap = recordTreeSample(spawnStartMs, false);
 				assert(settledSnap && settledSnap.processCount > 0, 'Process tree disappeared before settled memory snapshot');
 				runRecord.memoryAtSettle = {
 					atMs: Math.round(performance.now() - spawnStartMs),
 					processCount: settledSnap.processCount,
+					pssComplete: settledSnap.pssComplete,
+					pssStatus: settledSnap.pssStatus,
 					totalPssKb: settledSnap.totalPssKb,
 					totalPssMiB: settledSnap.totalPssMiB,
+					partialPssKb: settledSnap.partialPssKb,
+					partialPssMiB: settledSnap.partialPssMiB,
 					pssFallbackUsed: settledSnap.pssFallbackUsed,
 					fallbackPids: settledSnap.fallbackPids,
+					fallbackProcessRss: settledSnap.fallbackProcessRss,
 					byClass: settledSnap.byClass,
 					processes: settledSnap.processes.map(p => ({
 						pid: p.pid,
@@ -1379,6 +1384,8 @@ async function main() {
 						pssKb: p.pssKb,
 						pssMiB: p.pssMiB,
 						rssKb: p.rssKb,
+						fallbackRssKb: p.fallbackRssKb,
+						fallbackRssMiB: p.fallbackRssMiB,
 						pssAnonKb: p.pssAnonKb,
 						pssFileKb: p.pssFileKb,
 						pssShmemKb: p.pssShmemKb,
@@ -1389,11 +1396,15 @@ async function main() {
 					})),
 				};
 				if (settledSnap.pssFallbackUsed) {
-					const w = `Run ${runIndex}: smaps_rollup PSS unavailable for PID(s) ${settledSnap.fallbackPids.join(', ')}; RSS fallback used.`;
+					const w = `Run ${runIndex}: smaps_rollup PSS unavailable for PID(s) ${settledSnap.fallbackPids.join(', ')}; settled PSS marked unavailable (per-process fallback RSS stored separately, never summed).`;
 					globalWarnings.push(w);
 					warn(w);
 				}
-				log(`settled memory: ${settledSnap.totalPssMiB} MiB PSS across ${settledSnap.processCount} processes`);
+				log(
+					settledSnap.pssComplete
+						? `settled memory: ${settledSnap.totalPssMiB} MiB PSS across ${settledSnap.processCount} processes`
+						: `settled memory: unavailable (incomplete PSS; ${settledSnap.fallbackPids.length} process(es) fell back to per-process RSS)`
+				);
 
 				// Idle CPU window (zero CDP calls during this window; unified 1s sampler captures both ticks and peak PSS).
 				log(`sampling idle CPU for ${idleSeconds}s...`);
@@ -1406,11 +1417,17 @@ async function main() {
 				const idleElapsedSeconds = (performance.now() - idleStartMs) / 1000;
 				recordTreeSample(spawnStartMs, true); // final snapshot T_end
 				runRecord.idleCpu = computeIdleCpuSummary(idleCpuSnapshots, idleElapsedSeconds, clkTck);
+				const peakMemory = finalizePeakMemory(peakTracker);
 				runRecord.peakMemory = peakMemory;
+				if (peakMemory?.pssFallbackUsed) {
+					const w = `Run ${runIndex}: smaps_rollup PSS unavailable in ${peakMemory.incompleteSampleCount}/${peakMemory.sampleCount} sample(s) (PIDs ${peakMemory.fallbackPids.join(', ')}); peak PSS marked unavailable.`;
+					globalWarnings.push(w);
+					warn(w);
+				}
 
 				log(
 					`idle CPU: ${runRecord.idleCpu.totalCpuSeconds}s (${runRecord.idleCpu.totalAvgPctOfOneCore}% of 1 core) · ` +
-					`peak PSS: ${peakMemory?.peakPssMiB ?? 'n/a'} MiB (at ${peakMemory?.atMs ?? '?'}ms, phase=${peakMemory?.phase ?? '?'})`
+					`peak PSS: ${peakMemory?.pssComplete ? `${peakMemory.peakPssMiB} MiB (at ${peakMemory.atMs}ms, phase=${peakMemory.phase})` : 'unavailable (incomplete PSS)'}`
 				);
 			} catch (err) {
 				runRecord.error = String(err?.stack ?? err);
@@ -1426,6 +1443,26 @@ async function main() {
 				});
 				activeApp = null;
 				activeBrowser = null;
+				if (readonlyChecks.length > 0) {
+					const changed = [];
+					for (const check of readonlyChecks) {
+						const afterSha = sha256File(check.filePath);
+						if (afterSha !== check.beforeSha256) {
+							changed.push(path.relative(runWorkspace, check.filePath));
+						}
+					}
+					runRecord.readonlyIntegrity = {
+						verified: changed.length === 0,
+						checkedFiles: readonlyChecks.map(c => path.relative(runWorkspace, c.filePath)),
+						changedFiles: changed,
+					};
+					if (changed.length > 0) {
+						const msg = `Readonly workspace was modified during run ${runIndex}: ${changed.join(', ')}`;
+						runRecord.error = runRecord.error ? `${runRecord.error}\n${msg}` : msg;
+						globalWarnings.push(msg);
+						warn(msg);
+					}
+				}
 				if (!opts['keep-temp']) {
 					fs.rmSync(runTmp, { recursive: true, force: true });
 				}

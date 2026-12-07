@@ -665,7 +665,185 @@ export function summarizeNumbers(values) {
 }
 
 /**
+ * Summarize per-process memory records into process-tree PSS totals and per-class
+ * breakdowns WITHOUT ever mixing fallback RSS into PSS totals.
+ *
+ * When any process lacks smaps_rollup Pss (`pssFallbackUsed: true`, `pssKb: null`,
+ * `fallbackRssKb: <number>`):
+ * - Its fallback RSS is preserved separately (`fallbackRssKb`, `fallbackProcessRss`,
+ *   `byClass[cls].fallbackRssByPid`) and NEVER assigned to `pssKb` or summed into
+ *   `totalPssKb` / `totalPssMiB`.
+ * - The overall tree total and the affected class total are marked incomplete
+ *   (`pssComplete: false`, `totalPssKb: null`, `totalPssMiB: null`) so callers and
+ *   aggregates exclude incomplete PSS measurements from headline PSS metrics.
+ */
+export function summarizeProcessMemorySnapshot(processes) {
+	const byClass = {};
+	for (const cls of PROCESS_CLASSES) {
+		byClass[cls] = {
+			count: 0,
+			pssComplete: true,
+			pssKb: 0,
+			pssMiB: 0,
+			partialPssKb: 0,
+			partialPssMiB: 0,
+			pssAnonKb: 0,
+			pssFileKb: 0,
+			pssShmemKb: 0,
+			swapPssKb: 0,
+			pssFallbackUsed: false,
+			fallbackPids: [],
+			fallbackRssByPid: [],
+		};
+	}
+
+	const fallbackPids = [];
+	const fallbackProcessRss = [];
+	let observedPssKb = 0;
+
+	for (const p of processes ?? []) {
+		if (!p) {
+			continue;
+		}
+		const cls = PROCESS_CLASSES.includes(p.class) ? p.class : 'other';
+		const bucket = byClass[cls];
+		bucket.count += 1;
+
+		const hasFallback = Boolean(p.pssFallbackUsed) || p.pssKb === null || p.pssKb === undefined;
+		if (hasFallback) {
+			bucket.pssFallbackUsed = true;
+			bucket.pssComplete = false;
+			if (Number.isInteger(p.pid)) {
+				fallbackPids.push(p.pid);
+				bucket.fallbackPids.push(p.pid);
+			}
+			const fbRssKb = typeof p.fallbackRssKb === 'number' && Number.isFinite(p.fallbackRssKb)
+				? p.fallbackRssKb
+				: (typeof p.rssKb === 'number' && Number.isFinite(p.rssKb) ? p.rssKb : null);
+			const fbEntry = {
+				pid: p.pid ?? null,
+				class: cls,
+				comm: p.comm ?? '',
+				rssKb: fbRssKb,
+				rssMiB: kbToMiB(fbRssKb),
+			};
+			fallbackProcessRss.push(fbEntry);
+			bucket.fallbackRssByPid.push({ pid: p.pid ?? null, rssKb: fbRssKb, rssMiB: kbToMiB(fbRssKb) });
+		} else {
+			observedPssKb += p.pssKb;
+			bucket.partialPssKb += p.pssKb;
+			bucket.pssAnonKb += p.pssAnonKb ?? 0;
+			bucket.pssFileKb += p.pssFileKb ?? 0;
+			bucket.pssShmemKb += p.pssShmemKb ?? 0;
+			bucket.swapPssKb += p.swapPssKb ?? 0;
+		}
+	}
+
+	for (const cls of PROCESS_CLASSES) {
+		const bucket = byClass[cls];
+		bucket.partialPssMiB = kbToMiB(bucket.partialPssKb);
+		if (bucket.pssComplete) {
+			bucket.pssKb = bucket.partialPssKb;
+			bucket.pssMiB = bucket.partialPssMiB;
+		} else {
+			bucket.pssKb = null;
+			bucket.pssMiB = null;
+		}
+	}
+
+	const pssComplete = fallbackPids.length === 0;
+	const pssFallbackUsed = !pssComplete;
+
+	return {
+		processCount: (processes ?? []).length,
+		pssComplete,
+		pssStatus: pssComplete ? 'complete' : 'incomplete',
+		totalPssKb: pssComplete ? observedPssKb : null,
+		totalPssMiB: pssComplete ? kbToMiB(observedPssKb) : null,
+		partialPssKb: observedPssKb,
+		partialPssMiB: kbToMiB(observedPssKb),
+		pssFallbackUsed,
+		fallbackPids,
+		fallbackProcessRss,
+		byClass,
+	};
+}
+
+/**
+ * Pure peak-PSS accumulator across 1 s run samples.
+ * Never folds fallback RSS into peak PSS; marks peak unavailable if any sample
+ * in the run had incomplete smaps_rollup PSS coverage.
+ */
+export function createPeakMemoryTracker() {
+	return {
+		sampleCount: 0,
+		completeSampleCount: 0,
+		incompleteSampleCount: 0,
+		fallbackPids: new Set(),
+		bestComplete: null,
+	};
+}
+
+export function updatePeakMemoryTracker(tracker, snap, atMs, phase) {
+	if (!snap || snap.processCount <= 0) {
+		return tracker;
+	}
+	tracker.sampleCount += 1;
+	if (!snap.pssComplete || snap.pssFallbackUsed || snap.totalPssKb === null) {
+		tracker.incompleteSampleCount += 1;
+		for (const pid of snap.fallbackPids ?? []) {
+			tracker.fallbackPids.add(pid);
+		}
+		return tracker;
+	}
+	tracker.completeSampleCount += 1;
+	if (!tracker.bestComplete || snap.totalPssKb > tracker.bestComplete.peakPssKb) {
+		const byClassPssMiB = {};
+		for (const cls of PROCESS_CLASSES) {
+			byClassPssMiB[cls] = snap.byClass?.[cls]?.pssMiB ?? null;
+		}
+		tracker.bestComplete = {
+			peakPssKb: snap.totalPssKb,
+			peakPssMiB: snap.totalPssMiB,
+			atMs,
+			phase,
+			processCount: snap.processCount,
+			byClassPssMiB,
+		};
+	}
+	return tracker;
+}
+
+export function finalizePeakMemory(tracker) {
+	if (!tracker || tracker.sampleCount === 0) {
+		return null;
+	}
+	const fallbackPids = [...tracker.fallbackPids].sort((a, b) => a - b);
+	const pssComplete = tracker.incompleteSampleCount === 0 && tracker.bestComplete !== null;
+	const pssFallbackUsed = tracker.incompleteSampleCount > 0;
+	return {
+		pssComplete,
+		pssStatus: pssComplete ? 'complete' : 'incomplete',
+		peakPssKb: pssComplete ? tracker.bestComplete.peakPssKb : null,
+		peakPssMiB: pssComplete ? tracker.bestComplete.peakPssMiB : null,
+		atMs: pssComplete ? tracker.bestComplete.atMs : (tracker.bestComplete?.atMs ?? null),
+		phase: pssComplete ? tracker.bestComplete.phase : (tracker.bestComplete?.phase ?? null),
+		processCount: pssComplete ? tracker.bestComplete.processCount : (tracker.bestComplete?.processCount ?? null),
+		byClassPssMiB: pssComplete ? tracker.bestComplete.byClassPssMiB : null,
+		sampleCount: tracker.sampleCount,
+		completeSampleCount: tracker.completeSampleCount,
+		incompleteSampleCount: tracker.incompleteSampleCount,
+		pssFallbackUsed,
+		fallbackPids,
+		observedCompletePeakPssKb: tracker.bestComplete?.peakPssKb ?? null,
+		observedCompletePeakPssMiB: tracker.bestComplete?.peakPssMiB ?? null,
+	};
+}
+
+/**
  * Aggregate all completed runs into median/min/max summary objects.
+ * Incomplete PSS runs (`pssFallbackUsed` or `pssComplete === false`) are excluded
+ * from headline PSS aggregates.
  */
 export function aggregateRuns(runs) {
 	const okRuns = (runs ?? []).filter(r => r && !r.error);
@@ -705,11 +883,21 @@ export function aggregateRuns(runs) {
 		startupTimers[key] = pick(r => r.startup?.timers?.[key]);
 	}
 
+	const isSettleComplete = r => Boolean(r.memoryAtSettle) && !r.memoryAtSettle.pssFallbackUsed && r.memoryAtSettle.pssComplete !== false;
+	const isPeakComplete = r => Boolean(r.peakMemory) && !r.peakMemory.pssFallbackUsed && r.peakMemory.pssComplete !== false;
+	const completeSettleRuns = okRuns.filter(isSettleComplete);
+	const completePeakRuns = okRuns.filter(isPeakComplete);
+
 	const memoryByClassPssMiB = {};
 	const idleCpuByClassSeconds = {};
 	const idleCpuByClassPct = {};
 	for (const cls of PROCESS_CLASSES) {
-		memoryByClassPssMiB[cls] = pick(r => r.memoryAtSettle?.byClass?.[cls]?.pssMiB);
+		memoryByClassPssMiB[cls] = summarizeNumbers(
+			okRuns
+				.map(r => r.memoryAtSettle?.byClass?.[cls])
+				.filter(b => b && !b.pssFallbackUsed && b.pssComplete !== false)
+				.map(b => b.pssMiB)
+		);
 		idleCpuByClassSeconds[cls] = pick(r => r.idleCpu?.byClass?.[cls]?.cpuSeconds);
 		idleCpuByClassPct[cls] = pick(r => r.idleCpu?.byClass?.[cls]?.avgPctOfOneCore);
 	}
@@ -720,16 +908,18 @@ export function aggregateRuns(runs) {
 		startupWall,
 		startupTimers,
 		memoryAtSettle: {
-			totalPssMiB: pick(r => r.memoryAtSettle?.totalPssMiB),
-			totalPssKb: pick(r => r.memoryAtSettle?.totalPssKb),
+			totalPssMiB: summarizeNumbers(completeSettleRuns.map(r => r.memoryAtSettle?.totalPssMiB)),
+			totalPssKb: summarizeNumbers(completeSettleRuns.map(r => r.memoryAtSettle?.totalPssKb)),
 			processCount: pick(r => r.memoryAtSettle?.processCount),
 			anyPssFallbackUsed: okRuns.some(r => Boolean(r.memoryAtSettle?.pssFallbackUsed)),
+			excludedIncompleteRuns: okRuns.filter(r => Boolean(r.memoryAtSettle) && !isSettleComplete(r)).length,
 			byClassPssMiB: memoryByClassPssMiB,
 		},
 		peakMemory: {
-			peakPssMiB: pick(r => r.peakMemory?.peakPssMiB),
-			peakPssKb: pick(r => r.peakMemory?.peakPssKb),
+			peakPssMiB: summarizeNumbers(completePeakRuns.map(r => r.peakMemory?.peakPssMiB)),
+			peakPssKb: summarizeNumbers(completePeakRuns.map(r => r.peakMemory?.peakPssKb)),
 			anyPssFallbackUsed: okRuns.some(r => Boolean(r.peakMemory?.pssFallbackUsed)),
+			excludedIncompleteRuns: okRuns.filter(r => Boolean(r.peakMemory) && !isPeakComplete(r)).length,
 		},
 		idleCpu: {
 			totalCpuSeconds: pick(r => r.idleCpu?.totalCpuSeconds),
@@ -769,7 +959,7 @@ export function formatSummaryMarkdown(results) {
 	lines.push(`- **Electron / Node:** Electron ${env.electronVersion ?? 'unknown'} · Node ${env.nodeVersion ?? 'unknown'}`);
 	lines.push(`- **Hardware:** ${env.cpuModel ?? 'unknown'} (${env.cpuCores?.physical ?? '?'}C/${env.cpuCores?.logical ?? '?'}T) · ${fmtNum(env.ramTotalMiB ? env.ramTotalMiB / 1024 : null, 1, ' GiB')} RAM · governor: \`${env.cpuGovernor ?? 'unreadable'}\``);
 	lines.push(`- **OS / Display:** ${env.kernel ?? 'unknown'} · ${env.displayServer ?? 'unknown'}`);
-	lines.push(`- **Run config:** ${sum.completedRuns}/${sum.totalRuns} runs · extensions: ${cfg.extensionsEnabled ? 'enabled' : 'disabled (`--disable-extensions`)'} · settle: ${cfg.settleSeconds}s · idle: ${cfg.idleSeconds}s · workspace: ${cfg.workspaceMode ?? 'copy'} (\`${cfg.workspaceSource ?? ''}\`) · target file: \`${cfg.targetFile ?? 'n/a'}\``);
+	lines.push(`- **Run config:** ${sum.completedRuns}/${sum.totalRuns} runs · extensions: ${cfg.extensionsEnabled ? 'enabled' : 'disabled (`--disable-extensions`)'} · settle: ${cfg.settleSeconds}s · idle: ${cfg.idleSeconds}s · workspace: ${cfg.workspaceMode ?? 'copy'} (\`${cfg.workspaceSource ?? ''}\`) · target seed file: \`${cfg.targetFile ?? 'n/a'}\``);
 	lines.push(`- **Timestamp:** ${results.timestamp ?? ''}`);
 	lines.push('');
 
@@ -784,7 +974,7 @@ export function formatSummaryMarkdown(results) {
 
 	lines.push('## Startup (ms)');
 	lines.push('');
-	lines.push('Editor interactive = wall time from spawn until target file (opened at launch via `code.sh <workspace> <file>`) renders visible text in `.monaco-editor .view-lines` and a keystroke typed into the editor appears in `.monaco-editor .view-lines` (immediately undone; `files.autoSave=off`).');
+	lines.push('Editor interactive = wall time from spawn until an isolated scratch buffer outside the workspace (seeded from target file, opened via `code.sh <workspace> <scratchFile>`) renders visible text in `.monaco-editor .view-lines` and a typed keystroke appears in `.monaco-editor .view-lines` (reverted immediately; workspace files are never typed into or modified).');
 	lines.push('');
 	lines.push('| Metric | Median | Min | Max | n |');
 	lines.push('|---|---:|---:|---:|---:|');
@@ -807,7 +997,7 @@ export function formatSummaryMarkdown(results) {
 	lines.push('');
 
 	const pssCaveat = sum.memoryAtSettle.anyPssFallbackUsed || sum.peakMemory.anyPssFallbackUsed
-		? ' (**NOTE:** `smaps_rollup` PSS was unavailable for >=1 process; RSS fallback was flagged in `results.json`.)'
+		? ` (**NOTE:** \`smaps_rollup\` PSS was unavailable for >=1 process in ${sum.memoryAtSettle.excludedIncompleteRuns} settled / ${sum.peakMemory.excludedIncompleteRuns} peak run(s); incomplete PSS totals are marked unavailable, excluded from PSS aggregates, and per-process fallback RSS is recorded separately in \`results.json\` without summing.)`
 		: '';
 	lines.push('## Memory — Process-Tree PSS (MiB)');
 	lines.push('');
@@ -855,13 +1045,19 @@ export function formatSummaryMarkdown(results) {
 			? r.loadAvgBefore.map(x => x.toFixed(2)).join(' / ') + (r.highLoadWarning ? ' **HIGH**' : '')
 			: '—';
 		const heavy = Array.isArray(r.otherHeavyProcesses) ? r.otherHeavyProcesses.length : 0;
+		const settledCell = r.memoryAtSettle?.pssFallbackUsed
+			? 'unavailable (PSS incomplete)'
+			: fmtNum(r.memoryAtSettle?.totalPssMiB, 1, ' MiB');
+		const peakCell = r.peakMemory?.pssFallbackUsed
+			? 'unavailable (PSS incomplete)'
+			: fmtNum(r.peakMemory?.peakPssMiB, 1, ' MiB');
 		const status = r.error
 			? `FAIL: ${String(r.error).split('\n')[0].slice(0, 80)}`
 			: (r.startup?.editorInteractiveError
 				? `PARTIAL (interactive: ${String(r.startup.editorInteractiveError).split('\n')[0].slice(0, 60)})`
 				: 'OK');
 		lines.push(
-			`| ${r.runIndex} | ${la} | ${heavy} | ${fmtNum(r.memoryAtSettle?.totalPssMiB, 1, ' MiB')} | ${fmtNum(r.peakMemory?.peakPssMiB, 1, ' MiB')} | ${fmtNum(r.idleCpu?.totalAvgPctOfOneCore, 2, '%')} | ${fmtNum(r.startup?.wall?.workbenchReadyMs, 0, ' ms')} | ${fmtNum(r.startup?.wall?.editorInteractiveMs, 0, ' ms')} | ${status} |`
+			`| ${r.runIndex} | ${la} | ${heavy} | ${settledCell} | ${peakCell} | ${fmtNum(r.idleCpu?.totalAvgPctOfOneCore, 2, '%')} | ${fmtNum(r.startup?.wall?.workbenchReadyMs, 0, ' ms')} | ${fmtNum(r.startup?.wall?.editorInteractiveMs, 0, ' ms')} | ${status} |`
 		);
 	}
 	lines.push('');
