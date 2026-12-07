@@ -118,6 +118,7 @@ export interface IDictationRuntimeProductConfig {
 
 export interface IProductConfiguration {
 	readonly version: string;
+	readonly noesisVersion?: string;
 	readonly date?: string;
 	readonly quality?: string;
 	readonly commit?: string;
