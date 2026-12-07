@@ -24,4 +24,6 @@ The lockup deliberately uses the generic `system-ui, sans-serif` stack, with no 
 
 ## Provenance and status
 
+The paired square brackets inside a rounded app tile resemble the Adobe Brackets / Phoenix Code editor logo. The centre span changes the internal meaning, but is not enough to distinguish the overall silhouette reliably at 16 px. Before adopting this direction, replace the paired square-bracket enclosure with a distinctive source-span outline and compare the revised mark with those editor logos at actual title-bar and dock sizes. This concept is recommended for refinement only, not for unchanged production use; the founder should weigh this similarity alongside its direct connection to source ranges.
+
 Original geometric SVG artwork drawn for Noesis BR-02; no third-party marks, icon sets, fonts or raster assets are incorporated. These original assets are provided under the repository's MIT license. Concept only, pending founder selection; no product resources are replaced. No trademark clearance or exhaustive similarity search is claimed.
