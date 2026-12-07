@@ -715,118 +715,162 @@ async function editorProbe(page) {
 			activeTabDirty: !!tab && tab.classList.contains('dirty'),
 			hasVisibleEditor: !!editor,
 			viewTextLen: viewText.trim().length,
-			viewTextHead: viewText.slice(0, 120),
+			viewText: viewText.slice(0, 8192),
 			focusedInEditor,
 			selectionText,
 		};
 	});
 }
 
+async function focusActiveEditorDom(page) {
+	return page.evaluate(() => {
+		const visible = el => {
+			if (!el || !el.isConnected || !el.getClientRects().length) {
+				return false;
+			}
+			const cs = getComputedStyle(el);
+			return cs.visibility !== 'hidden' && cs.display !== 'none';
+		};
+		const group = document.querySelector('.part.editor .editor-group-container.active') ||
+			document.querySelector('.part.editor .editor-group-container');
+		const editor = group ? [...group.querySelectorAll('.editor-container .monaco-editor')].find(visible) : null;
+		const textarea = editor ? editor.querySelector('textarea.inputarea') : null;
+		if (!textarea) {
+			return false;
+		}
+		textarea.focus();
+		return editor.contains(document.activeElement);
+	});
+}
+
+async function openTargetViaQuickOpenFallback(page, absTargetFile, targetBasename, deadlineMs) {
+	let lastError = 'quick open fallback did not complete';
+	while (Date.now() < deadlineMs) {
+		const current = await editorProbe(page);
+		if (current.activeTab === targetBasename && current.hasVisibleEditor && current.viewTextLen > 0) {
+			return current;
+		}
+		try {
+			await page.keyboard.press('Control+P');
+			await page.waitForSelector(QI_INPUT, { state: 'visible', timeout: 1500 });
+			await page.locator(QI_INPUT).fill(absTargetFile, { timeout: 2000 });
+
+			const rowDeadline = Math.min(deadlineMs, Date.now() + 4_000);
+			let matchedRow = null;
+			let closedEarly = false;
+			while (Date.now() < rowDeadline) {
+				const rows = await quickInputRows(page);
+				if (rows === null) {
+					closedEarly = true;
+					break;
+				}
+				const match = rows.find(r => (r.text + ' ' + r.aria).includes(targetBasename));
+				if (match) {
+					matchedRow = match;
+					break;
+				}
+				await delay(50);
+			}
+			if (closedEarly || !matchedRow) {
+				lastError = closedEarly ? 'quick open closed early' : `quick open did not list ${targetBasename}`;
+				await delay(150);
+				continue;
+			}
+			if (matchedRow.focused) {
+				await page.keyboard.press('Enter');
+			} else {
+				await page.locator(`${QI} .monaco-list-row[data-index="${matchedRow.index}"]`).first().click({ timeout: 2000 });
+			}
+			const renderDeadline = Math.min(deadlineMs, Date.now() + 5_000);
+			while (Date.now() < renderDeadline) {
+				const st = await editorProbe(page);
+				if (st.activeTab === targetBasename && st.hasVisibleEditor && st.viewTextLen > 0) {
+					return st;
+				}
+				await delay(50);
+			}
+			lastError = `editor did not render ${targetBasename} after quick open`;
+		} catch (err) {
+			lastError = String(err?.message ?? err).split('\n')[0];
+			await page.keyboard.press('Escape').catch(() => { });
+			await delay(150);
+		}
+	}
+	throw new Error(`Target file ${targetBasename} did not open (${lastError})`);
+}
+
+/**
+ * Measure "editor interactive" from spawn:
+ * 1. The target file (passed on the CLI to scripts/code.sh) renders non-empty text
+ *    in `.monaco-editor .view-lines` with the expected active tab.
+ * 2. A real keystroke typed into the editor appears in `.monaco-editor .view-lines`
+ *    DOM text (independent of X11 window focus; immediately undone, autoSave=off).
+ */
 async function measureEditorInteractive(page, absTargetFile, spawnStartMs) {
 	const targetBasename = path.basename(absTargetFile);
 
-	// 1. Open Quick Open (Control+P), retrying briefly if workbench just finished mounting.
-	const openDeadline = Date.now() + 20_000;
-	let inputVisible = false;
-	while (Date.now() < openDeadline) {
-		await page.keyboard.press('Control+P');
-		try {
-			await page.waitForSelector(QI_INPUT, { state: 'visible', timeout: 1500 });
-			inputVisible = true;
-			break;
-		} catch {
-			await page.keyboard.press('Escape').catch(() => { });
-			await page.locator('.monaco-workbench').click({ position: { x: 20, y: 20 }, force: true }).catch(() => { });
-		}
-	}
-	assert(inputVisible, 'Quick Open input did not appear after Control+P');
-
-	// 2. Fill target path and select matching entry.
-	await page.locator(QI_INPUT).fill(absTargetFile);
-	const rowDeadline = Date.now() + 20_000;
-	let matchedRow = null;
-	while (Date.now() < rowDeadline) {
-		const rows = await quickInputRows(page);
-		if (rows && rows.length > 0) {
-			const match = rows.find(r => (r.text + ' ' + r.aria).includes(targetBasename));
-			if (match) {
-				matchedRow = match;
-				break;
-			}
-		}
-		await delay(50);
-	}
-	assert(matchedRow, `Quick Open did not list target file ${targetBasename}`);
-	if (matchedRow.focused) {
-		await page.keyboard.press('Enter');
-	} else {
-		await page.locator(`${QI} .monaco-list-row[data-index="${matchedRow.index}"]`).first().click({ timeout: 5000 });
-	}
-
-	// 3. Wait for Quick Input to close and file text to render in the active editor.
-	const textDeadline = Date.now() + 30_000;
-	const retryEnterAt = Date.now() + 1500;
-	let retriedEnter = false;
+	// 1. Wait for the CLI-opened target file to render visible text in .monaco-editor .view-lines.
+	const cliOpenDeadline = Date.now() + 20_000;
 	let state = null;
-	while (Date.now() < textDeadline) {
-		const qiRows = await quickInputRows(page);
-		const qiOpen = qiRows !== null;
-		if (qiOpen && !retriedEnter && Date.now() > retryEnterAt) {
-			retriedEnter = true;
-			await page.keyboard.press('Enter').catch(() => { });
-		}
+	while (Date.now() < cliOpenDeadline) {
 		state = await editorProbe(page);
-		if (!qiOpen && state.activeTab === targetBasename && state.hasVisibleEditor && state.viewTextLen > 0) {
+		if (state.activeTab === targetBasename && state.hasVisibleEditor && state.viewTextLen > 0) {
 			break;
 		}
 		await delay(50);
 	}
-	assert(
-		state && state.activeTab === targetBasename && state.hasVisibleEditor && state.viewTextLen > 0,
-		`Target file ${targetBasename} did not render text in active editor (last state: ${JSON.stringify(state)})`
-	);
+
+	// Defensive fallback: if the CLI file argument did not open the editor, try Quick Open.
+	if (!state || state.activeTab !== targetBasename || !state.hasVisibleEditor || state.viewTextLen === 0) {
+		state = await openTargetViaQuickOpenFallback(page, absTargetFile, targetBasename, Date.now() + 15_000);
+	}
 	const editorTextVisibleMs = Math.round(performance.now() - spawnStartMs);
 
-	// 4. Focus the active editor and verify it accepts a real keystroke.
-	if (!state.focusedInEditor) {
-		const viewLinesLoc = page.locator('.part.editor .editor-group-container.active .monaco-editor .view-lines').first();
-		await viewLinesLoc.click({ position: { x: 10, y: 10 }, timeout: 5000 }).catch(() => { });
-		const focusDeadline = Date.now() + 5_000;
-		while (Date.now() < focusDeadline) {
-			state = await editorProbe(page);
-			if (state.focusedInEditor) {
+	// 2. Focus the Monaco textarea inside the DOM and type a visible character,
+	//    verifying it appears in `.monaco-editor .view-lines` without relying on OS window focus.
+	const keyDeadline = Date.now() + 15_000;
+	let accepted = false;
+	let beforeViewText = '';
+	let attempt = 0;
+	while (Date.now() < keyDeadline && !accepted) {
+		attempt++;
+		let focused = await focusActiveEditorDom(page);
+		if (!focused || attempt > 1) {
+			await page.locator('.part.editor .editor-group-container.active .monaco-editor .view-lines')
+				.first().click({ position: { x: 10, y: 10 }, force: true, timeout: 2000 }).catch(() => { });
+			focused = await focusActiveEditorDom(page);
+		}
+		if (!focused) {
+			await delay(100);
+			continue;
+		}
+		const before = await editorProbe(page);
+		beforeViewText = before.viewText;
+		await page.keyboard.type('x');
+
+		const reflectDeadline = Math.min(keyDeadline, Date.now() + 2000);
+		while (Date.now() < reflectDeadline) {
+			const after = await editorProbe(page);
+			if (after.viewText !== before.viewText) {
+				accepted = true;
 				break;
 			}
-			await page.locator('.part.editor .editor-group-container.active .monaco-editor textarea.inputarea').first().focus().catch(() => { });
-			await delay(50);
+			await delay(25);
 		}
 	}
-	assert(state.focusedInEditor, 'Could not focus active Monaco editor for keystroke check');
-
-	const before = await editorProbe(page);
-	await page.keyboard.type(' ');
-
-	const keyDeadline = Date.now() + 10_000;
-	let accepted = false;
-	while (Date.now() < keyDeadline) {
-		const after = await editorProbe(page);
-		if (
-			after.activeTabDirty !== before.activeTabDirty ||
-			after.selectionText !== before.selectionText ||
-			after.viewTextHead !== before.viewTextHead
-		) {
-			accepted = true;
-			break;
-		}
-		await delay(25);
-	}
-	assert(accepted, 'Active Monaco editor did not reflect test keystroke');
+	assert(accepted, 'Typed keystroke did not appear in .monaco-editor .view-lines DOM');
 	const editorInteractiveMs = Math.round(performance.now() - spawnStartMs);
 
-	// 5. Undo the test keystroke immediately so the buffer is clean during settle/idle
+	// 3. Revert the test keystroke immediately so the buffer is clean during settle/idle
 	//    (files.autoSave=off and files.hotExit=off ensure nothing is ever written to disk).
+	await focusActiveEditorDom(page).catch(() => { });
 	await page.keyboard.press('Control+z').catch(() => { });
 	await delay(150);
+	const afterUndo = await editorProbe(page).catch(() => null);
+	if (afterUndo && afterUndo.viewText !== beforeViewText) {
+		await page.keyboard.press('Backspace').catch(() => { });
+		await delay(100);
+	}
 
 	return { editorTextVisibleMs, editorInteractiveMs };
 }
@@ -1091,6 +1135,7 @@ async function main() {
 				const launchArgs = [
 					'./scripts/code.sh',
 					runWorkspace,
+					absTargetFile,
 					`--user-data-dir=${userDataDir}`,
 					`--extensions-dir=${extensionsDir}`,
 					`--remote-debugging-port=${port}`,
@@ -1228,9 +1273,22 @@ async function main() {
 				const workbenchReadyMs = Math.round(performance.now() - spawnStartMs);
 				await page.bringToFront().catch(() => { });
 
-				// Measure "editor interactive".
+				// Measure "editor interactive" without letting a failure of this one metric
+				// discard the run's startup marks, settled PSS, peak PSS, and idle CPU.
 				currentPhase = 'interactive';
-				const { editorTextVisibleMs, editorInteractiveMs } = await measureEditorInteractive(page, absTargetFile, spawnStartMs);
+				let editorTextVisibleMs = null;
+				let editorInteractiveMs = null;
+				let editorInteractiveError = null;
+				try {
+					const interactive = await measureEditorInteractive(page, absTargetFile, spawnStartMs);
+					editorTextVisibleMs = interactive.editorTextVisibleMs;
+					editorInteractiveMs = interactive.editorInteractiveMs;
+				} catch (err) {
+					editorInteractiveError = String(err?.message ?? err);
+					const w = `Run ${runIndex}: editor-interactive check failed (continuing to memory/CPU): ${editorInteractiveError}`;
+					globalWarnings.push(w);
+					warn(w);
+				}
 
 				// Capture initial marks & live Electron version.
 				let perfSnap = await readRendererPerfSnapshot(page);
@@ -1242,7 +1300,7 @@ async function main() {
 
 				log(
 					`startup: cdp=${cdpReadyMs}ms, window=${firstWindowMs}ms, workbench=${workbenchReadyMs}ms, ` +
-					`text=${editorTextVisibleMs}ms, interactive=${editorInteractiveMs}ms`
+					`text=${editorTextVisibleMs ?? 'n/a'}ms, interactive=${editorInteractiveMs ?? 'n/a'}ms`
 				);
 
 				// Settle period (peak memory sampler continues at 1 s cadence).
@@ -1266,6 +1324,7 @@ async function main() {
 						editorTextVisibleMs,
 						editorInteractiveMs,
 					},
+					editorInteractiveError,
 					timers,
 					marks: {
 						main: perfSnap.mainMarks,
@@ -1389,7 +1448,7 @@ async function main() {
 		log(`Kept temp directory: ${tempRoot}`);
 	}
 
-	const anyFailed = runResults.some(r => Boolean(r.error));
+	const anyFailed = runResults.some(r => Boolean(r.error) || Boolean(r.startup?.editorInteractiveError));
 	return anyFailed ? 1 : 0;
 }
 

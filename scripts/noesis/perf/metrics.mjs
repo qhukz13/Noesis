@@ -784,7 +784,7 @@ export function formatSummaryMarkdown(results) {
 
 	lines.push('## Startup (ms)');
 	lines.push('');
-	lines.push('Editor interactive = wall time from spawn until target file opened via Quick Open renders visible text in `.monaco-editor`, accepts a real keystroke, and updates editor state (immediately undone; `files.autoSave=off`).');
+	lines.push('Editor interactive = wall time from spawn until target file (opened at launch via `code.sh <workspace> <file>`) renders visible text in `.monaco-editor .view-lines` and a keystroke typed into the editor appears in `.monaco-editor .view-lines` (immediately undone; `files.autoSave=off`).');
 	lines.push('');
 	lines.push('| Metric | Median | Min | Max | n |');
 	lines.push('|---|---:|---:|---:|---:|');
@@ -855,7 +855,11 @@ export function formatSummaryMarkdown(results) {
 			? r.loadAvgBefore.map(x => x.toFixed(2)).join(' / ') + (r.highLoadWarning ? ' **HIGH**' : '')
 			: '—';
 		const heavy = Array.isArray(r.otherHeavyProcesses) ? r.otherHeavyProcesses.length : 0;
-		const status = r.error ? `FAIL: ${String(r.error).split('\n')[0].slice(0, 80)}` : 'OK';
+		const status = r.error
+			? `FAIL: ${String(r.error).split('\n')[0].slice(0, 80)}`
+			: (r.startup?.editorInteractiveError
+				? `PARTIAL (interactive: ${String(r.startup.editorInteractiveError).split('\n')[0].slice(0, 60)})`
+				: 'OK');
 		lines.push(
 			`| ${r.runIndex} | ${la} | ${heavy} | ${fmtNum(r.memoryAtSettle?.totalPssMiB, 1, ' MiB')} | ${fmtNum(r.peakMemory?.peakPssMiB, 1, ' MiB')} | ${fmtNum(r.idleCpu?.totalAvgPctOfOneCore, 2, '%')} | ${fmtNum(r.startup?.wall?.workbenchReadyMs, 0, ' ms')} | ${fmtNum(r.startup?.wall?.editorInteractiveMs, 0, ' ms')} | ${status} |`
 		);

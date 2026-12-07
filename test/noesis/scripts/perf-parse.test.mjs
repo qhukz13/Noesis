@@ -482,4 +482,53 @@ describe('summarizeNumbers, aggregateRuns and formatSummaryMarkdown', () => {
 		assert.match(md, /high 1-min load average/);
 		assert.doesNotMatch(md, /Total.*RSS/i);
 	});
+
+	test('preserves memory and idle CPU measurements when a run has editorInteractiveError', () => {
+		const emptyClasses = {};
+		for (const cls of PROCESS_CLASSES) {
+			emptyClasses[cls] = { count: 0, pssKb: 0, pssMiB: 0, cpuSeconds: 0, avgPctOfOneCore: 0 };
+		}
+		const partialRun = {
+			runIndex: 1,
+			loadAvgBefore: [0.5, 0.4, 0.3],
+			highLoadWarning: false,
+			otherHeavyProcesses: [],
+			error: null,
+			startup: {
+				wall: { cdpReadyMs: 400, firstWindowMs: 700, workbenchReadyMs: 3100, editorTextVisibleMs: null, editorInteractiveMs: null },
+				editorInteractiveError: 'Typed keystroke did not appear',
+				timers: { ellapsed: 2900 },
+			},
+			memoryAtSettle: {
+				totalPssKb: 204800,
+				totalPssMiB: 200,
+				processCount: 5,
+				pssFallbackUsed: false,
+				byClass: { ...emptyClasses, main: { count: 1, pssMiB: 70 }, renderer: { count: 1, pssMiB: 130 } },
+			},
+			peakMemory: { peakPssKb: 245760, peakPssMiB: 240, pssFallbackUsed: false },
+			idleCpu: {
+				totalCpuSeconds: 0.3,
+				totalAvgPctOfOneCore: 1.0,
+				byClass: { ...emptyClasses, renderer: { cpuSeconds: 0.3, avgPctOfOneCore: 1.0 } },
+			},
+		};
+		const summary = aggregateRuns([partialRun]);
+		assert.equal(summary.completedRuns, 1);
+		assert.equal(summary.startupWall.editorInteractiveMs.count, 0);
+		assert.equal(summary.startupWall.editorInteractiveMs.median, null);
+		assert.equal(summary.memoryAtSettle.totalPssMiB.median, 200);
+		assert.equal(summary.idleCpu.totalAvgPctOfOneCore.median, 1.0);
+
+		const md = formatSummaryMarkdown({
+			timestamp: '2026-12-08T00:00:00.000Z',
+			config: { runs: 1, settleSeconds: 10, idleSeconds: 10, extensionsEnabled: false, workspaceMode: 'copy', workspaceSource: '/tmp/ws', targetFile: 'order.mjs' },
+			environment: { buildMode: { kind: 'dev', isDevBuild: true, entry: 'out/ via scripts/code.sh' } },
+			warnings: [],
+			runs: [partialRun],
+			summary,
+		});
+		assert.match(md, /PARTIAL \(interactive:/);
+		assert.match(md, /200\.0 MiB/);
+	});
 });
