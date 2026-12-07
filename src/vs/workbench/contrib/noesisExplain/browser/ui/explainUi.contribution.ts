@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
+import { raceCancellationError } from '../../../../../base/common/async.js';
 import { CancellationTokenSource } from '../../../../../base/common/cancellation.js';
 import { isCancellationError } from '../../../../../base/common/errors.js';
 import { Disposable, DisposableStore } from '../../../../../base/common/lifecycle.js';
@@ -12,6 +13,8 @@ import { EditorContributionInstantiation, registerEditorContribution } from '../
 import { ICodeEditorService } from '../../../../../editor/browser/services/codeEditorService.js';
 import { localize, localize2 } from '../../../../../nls.js';
 import { Action2, MenuId, registerAction2 } from '../../../../../platform/actions/common/actions.js';
+import { ICommandService } from '../../../../../platform/commands/common/commands.js';
+import { ConfigurationTarget, IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
 import { IContextKeyService, RawContextKey } from '../../../../../platform/contextkey/common/contextkey.js';
 import { IDialogService } from '../../../../../platform/dialogs/common/dialogs.js';
 import { ServicesAccessor } from '../../../../../platform/instantiation/common/instantiation.js';
@@ -25,8 +28,9 @@ import { IWorkspaceContextService } from '../../../../../platform/workspace/comm
 import { IEditorService } from '../../../../services/editor/common/editorService.js';
 import { IPreferencesService } from '../../../../services/preferences/common/preferences.js';
 import { IWalkthroughService } from '../../../noesisWalkthrough/browser/walkthroughService.js';
-import { EXPLAIN_API_KEY_SECRET, EXPLAIN_MAX_QUESTION_LENGTH, EXPLAIN_ORIGIN_SCHEME, ExplainCommandIds, ExplainDepth, ExplainDepthBudgets, ExplainErrorCode, ExplainPhase, IExplainFailure, IExplainRequest } from '../../common/explain.js';
+import { EXPLAIN_API_KEY_SECRET, EXPLAIN_MAX_QUESTION_LENGTH, EXPLAIN_ORIGIN_SCHEME, ExplainCommandIds, ExplainDepth, ExplainDepthBudgets, ExplainErrorCode, ExplainPhase, ExplainProviderIds, ExplainSettings, IExplainFailure, IExplainLanguageModel, IExplainRequest } from '../../common/explain.js';
 import { IExplainService } from '../../common/explainService.js';
+import { readExplainSetting } from '../../common/explainSettings.js';
 
 const category = localize2('noesis', "Noesis");
 const inWorkspace = new RawContextKey<boolean>('noesis.explain.inWorkspace', false);
@@ -104,18 +108,58 @@ function showIssues(dialogs: IDialogService, issues: readonly { code: string; me
 		: localize('noDetails', "The provider returned no additional details."));
 }
 
-function showFailure(failure: IExplainFailure, notifications: INotificationService, preferences: IPreferencesService, dialogs: IDialogService): void {
+/** Command id of {@link SelectExplainModelAction}; kept here because `common/` is owned by the service. */
+export const EXPLAIN_SELECT_MODEL_COMMAND_ID = 'noesis.explain.selectModel';
+
+/** True if the provider setting selects native language models. Display only: the service decides what is used. */
+function usesLanguageModel(configuration: IConfigurationService): boolean {
+	return readExplainSetting(configuration, ExplainSettings.provider) === ExplainProviderIds.languageModel;
+}
+
+/** The configured default native model id, or `undefined` if none is set. */
+function defaultModelId(configuration: IConfigurationService): string | undefined {
+	const value = readExplainSetting(configuration, ExplainSettings.languageModelId);
+	return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+interface IModelPickItem extends IQuickPickItem {
+	readonly model: IExplainLanguageModel | undefined;
+}
+
+function modelItem(model: IExplainLanguageModel, isDefault: boolean): IModelPickItem {
+	return {
+		model,
+		label: model.modelName,
+		description: isDefault ? localize('currentDefault', "{0} — current default", model.vendorDisplayName) : model.vendorDisplayName,
+		detail: model.remote
+			? localize('remoteModel', "{0} · Remote: Noesis asks before sending code", model.extensionId)
+			: localize('localModel', "{0} · Local test model", model.extensionId),
+	};
+}
+
+/** Allows cancellation while model-providing extensions are being activated. */
+async function loadModels(service: IExplainService, progress: IProgressService): Promise<readonly IExplainLanguageModel[]> {
+	const cancellation = new CancellationTokenSource();
+	try {
+		return await progress.withProgress({ location: ProgressLocation.Notification, title: localize('loadingModels', "Loading Explain models…"), cancellable: true, delay: 500 },
+			() => raceCancellationError(service.getLanguageModels(cancellation.token), cancellation.token), () => cancellation.cancel());
+	} finally { cancellation.dispose(); }
+}
+
+function showFailure(failure: IExplainFailure, notifications: INotificationService, preferences: IPreferencesService, dialogs: IDialogService, commands: ICommandService, nativeModel: boolean): void {
 	const settings = { label: localize('settings', "Open Settings"), run: () => preferences.openSettings({ query: 'noesis.explain' }) };
 	const details = { label: localize('details', "Show Details"), run: () => showIssues(dialogs, failure.issues) };
+	const selectModel = { label: localize('selectModelAction', "Select Model"), run: () => commands.executeCommand(EXPLAIN_SELECT_MODEL_COMMAND_ID) };
 	const code = failure.error.code;
 	switch (code) {
 		case ExplainErrorCode.Cancelled: return;
 		case ExplainErrorCode.ConsentDenied:
 			notifications.info(localize('denied', "Explanation cancelled. No source was sent to the provider.")); return;
 		case ExplainErrorCode.NoProvider:
-			notifications.prompt(Severity.Warning, localize('noProvider', "{0} Choose another model or check the Explain provider settings.", failure.error.message), [settings]); return;
+			// An unknown or removed native model is a noProvider failure; offer to choose another one.
+			notifications.prompt(Severity.Warning, localize('noProvider', "{0} Choose another model or check the Explain provider settings.", failure.error.message), nativeModel ? [selectModel, settings] : [settings]); return;
 		case ExplainErrorCode.RequestFailed:
-			notifications.prompt(Severity.Error, localize('requestFailed', "The language model request failed. Try again or choose another model."), [settings]); return;
+			notifications.prompt(Severity.Error, localize('requestFailed', "The language model request failed. Try again or choose another model."), nativeModel ? [selectModel, settings] : [settings]); return;
 		case ExplainErrorCode.Network:
 			notifications.prompt(Severity.Error, localize('network', "Could not reach the Explain provider. Check your connection and provider endpoint."), [settings]); return;
 		case ExplainErrorCode.HttpStatus:
@@ -178,10 +222,12 @@ export class ExplainSelectionAction extends Action2 {
 		const preferences = accessor.get(IPreferencesService);
 		const dialogs = accessor.get(IDialogService);
 		const log = accessor.get(ILogService);
+		const configuration = accessor.get(IConfigurationService);
+		const commands = accessor.get(ICommandService);
 		try {
 			if (service.busy) {
 				// Default to keeping the current result in flight. Replace cancels it only when
-				// explain() starts after both inputs, so Escape never discards ongoing work.
+				// explain() starts after all inputs, so Escape never discards ongoing work.
 				const keep = { label: localize('keep', "Keep Running Explanation") };
 				const replace = { label: localize('replace', "Replace Running Explanation") };
 				if (await pick(quick, localize('busy', "An Explanation Is Running"), [keep, replace], keep) !== replace) { return; }
@@ -195,7 +241,24 @@ export class ExplainSelectionAction extends Action2 {
 			}));
 			const depth = await pick(quick, localize('depthTitle', "Explain with Noesis — Depth"), depths, depths[1]);
 			if (!depth) { return; }
-			const request: IExplainRequest = { resource, workspaceFolder: folder.uri, selection: range, question, depth: depth.depth };
+			let modelId: string | undefined;
+			if (usesLanguageModel(configuration)) {
+				const models = await loadModels(service, progress);
+				if (models.length > 1) {
+					// Per-explanation override: never written to settings.
+					const configured = defaultModelId(configuration);
+					const defaultName = models.find(model => model.id === configured)?.modelName ?? configured ?? localize('defaultNotSet', "not set");
+					const useDefault: IModelPickItem = { model: undefined, label: localize('useDefault', "Use default model ({0})", defaultName) };
+					const items = [useDefault, ...models.filter(model => model.id !== configured).map(model => modelItem(model, false))];
+					const choice = await pick(quick, localize('modelTitle', "Explain with Noesis — Model"), items, useDefault);
+					if (!choice) { return; }
+					modelId = choice.model?.id;
+				}
+			}
+			const request: IExplainRequest = modelId === undefined
+				? { resource, workspaceFolder: folder.uri, selection: range, question, depth: depth.depth }
+				: { resource, workspaceFolder: folder.uri, selection: range, question, depth: depth.depth, modelId };
+			const nativeModel = modelId !== undefined || usesLanguageModel(configuration);
 			const cancellation = new CancellationTokenSource();
 			try {
 				await progress.withProgress({ location: ProgressLocation.Notification, title: localize('progressTitle', "Explain with Noesis"), cancellable: true }, async reporter => {
@@ -208,7 +271,7 @@ export class ExplainSelectionAction extends Action2 {
 					};
 					const result = await service.explain(request, update => reporter.report({ message: phases[update.phase] }), cancellation.token);
 					if (cancellation.token.isCancellationRequested) { return; }
-					if (!result.ok) { showFailure(result, notifications, preferences, dialogs); return; }
+					if (!result.ok) { showFailure(result, notifications, preferences, dialogs, commands, nativeModel); return; }
 					const opened = await walkthrough.openPlanFromText(result.planText, URI.from({ scheme: EXPLAIN_ORIGIN_SCHEME, path: '/explanation.walkthrough.json' }), folder.uri, cancellation.token);
 					if (cancellation.token.isCancellationRequested) { return; }
 					if (!opened.ok) {
@@ -263,6 +326,42 @@ export class RevokeExplainConsentAction extends Action2 {
 	}
 }
 
+/**
+ * Chooses the default native model. Writes only USER-target settings: the Explain settings are
+ * application scoped, so a workspace must never choose where its source is sent.
+ */
+export class SelectExplainModelAction extends Action2 {
+	constructor() { super({ id: EXPLAIN_SELECT_MODEL_COMMAND_ID, title: localize2('selectModel', "Select Explain Model"), category, f1: true }); }
+	override async run(accessor: ServicesAccessor): Promise<void> {
+		const quick = accessor.get(IQuickInputService);
+		const service = accessor.get(IExplainService);
+		const configuration = accessor.get(IConfigurationService);
+		const notifications = accessor.get(INotificationService);
+		const log = accessor.get(ILogService);
+		const progress = accessor.get(IProgressService);
+		try {
+			const models = await loadModels(service, progress);
+			if (!models.length) {
+				notifications.info(localize('noModels', "No native language models are available. Models come from installed extensions; install a model-providing extension manually from a VSIX. The fixture and openaiCompatible Explain providers remain available."));
+				return;
+			}
+			const configured = defaultModelId(configuration);
+			const items = models.map(model => modelItem(model, model.id === configured));
+			const choice = await pick(quick, localize('selectModelTitle', "Select Explain Model"), items, items.find(item => item.model?.id === configured) ?? items[0]);
+			if (!choice?.model) { return; }
+			await configuration.updateValue(ExplainSettings.languageModelId, choice.model.id, ConfigurationTarget.USER);
+			await configuration.updateValue(ExplainSettings.provider, ExplainProviderIds.languageModel, ConfigurationTarget.USER);
+			notifications.info(localize('modelSelected', "Explain will use {0} ({1}) by default.", choice.model.modelName, choice.model.vendorDisplayName));
+		} catch (error) {
+			if (!isCancellationError(error)) {
+				log.error('Noesis Explain: could not select the Explain model', error);
+				notifications.error(localize('selectModelFailed', "Could not update the Explain model. Try again."));
+			}
+		}
+	}
+}
+
 registerAction2(ExplainSelectionAction);
 registerAction2(SetExplainApiKeyAction);
 registerAction2(RevokeExplainConsentAction);
+registerAction2(SelectExplainModelAction);
