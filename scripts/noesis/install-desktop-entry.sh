@@ -128,6 +128,11 @@ if [[ ! -f "${LAUNCH_SH}" ]]; then
 	exit 1
 fi
 
+if [[ ! -x "${LAUNCH_SH}" ]]; then
+	printf 'install-desktop-entry: launcher is not executable: %s\n' "${LAUNCH_SH}" >&2
+	exit 1
+fi
+
 if [[ ! -f "${ICON_PATH}" ]]; then
 	printf 'install-desktop-entry: missing icon %s\n' "${ICON_PATH}" >&2
 	exit 1
