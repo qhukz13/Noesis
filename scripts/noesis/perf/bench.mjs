@@ -1,0 +1,1414 @@
+#!/usr/bin/env node
+// Copyright (c) Microsoft Corporation. All rights reserved.
+// Licensed under the MIT License.
+
+/**
+ * PERF-01: Reproducible Linux baseline benchmark runner for Code - OSS / Noesis
+ * DEV builds (`out/` launched via `scripts/code.sh` with `VSCODE_SKIP_PRELAUNCH=1`).
+ *
+ * Startup timers note (verified in source):
+ * - Passing `--prof-append-timers <file>` is handled by NativeStartupTimings in
+ *   `src/vs/workbench/contrib/performance/electron-browser/startupTimings.ts:71-145`,
+ *   which waits for `timerService.whenReady()` + `timeout(15000)` (line 82) and then
+ *   calls `this._nativeHostService.exit(exitCode)` in `finally` (line 143). Because
+ *   that force-exits the app after ~15 s, it cannot be combined with a 20 s settle
+ *   + 30 s idle measurement in the same launch.
+ * - Instead, this runner reads the exact same upstream `code/*` performance marks
+ *   directly over CDP from the renderer:
+ *     * Main-process marks: `window.vscode.context.configuration().perfMarks`
+ *       (populated at `src/vs/platform/windows/electron-main/windowImpl.ts:1468-1469`,
+ *       exposed by preload at `src/vs/base/parts/sandbox/electron-browser/preload.ts:237-252`,
+ *       consumed by TimerService at `src/vs/workbench/services/timer/electron-browser/timerService.ts:41`).
+ *     * Renderer-process marks: `globalThis.MonacoPerformanceMarks.getMarks()` /
+ *       `performance.getEntriesByType('mark')` (`src/vs/base/common/performance.ts:75-131`).
+ *   and computes the exact `IStartupMetrics` durations defined in
+ *   `src/vs/workbench/services/timer/browser/timerService.ts:685-741`.
+ */
+
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import * as fs from 'node:fs';
+import { createRequire } from 'node:module';
+import * as net from 'node:net';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
+import {
+	PROCESS_CLASSES,
+	aggregateRuns,
+	classifyProcess,
+	computeIdleCpuSummary,
+	computeStartupTimers,
+	formatSummaryMarkdown,
+	isOtherHeavyProcess,
+	kbToMiB,
+	parseAuxvClkTck,
+	parseCpuInfoPhysicalCores,
+	parseMemInfoAvailableKb,
+	parseNullSeparatedStrings,
+	parseProcEnviron,
+	parseProcStat,
+	parseSmapsRollup,
+	parseStatusVmRss,
+	roundTo,
+	selectProcessTreePids,
+} from './metrics.mjs';
+
+const DEFAULT_REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+const QI = '.quick-input-widget';
+const QI_INPUT = QI + ' .quick-input-box input';
+const LOAD_WARN_THRESHOLD = 1.5;
+
+const USAGE = `Usage: node scripts/noesis/perf/bench.mjs [options]
+
+Options:
+  --repo <dir>                Built checkout to benchmark (default: this script's checkout)
+  --workspace <dir>           Workspace directory to copy per run (default: test/noesis/fixtures/walkthrough-sample)
+  --workspace-readonly <dir>  Existing workspace to open directly without copying (never written to)
+  --file <relpath>            Target file inside workspace for editor-interactive check (default: auto)
+  --runs <N>                  Number of repeated isolated runs (default: 5)
+  --settle-seconds <S>        Seconds to settle after editor-interactive before PSS snapshot (default: 20)
+  --idle-seconds <S>          Seconds to sample idle process-tree CPU (default: 30)
+  --extensions                Keep built-in extensions enabled (default: passes --disable-extensions)
+  --out <dir>                 Output directory OUTSIDE the repo(s) for results.json and summary.md
+  --port <N>                  Fixed CDP remote debugging port (default: ephemeral free port per run)
+  --keep-temp                 Keep temporary isolated profile/workspace directories
+  -h, --help                  Show this help
+`;
+
+function parseCliArgs(argv) {
+	const parsed = parseArgs({
+		args: argv,
+		options: {
+			repo: { type: 'string' },
+			workspace: { type: 'string' },
+			'workspace-readonly': { type: 'string' },
+			file: { type: 'string' },
+			runs: { type: 'string' },
+			'settle-seconds': { type: 'string' },
+			'idle-seconds': { type: 'string' },
+			extensions: { type: 'boolean', default: false },
+			out: { type: 'string' },
+			port: { type: 'string' },
+			'keep-temp': { type: 'boolean', default: false },
+			help: { type: 'boolean', short: 'h', default: false },
+		},
+		strict: true,
+	}).values;
+	return parsed;
+}
+
+function isInside(child, parent) {
+	const rel = path.relative(parent, child);
+	return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+function realpathOfNearestExisting(p) {
+	let cur = path.resolve(p);
+	const tail = [];
+	while (!fs.existsSync(cur)) {
+		const next = path.dirname(cur);
+		if (next === cur) {
+			break;
+		}
+		tail.unshift(path.basename(cur));
+		cur = next;
+	}
+	return path.join(fs.realpathSync(cur), ...tail);
+}
+
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+function freePort() {
+	return new Promise((resolve, reject) => {
+		const srv = net.createServer();
+		srv.unref();
+		srv.on('error', reject);
+		srv.listen(0, '127.0.0.1', () => {
+			const addr = srv.address();
+			const port = typeof addr === 'object' && addr ? addr.port : 0;
+			srv.close(() => resolve(port));
+		});
+	});
+}
+
+function readTail(file, bytes = 4000) {
+	try {
+		const buf = fs.readFileSync(file);
+		return buf.subarray(Math.max(0, buf.length - bytes)).toString('utf8');
+	} catch {
+		return '';
+	}
+}
+
+function processGroupAlive(pgid) {
+	if (!pgid) {
+		return false;
+	}
+	try {
+		process.kill(-pgid, 0);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+function killGroup(pgid, signal) {
+	if (!pgid) {
+		return false;
+	}
+	try {
+		process.kill(-pgid, signal);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+function pidAlive(pid) {
+	if (!pid) {
+		return false;
+	}
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+function safeReadFileText(filePath) {
+	try {
+		return fs.readFileSync(filePath, 'utf8');
+	} catch {
+		return null;
+	}
+}
+
+function safeReadFileBuf(filePath) {
+	try {
+		return fs.readFileSync(filePath);
+	} catch {
+		return null;
+	}
+}
+
+function readClkTck() {
+	const auxv = safeReadFileBuf('/proc/self/auxv');
+	const fromAuxv = auxv ? parseAuxvClkTck(auxv) : null;
+	if (fromAuxv) {
+		return fromAuxv;
+	}
+	try {
+		const out = execFileSync('getconf', ['CLK_TCK'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+		const n = Number(out);
+		if (Number.isFinite(n) && n > 0) {
+			return n;
+		}
+	} catch { /* fallback below */ }
+	return 100;
+}
+
+function readCpuGovernor() {
+	const governors = new Set();
+	try {
+		const entries = fs.readdirSync('/sys/devices/system/cpu');
+		for (const name of entries) {
+			if (!/^cpu\d+$/.test(name)) {
+				continue;
+			}
+			const g = safeReadFileText(`/sys/devices/system/cpu/${name}/cpufreq/scaling_governor`);
+			if (g && g.trim()) {
+				governors.add(g.trim());
+			}
+		}
+	} catch { /* unreadable */ }
+	if (governors.size === 0) {
+		const g0 = safeReadFileText('/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor');
+		if (g0 && g0.trim()) {
+			governors.add(g0.trim());
+		}
+	}
+	if (governors.size === 0) {
+		return null;
+	}
+	return [...governors].sort().join(', ');
+}
+
+function detectDisplayServer() {
+	const wayland = process.env.WAYLAND_DISPLAY;
+	const x11 = process.env.DISPLAY;
+	const session = process.env.XDG_SESSION_TYPE;
+	if (wayland) {
+		return `wayland (${wayland}${x11 ? `, XWayland ${x11}` : ''})`;
+	}
+	if (x11) {
+		return `${session === 'wayland' ? 'xwayland' : 'x11'} (${x11})`;
+	}
+	return 'none';
+}
+
+function readGitInfo(repoDir) {
+	let gitRevision = null;
+	let gitDirty = null;
+	try {
+		gitRevision = execFileSync('git', ['-C', repoDir, 'rev-parse', 'HEAD'], {
+			encoding: 'utf8',
+			stdio: ['ignore', 'pipe', 'ignore'],
+		}).trim();
+	} catch { /* not a git checkout */ }
+	try {
+		const status = execFileSync('git', ['-C', repoDir, 'status', '--porcelain'], {
+			encoding: 'utf8',
+			stdio: ['ignore', 'pipe', 'ignore'],
+		});
+		gitDirty = status.trim().length > 0;
+	} catch { /* not a git checkout */ }
+	return { gitRevision, gitDirty };
+}
+
+function collectEnvironment(repoDir, clkTck) {
+	const { gitRevision, gitDirty } = readGitInfo(repoDir);
+	const productText = safeReadFileText(path.join(repoDir, 'product.json'));
+	const pkgText = safeReadFileText(path.join(repoDir, 'package.json'));
+	const product = productText ? JSON.parse(productText) : {};
+	const pkg = pkgText ? JSON.parse(pkgText) : {};
+
+	const electronVersionFile = safeReadFileText(path.join(repoDir, '.build', 'electron', 'version'));
+	const electronVersionStatic = electronVersionFile
+		? electronVersionFile.trim().replace(/^v/, '')
+		: (pkg.nativeBuild?.target ?? null);
+
+	const cpus = os.cpus();
+	const cpuInfoText = safeReadFileText('/proc/cpuinfo');
+	const memInfoText = safeReadFileText('/proc/meminfo');
+	const memAvailKb = parseMemInfoAvailableKb(memInfoText);
+
+	return {
+		gitRevision,
+		gitDirty,
+		product: {
+			nameLong: product.nameLong ?? null,
+			nameShort: product.nameShort ?? null,
+			applicationName: product.applicationName ?? null,
+			productVersion: product.version ?? null,
+			packageVersion: pkg.version ?? null,
+			version: product.version ?? pkg.version ?? null,
+		},
+		buildMode: {
+			kind: 'dev',
+			isDevBuild: true,
+			entry: 'out/ via scripts/code.sh (VSCODE_SKIP_PRELAUNCH=1)',
+			note: 'DEV build — never compare against a production packaged build',
+		},
+		electronVersion: electronVersionStatic,
+		electronVersionSource: electronVersionFile ? '.build/electron/version' : 'package.json:nativeBuild.target',
+		nodeVersion: process.version,
+		cpuModel: (cpus[0]?.model ?? 'unknown').trim(),
+		cpuCores: {
+			physical: parseCpuInfoPhysicalCores(cpuInfoText),
+			logical: cpus.length,
+		},
+		ramTotalBytes: os.totalmem(),
+		ramTotalMiB: roundTo(os.totalmem() / (1024 * 1024), 1),
+		ramAvailableAtStartMiB: kbToMiB(memAvailKb),
+		kernel: `${os.type()} ${os.release()} (${os.arch()})`,
+		displayServer: detectDisplayServer(),
+		cpuGovernor: readCpuGovernor(),
+		clkTck,
+	};
+}
+
+/**
+ * Scan /proc for all readable process stat records.
+ */
+function readAllProcStats() {
+	const stats = [];
+	let entries;
+	try {
+		entries = fs.readdirSync('/proc');
+	} catch {
+		return stats;
+	}
+	for (const name of entries) {
+		if (!/^\d+$/.test(name)) {
+			continue;
+		}
+		const line = safeReadFileText(`/proc/${name}/stat`);
+		if (!line) {
+			continue;
+		}
+		const parsed = parseProcStat(line);
+		if (parsed) {
+			stats.push(parsed);
+		}
+	}
+	return stats;
+}
+
+/**
+ * Detect heavy external processes (node, tsc, electron, compilers, etc.)
+ * running outside our benchmark harness and outside any excluded PID set.
+ */
+function detectOtherHeavyProcesses(excludePids = new Set()) {
+	const heavy = [];
+	const allStats = readAllProcStats();
+	for (const st of allStats) {
+		if (excludePids.has(st.pid) || st.state === 'Z') {
+			continue;
+		}
+		const cmdBuf = safeReadFileBuf(`/proc/${st.pid}/cmdline`);
+		const cmdline = parseNullSeparatedStrings(cmdBuf);
+		if (!isOtherHeavyProcess(cmdline, st.comm)) {
+			continue;
+		}
+		const statusText = safeReadFileText(`/proc/${st.pid}/status`);
+		const rssKb = parseStatusVmRss(statusText);
+		heavy.push({
+			pid: st.pid,
+			comm: st.comm,
+			rssKb,
+			cmdline: cmdline.join(' ').slice(0, 240),
+		});
+	}
+	return heavy;
+}
+
+/**
+ * Sample the launched process tree from /proc:
+ * - Discovers all processes in rootPgid + descendants of rootPid via ppid.
+ * - Reads /proc/<pid>/cmdline + /proc/<pid>/environ to classify each process.
+ * - Reads /proc/<pid>/smaps_rollup for PSS (explicit RSS fallback flagged if unavailable).
+ * - Never sums RSS as a headline metric.
+ */
+function sampleProcessTree(rootPid, rootPgid) {
+	const allStats = readAllProcStats();
+	const treePids = selectProcessTreePids(allStats, rootPid, rootPgid);
+	const byClass = {};
+	for (const cls of PROCESS_CLASSES) {
+		byClass[cls] = {
+			count: 0,
+			pssKb: 0,
+			pssMiB: 0,
+			pssAnonKb: 0,
+			pssFileKb: 0,
+			pssShmemKb: 0,
+			swapPssKb: 0,
+			pssFallbackUsed: false,
+		};
+	}
+
+	const processes = [];
+	const fallbackPids = [];
+	let totalPssKb = 0;
+
+	for (const st of allStats) {
+		if (!treePids.has(st.pid)) {
+			continue;
+		}
+		const cmdBuf = safeReadFileBuf(`/proc/${st.pid}/cmdline`);
+		const cmdline = parseNullSeparatedStrings(cmdBuf);
+		const envBuf = safeReadFileBuf(`/proc/${st.pid}/environ`);
+		const environ = parseProcEnviron(envBuf);
+		const cls = classifyProcess(cmdline, environ, st.comm);
+
+		let pssKb = 0;
+		let rssKb = null;
+		let pssAnonKb = null;
+		let pssFileKb = null;
+		let pssShmemKb = null;
+		let swapPssKb = null;
+		let source = 'smaps_rollup';
+		let pssFallbackUsed = false;
+
+		if (st.state === 'Z') {
+			source = 'zombie';
+			pssKb = 0;
+			rssKb = 0;
+		} else {
+			const rollupText = safeReadFileText(`/proc/${st.pid}/smaps_rollup`);
+			if (rollupText === null && !fs.existsSync(`/proc/${st.pid}`)) {
+				// Process exited between /stat and /smaps_rollup read; skip cleanly.
+				continue;
+			}
+			const rollup = rollupText ? parseSmapsRollup(rollupText) : null;
+			if (rollup && rollup.pssKb !== null) {
+				pssKb = rollup.pssKb;
+				rssKb = rollup.rssKb;
+				pssAnonKb = rollup.pssAnonKb;
+				pssFileKb = rollup.pssFileKb;
+				pssShmemKb = rollup.pssShmemKb;
+				swapPssKb = rollup.swapPssKb;
+				source = 'smaps_rollup';
+			} else {
+				// Explicit RSS fallback with flag (only when smaps_rollup Pss is unavailable)
+				const statusText = safeReadFileText(`/proc/${st.pid}/status`);
+				if (statusText === null && !fs.existsSync(`/proc/${st.pid}`)) {
+					continue;
+				}
+				const fallbackRss = rollup?.rssKb ?? parseStatusVmRss(statusText) ?? (st.rssPages * 4);
+				pssKb = fallbackRss;
+				rssKb = fallbackRss;
+				source = 'rss-fallback';
+				pssFallbackUsed = true;
+				fallbackPids.push(st.pid);
+			}
+		}
+
+		totalPssKb += pssKb;
+		const bucket = byClass[cls] ?? byClass.other;
+		bucket.count += 1;
+		bucket.pssKb += pssKb;
+		bucket.pssAnonKb += pssAnonKb ?? 0;
+		bucket.pssFileKb += pssFileKb ?? 0;
+		bucket.pssShmemKb += pssShmemKb ?? 0;
+		bucket.swapPssKb += swapPssKb ?? 0;
+		if (pssFallbackUsed) {
+			bucket.pssFallbackUsed = true;
+		}
+
+		processes.push({
+			pid: st.pid,
+			ppid: st.ppid,
+			pgrp: st.pgrp,
+			comm: st.comm,
+			state: st.state,
+			starttime: st.starttime,
+			utime: st.utime,
+			stime: st.stime,
+			class: cls,
+			pssKb,
+			pssMiB: kbToMiB(pssKb),
+			rssKb,
+			pssAnonKb,
+			pssFileKb,
+			pssShmemKb,
+			swapPssKb,
+			source,
+			pssFallbackUsed,
+			cmdline: cmdline.join(' ').slice(0, 400),
+		});
+	}
+
+	for (const cls of PROCESS_CLASSES) {
+		byClass[cls].pssMiB = kbToMiB(byClass[cls].pssKb);
+	}
+
+	return {
+		processCount: processes.length,
+		totalPssKb,
+		totalPssMiB: kbToMiB(totalPssKb),
+		pssFallbackUsed: fallbackPids.length > 0,
+		fallbackPids,
+		byClass,
+		processes,
+	};
+}
+
+async function loadChromium(repoDir, defaultRepoDir) {
+	const bases = [...new Set([repoDir, defaultRepoDir])];
+	const errors = [];
+	for (const base of bases) {
+		const pkgPath = path.join(base, 'package.json');
+		if (!fs.existsSync(pkgPath)) {
+			continue;
+		}
+		const req = createRequire(pkgPath);
+		for (const name of ['playwright-core', '@playwright/test', 'playwright']) {
+			try {
+				const resolved = req.resolve(name);
+				const mod = await import(pathToFileURL(resolved).href);
+				const chromium = mod.chromium ?? mod.default?.chromium;
+				if (chromium) {
+					return { chromium, source: `${name} from ${resolved}` };
+				}
+			} catch (e) {
+				errors.push(`${name} from ${base}: ${String(e.message ?? e).split('\n')[0]}`);
+			}
+		}
+	}
+	throw new Error('Could not load playwright-core/@playwright/test from node_modules:\n  ' + errors.join('\n  '));
+}
+
+function pickInteractiveTargetFile(workspaceDir, explicitRelPath) {
+	if (explicitRelPath) {
+		const candidate = path.resolve(workspaceDir, explicitRelPath);
+		if (!isInside(candidate, workspaceDir)) {
+			throw new Error(`--file must be inside workspace: ${explicitRelPath}`);
+		}
+		const st = fs.statSync(candidate, { throwIfNoEntry: false });
+		if (!st?.isFile()) {
+			throw new Error(`--file does not exist or is not a file: ${candidate}`);
+		}
+		return path.relative(workspaceDir, candidate);
+	}
+
+	for (const preferred of ['order.mjs', 'README.md', 'package.json']) {
+		const p = path.join(workspaceDir, preferred);
+		const st = fs.statSync(p, { throwIfNoEntry: false });
+		if (st?.isFile() && st.size > 0 && st.size <= 512 * 1024) {
+			return preferred;
+		}
+	}
+
+	const skipDirs = new Set(['.git', 'node_modules', '.build', 'out', 'out-build', 'dist', '.noesis']);
+	const textExts = new Set(['.mjs', '.js', '.ts', '.tsx', '.jsx', '.py', '.md', '.txt', '.json', '.c', '.h', '.rs', '.go', '.sh']);
+	const queue = [{ rel: '', depth: 0 }];
+	let visited = 0;
+	while (queue.length > 0 && visited < 300) {
+		const { rel, depth } = queue.shift();
+		const dir = rel ? path.join(workspaceDir, rel) : workspaceDir;
+		let entries;
+		try {
+			entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+		} catch {
+			continue;
+		}
+		for (const ent of entries) {
+			visited++;
+			if (ent.name.startsWith('.') || skipDirs.has(ent.name)) {
+				continue;
+			}
+			const childRel = rel ? path.join(rel, ent.name) : ent.name;
+			const childAbs = path.join(workspaceDir, childRel);
+			if (ent.isFile()) {
+				const ext = path.extname(ent.name).toLowerCase();
+				if (textExts.has(ext)) {
+					const st = fs.statSync(childAbs, { throwIfNoEntry: false });
+					if (st && st.size > 0 && st.size <= 512 * 1024) {
+						return childRel;
+					}
+				}
+			} else if (ent.isDirectory() && depth < 3) {
+				queue.push({ rel: childRel, depth: depth + 1 });
+			}
+		}
+	}
+	throw new Error(`Could not find a suitable text file inside workspace ${workspaceDir}; pass --file <relpath>`);
+}
+
+function writeIsolatedUserSettings(userDataDir) {
+	const settings = {
+		'editor.wordWrap': 'off',
+		'editor.lineNumbers': 'on',
+		'workbench.startupEditor': 'none',
+		'workbench.tips.enabled': false,
+		'workbench.welcomePage.walkthroughs.openOnInstall': false,
+		'workbench.enableExperiments': false,
+		'workbench.secondarySideBar.defaultVisibility': 'hidden',
+		'workbench.editor.showTabs': 'multiple',
+		'workbench.editor.restoreViewState': false,
+		'telemetry.telemetryLevel': 'off',
+		'telemetry.feedback.enabled': false,
+		'update.mode': 'none',
+		'update.showReleaseNotes': false,
+		'extensions.autoCheckUpdates': false,
+		'extensions.autoUpdate': false,
+		'extensions.ignoreRecommendations': true,
+		'npm.fetchOnlinePackageInfo': false,
+		'git.enabled': false,
+		'git.autoRepositoryDetection': false,
+		'security.workspace.trust.enabled': false,
+		'chat.disableAIFeatures': true,
+		'chat.commandCenter.enabled': false,
+		'chat.agent.enabled': false,
+		'chat.setupFromDialog': false,
+		'workbench.commandPalette.experimental.suggestCommands': false,
+		'workbench.commandPalette.experimental.enableNaturalLanguageSearch': false,
+		'files.hotExit': 'off',
+		'files.autoSave': 'off',
+		'window.confirmBeforeClose': 'never',
+		'window.restoreWindows': 'none',
+		'window.commandCenter': false,
+		'editor.hover.enabled': false,
+		'editor.accessibilitySupport': 'off',
+		'editor.minimap.enabled': false,
+		'editor.quickSuggestions': { other: false, comments: false, strings: false },
+		'editor.suggestOnTriggerCharacters': false,
+		'editor.parameterHints.enabled': false,
+		'editor.inlineSuggest.enabled': false,
+		'breadcrumbs.enabled': false,
+		'accessibility.verbosity.notification': false,
+		'search.followSymlinks': false,
+	};
+	const userDir = path.join(userDataDir, 'User');
+	fs.mkdirSync(userDir, { recursive: true });
+	fs.writeFileSync(path.join(userDir, 'settings.json'), JSON.stringify(settings, null, '\t'));
+}
+
+async function readRendererPerfSnapshot(page) {
+	return page.evaluate(() => {
+		let mainMarks = [];
+		let mainError = null;
+		let electronVersion = null;
+		try {
+			const cfg = window.vscode?.context?.configuration?.();
+			if (Array.isArray(cfg?.perfMarks)) {
+				mainMarks = cfg.perfMarks.map(m => ({ name: String(m.name), startTime: Number(m.startTime) }));
+			}
+		} catch (err) {
+			mainError = String(err?.message ?? err);
+		}
+		try {
+			electronVersion = window.vscode?.process?.versions?.electron ?? null;
+		} catch { /* ignore */ }
+		let rendererMarks = [];
+		const timeOrigin = typeof performance.timeOrigin === 'number' ? performance.timeOrigin : 0;
+		try {
+			if (globalThis.MonacoPerformanceMarks && typeof globalThis.MonacoPerformanceMarks.getMarks === 'function') {
+				rendererMarks = globalThis.MonacoPerformanceMarks.getMarks().map(m => ({
+					name: String(m.name),
+					startTime: Number(m.startTime),
+				}));
+			} else {
+				rendererMarks = [
+					{ name: 'code/timeOrigin', startTime: Math.round(timeOrigin) },
+					...performance.getEntriesByType('mark').map(e => ({
+						name: String(e.name),
+						startTime: Math.round(timeOrigin + e.startTime),
+					})),
+				];
+			}
+		} catch { /* ignore */ }
+		return { mainMarks, rendererMarks, timeOrigin, mainError, electronVersion };
+	});
+}
+
+async function quickInputRows(page) {
+	return page.evaluate(sel => {
+		const w = document.querySelector(sel);
+		if (!w || !w.getClientRects().length || getComputedStyle(w).display === 'none') {
+			return null;
+		}
+		return [...w.querySelectorAll('.monaco-list-row')].filter(r => r.getClientRects().length).map(r => ({
+			index: r.getAttribute('data-index'),
+			focused: r.classList.contains('focused'),
+			aria: r.getAttribute('aria-label') || '',
+			text: (r.innerText || '').replace(/\s+/g, ' ').trim(),
+		}));
+	}, QI);
+}
+
+async function editorProbe(page) {
+	return page.evaluate(() => {
+		const visible = el => {
+			if (!el || !el.isConnected || !el.getClientRects().length) {
+				return false;
+			}
+			const cs = getComputedStyle(el);
+			return cs.visibility !== 'hidden' && cs.display !== 'none';
+		};
+		const norm = s => (s || '').replace(/\s+/g, ' ').trim();
+		const group = document.querySelector('.part.editor .editor-group-container.active') ||
+			document.querySelector('.part.editor .editor-group-container');
+		const tab = group ? group.querySelector('.tabs-container .tab.active') : null;
+		const tabLabel = tab ? norm((tab.querySelector('.label-name') || tab).textContent || tab.getAttribute('aria-label')) : null;
+		const editor = group ? [...group.querySelectorAll('.editor-container .monaco-editor')].find(visible) : null;
+		const viewLines = editor ? editor.querySelector('.view-lines') : null;
+		const viewText = viewLines ? (viewLines.innerText || viewLines.textContent || '') : '';
+		const focusedInEditor = !!editor && editor.contains(document.activeElement);
+		const selEl = document.querySelector('#status\\.editor\\.selection');
+		const selectionText = selEl ? norm(selEl.innerText || selEl.textContent) : '';
+		return {
+			activeTab: tabLabel,
+			activeTabDirty: !!tab && tab.classList.contains('dirty'),
+			hasVisibleEditor: !!editor,
+			viewTextLen: viewText.trim().length,
+			viewTextHead: viewText.slice(0, 120),
+			focusedInEditor,
+			selectionText,
+		};
+	});
+}
+
+async function measureEditorInteractive(page, absTargetFile, spawnStartMs) {
+	const targetBasename = path.basename(absTargetFile);
+
+	// 1. Open Quick Open (Control+P), retrying briefly if workbench just finished mounting.
+	const openDeadline = Date.now() + 20_000;
+	let inputVisible = false;
+	while (Date.now() < openDeadline) {
+		await page.keyboard.press('Control+P');
+		try {
+			await page.waitForSelector(QI_INPUT, { state: 'visible', timeout: 1500 });
+			inputVisible = true;
+			break;
+		} catch {
+			await page.keyboard.press('Escape').catch(() => { });
+			await page.locator('.monaco-workbench').click({ position: { x: 20, y: 20 }, force: true }).catch(() => { });
+		}
+	}
+	assert(inputVisible, 'Quick Open input did not appear after Control+P');
+
+	// 2. Fill target path and select matching entry.
+	await page.locator(QI_INPUT).fill(absTargetFile);
+	const rowDeadline = Date.now() + 20_000;
+	let matchedRow = null;
+	while (Date.now() < rowDeadline) {
+		const rows = await quickInputRows(page);
+		if (rows && rows.length > 0) {
+			const match = rows.find(r => (r.text + ' ' + r.aria).includes(targetBasename));
+			if (match) {
+				matchedRow = match;
+				break;
+			}
+		}
+		await delay(50);
+	}
+	assert(matchedRow, `Quick Open did not list target file ${targetBasename}`);
+	if (matchedRow.focused) {
+		await page.keyboard.press('Enter');
+	} else {
+		await page.locator(`${QI} .monaco-list-row[data-index="${matchedRow.index}"]`).first().click({ timeout: 5000 });
+	}
+
+	// 3. Wait for Quick Input to close and file text to render in the active editor.
+	const textDeadline = Date.now() + 30_000;
+	const retryEnterAt = Date.now() + 1500;
+	let retriedEnter = false;
+	let state = null;
+	while (Date.now() < textDeadline) {
+		const qiRows = await quickInputRows(page);
+		const qiOpen = qiRows !== null;
+		if (qiOpen && !retriedEnter && Date.now() > retryEnterAt) {
+			retriedEnter = true;
+			await page.keyboard.press('Enter').catch(() => { });
+		}
+		state = await editorProbe(page);
+		if (!qiOpen && state.activeTab === targetBasename && state.hasVisibleEditor && state.viewTextLen > 0) {
+			break;
+		}
+		await delay(50);
+	}
+	assert(
+		state && state.activeTab === targetBasename && state.hasVisibleEditor && state.viewTextLen > 0,
+		`Target file ${targetBasename} did not render text in active editor (last state: ${JSON.stringify(state)})`
+	);
+	const editorTextVisibleMs = Math.round(performance.now() - spawnStartMs);
+
+	// 4. Focus the active editor and verify it accepts a real keystroke.
+	if (!state.focusedInEditor) {
+		const viewLinesLoc = page.locator('.part.editor .editor-group-container.active .monaco-editor .view-lines').first();
+		await viewLinesLoc.click({ position: { x: 10, y: 10 }, timeout: 5000 }).catch(() => { });
+		const focusDeadline = Date.now() + 5_000;
+		while (Date.now() < focusDeadline) {
+			state = await editorProbe(page);
+			if (state.focusedInEditor) {
+				break;
+			}
+			await page.locator('.part.editor .editor-group-container.active .monaco-editor textarea.inputarea').first().focus().catch(() => { });
+			await delay(50);
+		}
+	}
+	assert(state.focusedInEditor, 'Could not focus active Monaco editor for keystroke check');
+
+	const before = await editorProbe(page);
+	await page.keyboard.type(' ');
+
+	const keyDeadline = Date.now() + 10_000;
+	let accepted = false;
+	while (Date.now() < keyDeadline) {
+		const after = await editorProbe(page);
+		if (
+			after.activeTabDirty !== before.activeTabDirty ||
+			after.selectionText !== before.selectionText ||
+			after.viewTextHead !== before.viewTextHead
+		) {
+			accepted = true;
+			break;
+		}
+		await delay(25);
+	}
+	assert(accepted, 'Active Monaco editor did not reflect test keystroke');
+	const editorInteractiveMs = Math.round(performance.now() - spawnStartMs);
+
+	// 5. Undo the test keystroke immediately so the buffer is clean during settle/idle
+	//    (files.autoSave=off and files.hotExit=off ensure nothing is ever written to disk).
+	await page.keyboard.press('Control+z').catch(() => { });
+	await delay(150);
+
+	return { editorTextVisibleMs, editorInteractiveMs };
+}
+
+async function stopApp(app, browser, seenPids, log) {
+	if (browser) {
+		await browser.close().catch(err => log('CDP disconnect: ' + err.message));
+	}
+	if (!app?.pgid) {
+		return;
+	}
+	killGroup(app.pgid, 'SIGTERM');
+	for (let i = 0; i < 25 && processGroupAlive(app.pgid); i++) {
+		await delay(200);
+	}
+	if (processGroupAlive(app.pgid)) {
+		killGroup(app.pgid, 'SIGKILL');
+	}
+	for (let i = 0; i < 25 && processGroupAlive(app.pgid); i++) {
+		await delay(200);
+	}
+	// Clean up any stray descendants that might have called setsid().
+	for (const pid of seenPids) {
+		if (pid !== process.pid && pidAlive(pid)) {
+			try { process.kill(pid, 'SIGKILL'); } catch { /* exited */ }
+		}
+	}
+	if (processGroupAlive(app.pgid)) {
+		throw new Error(`App process group ${app.pgid} survived SIGKILL`);
+	}
+}
+
+async function main() {
+	const opts = parseCliArgs(process.argv.slice(2));
+	if (opts.help) {
+		console.log(USAGE);
+		return 0;
+	}
+
+	if (process.platform !== 'linux') {
+		throw new Error(`bench.mjs requires Linux (/proc/<pid>/smaps_rollup and /proc/<pid>/stat); got ${process.platform}`);
+	}
+	if (!process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
+		throw new Error('Neither DISPLAY nor WAYLAND_DISPLAY is set; Electron needs a display (e.g. DISPLAY=:0).');
+	}
+	if (opts.workspace && opts['workspace-readonly']) {
+		throw new Error('Pass either --workspace or --workspace-readonly, not both.');
+	}
+
+	const runs = opts.runs !== undefined ? Number(opts.runs) : 5;
+	const settleSeconds = opts['settle-seconds'] !== undefined ? Number(opts['settle-seconds']) : 20;
+	const idleSeconds = opts['idle-seconds'] !== undefined ? Number(opts['idle-seconds']) : 30;
+	if (!Number.isInteger(runs) || runs < 1) {
+		throw new Error(`Invalid --runs: ${opts.runs}`);
+	}
+	if (!Number.isFinite(settleSeconds) || settleSeconds < 0) {
+		throw new Error(`Invalid --settle-seconds: ${opts['settle-seconds']}`);
+	}
+	if (!Number.isFinite(idleSeconds) || idleSeconds <= 0) {
+		throw new Error(`Invalid --idle-seconds: ${opts['idle-seconds']}`);
+	}
+	const fixedPort = opts.port !== undefined ? Number(opts.port) : null;
+	if (fixedPort !== null && (!Number.isInteger(fixedPort) || fixedPort <= 0 || fixedPort > 65535)) {
+		throw new Error(`Invalid --port: ${opts.port}`);
+	}
+
+	const repoDir = fs.realpathSync(path.resolve(opts.repo ?? DEFAULT_REPO));
+	const codeSh = path.join(repoDir, 'scripts', 'code.sh');
+	if (!fs.existsSync(codeSh)) {
+		throw new Error(`Missing ${codeSh} — is --repo a valid Code - OSS / Noesis checkout?`);
+	}
+	if (!fs.existsSync(path.join(repoDir, 'out', 'main.js'))) {
+		throw new Error(`Missing ${path.join(repoDir, 'out', 'main.js')} — compile the checkout first (e.g. gulp compile).`);
+	}
+	if (!fs.existsSync(path.join(repoDir, '.build', 'electron'))) {
+		throw new Error(`Missing ${path.join(repoDir, '.build', 'electron')} — download/build Electron in --repo first.`);
+	}
+
+	const outDir = opts.out
+		? realpathOfNearestExisting(opts.out)
+		: fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'noesis-perf-out-'));
+	assert(!isInside(outDir, repoDir) && !isInside(outDir, DEFAULT_REPO), '--out must be outside the repository checkouts');
+	fs.mkdirSync(outDir, { recursive: true });
+
+	const tempRoot = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'noesis-perf-tmp-'));
+	assert(!isInside(tempRoot, repoDir) && !isInside(tempRoot, DEFAULT_REPO), 'TMPDIR must be outside the repository checkouts');
+
+	const defaultSample = fs.existsSync(path.join(DEFAULT_REPO, 'test/noesis/fixtures/walkthrough-sample'))
+		? path.join(DEFAULT_REPO, 'test/noesis/fixtures/walkthrough-sample')
+		: path.join(repoDir, 'test/noesis/fixtures/walkthrough-sample');
+	const workspaceMode = opts['workspace-readonly'] ? 'readonly' : 'copy';
+	const workspaceSource = fs.realpathSync(path.resolve(opts['workspace-readonly'] ?? opts.workspace ?? defaultSample));
+	if (!fs.statSync(workspaceSource, { throwIfNoEntry: false })?.isDirectory()) {
+		throw new Error(`Workspace directory does not exist: ${workspaceSource}`);
+	}
+	const targetRelFile = pickInteractiveTargetFile(workspaceSource, opts.file);
+
+	const logFile = path.join(outDir, 'bench.log');
+	const log = msg => {
+		console.log(msg);
+		fs.appendFileSync(logFile, msg + '\n');
+	};
+	const warn = msg => {
+		console.error('WARNING: ' + msg);
+		fs.appendFileSync(logFile, 'WARNING: ' + msg + '\n');
+	};
+
+	const clkTck = readClkTck();
+	const environment = collectEnvironment(repoDir, clkTck);
+	const { chromium, source: playwrightSource } = await loadChromium(repoDir, DEFAULT_REPO);
+	log(`playwright: ${playwrightSource}`);
+	log(`repo: ${repoDir} (rev ${environment.gitRevision ?? 'unknown'}${environment.gitDirty ? ' DIRTY' : ''}, DEV build)`);
+	log(`workspace (${workspaceMode}): ${workspaceSource} · target file: ${targetRelFile}`);
+	log(`config: runs=${runs}, settle=${settleSeconds}s, idle=${idleSeconds}s, extensions=${opts.extensions ? 'enabled' : 'disabled'}`);
+
+	const globalWarnings = [];
+	if (environment.gitDirty) {
+		const w = `Repository checkout has uncommitted changes (${repoDir}).`;
+		globalWarnings.push(w);
+		warn(w);
+	}
+
+	let activeApp = null;
+	let activeBrowser = null;
+	const activeSeenPids = new Set();
+
+	const abort = (reason, code) => {
+		console.error('ABORT: ' + reason);
+		if (activeApp?.pgid) {
+			killGroup(activeApp.pgid, 'SIGKILL');
+		}
+		for (const pid of activeSeenPids) {
+			if (pid !== process.pid && pidAlive(pid)) {
+				try { process.kill(pid, 'SIGKILL'); } catch { /* ignore */ }
+			}
+		}
+		if (!opts['keep-temp']) {
+			fs.rmSync(tempRoot, { recursive: true, force: true });
+		}
+		process.exit(code);
+	};
+
+	const onSigInt = () => abort('interrupted (SIGINT)', 130);
+	const onSigTerm = () => abort('terminated (SIGTERM)', 143);
+	process.on('SIGINT', onSigInt);
+	process.on('SIGTERM', onSigTerm);
+
+	const watchdogMs = Math.max(300_000, runs * (180 + settleSeconds + idleSeconds + 60) * 1000);
+	const watchdog = setTimeout(() => abort(`watchdog deadline exceeded (${Math.round(watchdogMs / 1000)}s)`, 1), watchdogMs);
+
+	const runResults = [];
+	const nodeBinDir = path.dirname(process.execPath);
+
+	try {
+		for (let runIndex = 1; runIndex <= runs; runIndex++) {
+			log(`\n--- Run ${runIndex}/${runs} ---`);
+			const loadAvgBefore = os.loadavg().map(v => roundTo(v, 3));
+			const highLoadWarning = loadAvgBefore[0] > LOAD_WARN_THRESHOLD;
+			const otherHeavyProcesses = detectOtherHeavyProcesses(new Set([process.pid]));
+
+			if (highLoadWarning) {
+				const w = `Run ${runIndex}: high 1-min load average at start (${loadAvgBefore[0].toFixed(2)} > ${LOAD_WARN_THRESHOLD}) — results may be noisy.`;
+				globalWarnings.push(w);
+				warn(w);
+			}
+			if (otherHeavyProcesses.length > 0) {
+				const names = otherHeavyProcesses.slice(0, 6).map(p => `${p.comm}(pid ${p.pid})`).join(', ');
+				const w = `Run ${runIndex}: ${otherHeavyProcesses.length} external heavy process(es) detected before launch: ${names}`;
+				globalWarnings.push(w);
+				warn(w);
+			}
+
+			const runTmp = path.join(tempRoot, `run-${runIndex}`);
+			const portableDir = path.join(runTmp, 'portable');
+			const userDataDir = path.join(portableDir, 'user-data');
+			const extensionsDir = path.join(portableDir, 'extensions');
+			fs.mkdirSync(userDataDir, { recursive: true });
+			fs.mkdirSync(extensionsDir, { recursive: true });
+			writeIsolatedUserSettings(userDataDir);
+
+			let runWorkspace = workspaceSource;
+			if (workspaceMode === 'copy') {
+				runWorkspace = path.join(runTmp, 'workspace');
+				fs.cpSync(workspaceSource, runWorkspace, { recursive: true });
+			}
+			const absTargetFile = path.join(runWorkspace, targetRelFile);
+			const launchLogPath = path.join(outDir, `run-${runIndex}-launch.log`);
+
+			const runRecord = {
+				runIndex,
+				startedAt: new Date().toISOString(),
+				loadAvgBefore,
+				highLoadWarning,
+				otherHeavyProcesses,
+				launchLog: path.basename(launchLogPath),
+				startup: null,
+				memoryAtSettle: null,
+				peakMemory: null,
+				idleCpu: null,
+				error: null,
+			};
+
+			activeSeenPids.clear();
+			let samplerRunning = false;
+			let samplerTimer = null;
+			let samplerInFlight = Promise.resolve();
+			let currentPhase = 'startup';
+			let peakMemory = null;
+			let idleCpuSnapshots = null;
+
+			const recordTreeSample = (spawnStartMs, captureIdleSnapshot = false) => {
+				if (!activeApp?.pid) {
+					return null;
+				}
+				const snap = sampleProcessTree(activeApp.pid, activeApp.pgid);
+				for (const p of snap.processes) {
+					activeSeenPids.add(p.pid);
+				}
+				if (snap.processCount > 0) {
+					if (!peakMemory || snap.totalPssKb > peakMemory.peakPssKb) {
+						const byClassPssMiB = {};
+						for (const cls of PROCESS_CLASSES) {
+							byClassPssMiB[cls] = snap.byClass[cls].pssMiB;
+						}
+						peakMemory = {
+							peakPssKb: snap.totalPssKb,
+							peakPssMiB: snap.totalPssMiB,
+							atMs: Math.round(performance.now() - spawnStartMs),
+							phase: currentPhase,
+							processCount: snap.processCount,
+							pssFallbackUsed: snap.pssFallbackUsed,
+							fallbackPids: snap.fallbackPids,
+							byClassPssMiB,
+						};
+					}
+				}
+				if (captureIdleSnapshot && Array.isArray(idleCpuSnapshots)) {
+					idleCpuSnapshots.push(
+						snap.processes.map(p => ({
+							pid: p.pid,
+							starttime: p.starttime,
+							class: p.class,
+							utime: p.utime,
+							stime: p.stime,
+						}))
+					);
+				}
+				return snap;
+			};
+
+			const stopSampler = async () => {
+				samplerRunning = false;
+				if (samplerTimer) {
+					clearTimeout(samplerTimer);
+					samplerTimer = null;
+				}
+				await samplerInFlight.catch(() => { });
+			};
+
+			try {
+				const port = fixedPort ?? await freePort();
+				const launchArgs = [
+					'./scripts/code.sh',
+					runWorkspace,
+					`--user-data-dir=${userDataDir}`,
+					`--extensions-dir=${extensionsDir}`,
+					`--remote-debugging-port=${port}`,
+					'--skip-welcome',
+					'--skip-release-notes',
+					'--disable-workspace-trust',
+					'--new-window',
+					'--disable-telemetry',
+					'--disable-updates',
+				];
+				if (!opts.extensions) {
+					launchArgs.push('--disable-extensions');
+				}
+
+				const childEnv = {};
+				for (const [k, v] of Object.entries(process.env)) {
+					if (k.startsWith('VSCODE_') || k === 'ELECTRON_RUN_AS_NODE' || k === 'ELECTRON_NO_ATTACH_CONSOLE') {
+						continue;
+					}
+					childEnv[k] = v;
+				}
+				childEnv.VSCODE_SKIP_PRELAUNCH = '1';
+				childEnv.VSCODE_PORTABLE = portableDir;
+				if (childEnv.PATH) {
+					if (!childEnv.PATH.split(':').includes(nodeBinDir)) {
+						childEnv.PATH = `${nodeBinDir}:${childEnv.PATH}`;
+					}
+				} else {
+					childEnv.PATH = nodeBinDir;
+				}
+
+				const logFd = fs.openSync(launchLogPath, 'w');
+				const spawnStartMs = performance.now();
+				const child = spawn('bash', launchArgs, {
+					cwd: repoDir,
+					env: childEnv,
+					detached: true,
+					stdio: ['ignore', logFd, logFd],
+				});
+				fs.closeSync(logFd);
+
+				activeApp = { child, pid: child.pid, pgid: child.pid, exitInfo: null };
+				if (child.pid) {
+					activeSeenPids.add(child.pid);
+				}
+				child.on('exit', (code, signal) => {
+					if (activeApp) {
+						activeApp.exitInfo = { code, signal };
+					}
+				});
+				child.on('error', err => {
+					if (activeApp) {
+						activeApp.exitInfo = { code: -1, signal: null, error: err.message };
+					}
+				});
+
+				// Start continuous 1-second process-tree PSS sampler (tracks peak PSS for whole run).
+				samplerRunning = true;
+				const scheduleSample = () => {
+					if (!samplerRunning) {
+						return;
+					}
+					samplerTimer = setTimeout(() => {
+						samplerInFlight = Promise.resolve().then(() => {
+							if (!samplerRunning) {
+								return;
+							}
+							recordTreeSample(spawnStartMs, currentPhase === 'idle');
+						}).finally(() => {
+							if (samplerRunning) {
+								scheduleSample();
+							}
+						});
+					}, 1000);
+				};
+				scheduleSample();
+
+				// Wait for CDP endpoint.
+				const endpoint = `http://127.0.0.1:${port}`;
+				const cdpDeadline = Date.now() + 120_000;
+				while (true) {
+					if (activeApp.exitInfo) {
+						throw new Error(`App exited before CDP ready (${JSON.stringify(activeApp.exitInfo)}). Log tail:\n${readTail(launchLogPath)}`);
+					}
+					try {
+						const res = await fetch(`${endpoint}/json/version`, { signal: AbortSignal.timeout(2000) });
+						if (res.ok) {
+							break;
+						}
+					} catch { /* wait */ }
+					if (Date.now() > cdpDeadline) {
+						throw new Error(`Timed out waiting for CDP at ${endpoint}. Log tail:\n${readTail(launchLogPath)}`);
+					}
+					await delay(100);
+				}
+				const cdpReadyMs = Math.round(performance.now() - spawnStartMs);
+
+				activeBrowser = await chromium.connectOverCDP(endpoint, { timeout: 30_000 });
+
+				// Wait for first workbench window.
+				let page = null;
+				const pageDeadline = Date.now() + 60_000;
+				while (true) {
+					if (activeApp.exitInfo) {
+						throw new Error(`App exited before workbench window appeared. Log tail:\n${readTail(launchLogPath)}`);
+					}
+					const pages = activeBrowser.contexts().flatMap(c => c.pages());
+					page = pages.find(p => /workbench(-dev)?\.(html|esm\.html)/.test(p.url())) ??
+						pages.find(p => p.url().includes('workbench'));
+					if (page) {
+						break;
+					}
+					if (Date.now() > pageDeadline) {
+						throw new Error(`Timed out waiting for workbench page; seen: ${pages.map(p => p.url()).join(', ') || '(none)'}`);
+					}
+					await delay(100);
+				}
+				const firstWindowMs = Math.round(performance.now() - spawnStartMs);
+				page.setDefaultTimeout(15_000);
+
+				// Wait for workbench ready: editor part visible AND upstream code/didStartWorkbench mark emitted.
+				await page.waitForSelector('.monaco-workbench .part.editor', { timeout: 90_000 });
+				const wbMarkDeadline = Date.now() + 60_000;
+				let hasDidStartWorkbench = false;
+				while (Date.now() < wbMarkDeadline) {
+					hasDidStartWorkbench = await page.evaluate(() =>
+						performance.getEntriesByType('mark').some(m => m.name === 'code/didStartWorkbench')
+					);
+					if (hasDidStartWorkbench) {
+						break;
+					}
+					await delay(50);
+				}
+				assert(hasDidStartWorkbench, 'Timed out waiting for code/didStartWorkbench performance mark');
+				const workbenchReadyMs = Math.round(performance.now() - spawnStartMs);
+				await page.bringToFront().catch(() => { });
+
+				// Measure "editor interactive".
+				currentPhase = 'interactive';
+				const { editorTextVisibleMs, editorInteractiveMs } = await measureEditorInteractive(page, absTargetFile, spawnStartMs);
+
+				// Capture initial marks & live Electron version.
+				let perfSnap = await readRendererPerfSnapshot(page);
+				if (perfSnap.electronVersion && !environment.electronVersionRuntime) {
+					environment.electronVersion = perfSnap.electronVersion;
+					environment.electronVersionSource = 'renderer:window.vscode.process.versions.electron';
+					environment.electronVersionRuntime = true;
+				}
+
+				log(
+					`startup: cdp=${cdpReadyMs}ms, window=${firstWindowMs}ms, workbench=${workbenchReadyMs}ms, ` +
+					`text=${editorTextVisibleMs}ms, interactive=${editorInteractiveMs}ms`
+				);
+
+				// Settle period (peak memory sampler continues at 1 s cadence).
+				currentPhase = 'settle';
+				if (settleSeconds > 0) {
+					log(`settling for ${settleSeconds}s...`);
+					await delay(settleSeconds * 1000);
+				}
+
+				// Refresh performance marks once after settle (captures late marks such as
+				// code/didLoadExtensions or Restored/Eventually contributions) BEFORE idle CPU begins.
+				try {
+					perfSnap = await readRendererPerfSnapshot(page);
+				} catch { /* keep earlier snapshot */ }
+				const timers = computeStartupTimers(perfSnap.mainMarks, perfSnap.rendererMarks);
+				runRecord.startup = {
+					wall: {
+						cdpReadyMs,
+						firstWindowMs,
+						workbenchReadyMs,
+						editorTextVisibleMs,
+						editorInteractiveMs,
+					},
+					timers,
+					marks: {
+						main: perfSnap.mainMarks,
+						renderer: perfSnap.rendererMarks,
+						mainError: perfSnap.mainError,
+					},
+				};
+
+				// Detailed settled process-tree memory snapshot (PSS primary).
+				const settledSnap = recordTreeSample(spawnStartMs, false);
+				assert(settledSnap && settledSnap.processCount > 0, 'Process tree disappeared before settled memory snapshot');
+				runRecord.memoryAtSettle = {
+					atMs: Math.round(performance.now() - spawnStartMs),
+					processCount: settledSnap.processCount,
+					totalPssKb: settledSnap.totalPssKb,
+					totalPssMiB: settledSnap.totalPssMiB,
+					pssFallbackUsed: settledSnap.pssFallbackUsed,
+					fallbackPids: settledSnap.fallbackPids,
+					byClass: settledSnap.byClass,
+					processes: settledSnap.processes.map(p => ({
+						pid: p.pid,
+						ppid: p.ppid,
+						pgrp: p.pgrp,
+						comm: p.comm,
+						class: p.class,
+						pssKb: p.pssKb,
+						pssMiB: p.pssMiB,
+						rssKb: p.rssKb,
+						pssAnonKb: p.pssAnonKb,
+						pssFileKb: p.pssFileKb,
+						pssShmemKb: p.pssShmemKb,
+						swapPssKb: p.swapPssKb,
+						source: p.source,
+						pssFallbackUsed: p.pssFallbackUsed,
+						cmdline: p.cmdline,
+					})),
+				};
+				if (settledSnap.pssFallbackUsed) {
+					const w = `Run ${runIndex}: smaps_rollup PSS unavailable for PID(s) ${settledSnap.fallbackPids.join(', ')}; RSS fallback used.`;
+					globalWarnings.push(w);
+					warn(w);
+				}
+				log(`settled memory: ${settledSnap.totalPssMiB} MiB PSS across ${settledSnap.processCount} processes`);
+
+				// Idle CPU window (zero CDP calls during this window; unified 1s sampler captures both ticks and peak PSS).
+				log(`sampling idle CPU for ${idleSeconds}s...`);
+				idleCpuSnapshots = [];
+				currentPhase = 'idle';
+				const idleStartMs = performance.now();
+				recordTreeSample(spawnStartMs, true); // baseline snapshot T0
+				await delay(idleSeconds * 1000);
+				await stopSampler();
+				const idleElapsedSeconds = (performance.now() - idleStartMs) / 1000;
+				recordTreeSample(spawnStartMs, true); // final snapshot T_end
+				runRecord.idleCpu = computeIdleCpuSummary(idleCpuSnapshots, idleElapsedSeconds, clkTck);
+				runRecord.peakMemory = peakMemory;
+
+				log(
+					`idle CPU: ${runRecord.idleCpu.totalCpuSeconds}s (${runRecord.idleCpu.totalAvgPctOfOneCore}% of 1 core) · ` +
+					`peak PSS: ${peakMemory?.peakPssMiB ?? 'n/a'} MiB (at ${peakMemory?.atMs ?? '?'}ms, phase=${peakMemory?.phase ?? '?'})`
+				);
+			} catch (err) {
+				runRecord.error = String(err?.stack ?? err);
+				const w = `Run ${runIndex} failed: ${String(err?.message ?? err)}`;
+				globalWarnings.push(w);
+				warn(w);
+			} finally {
+				await stopSampler();
+				await stopApp(activeApp, activeBrowser, activeSeenPids, log).catch(err => {
+					const w = `Run ${runIndex} cleanup error: ${String(err?.message ?? err)}`;
+					globalWarnings.push(w);
+					warn(w);
+				});
+				activeApp = null;
+				activeBrowser = null;
+				if (!opts['keep-temp']) {
+					fs.rmSync(runTmp, { recursive: true, force: true });
+				}
+			}
+
+			runResults.push(runRecord);
+		}
+	} finally {
+		clearTimeout(watchdog);
+		process.off('SIGINT', onSigInt);
+		process.off('SIGTERM', onSigTerm);
+		if (!opts['keep-temp']) {
+			fs.rmSync(tempRoot, { recursive: true, force: true });
+		}
+	}
+
+	const summary = aggregateRuns(runResults);
+	const results = {
+		schemaVersion: 1,
+		timestamp: new Date().toISOString(),
+		config: {
+			repo: repoDir,
+			workspaceMode,
+			workspaceSource,
+			targetFile: targetRelFile,
+			runs,
+			settleSeconds,
+			idleSeconds,
+			extensionsEnabled: Boolean(opts.extensions),
+			loadWarnThreshold: LOAD_WARN_THRESHOLD,
+		},
+		environment,
+		warnings: globalWarnings,
+		runs: runResults,
+		summary,
+	};
+
+	const resultsPath = path.join(outDir, 'results.json');
+	const summaryPath = path.join(outDir, 'summary.md');
+	fs.writeFileSync(resultsPath, JSON.stringify(results, null, '\t') + '\n');
+	fs.writeFileSync(summaryPath, formatSummaryMarkdown(results));
+
+	log(`\nWrote ${resultsPath}`);
+	log(`Wrote ${summaryPath}`);
+	if (opts['keep-temp']) {
+		log(`Kept temp directory: ${tempRoot}`);
+	}
+
+	const anyFailed = runResults.some(r => Boolean(r.error));
+	return anyFailed ? 1 : 0;
+}
+
+function isDirectExecution() {
+	if (!process.argv[1]) {
+		return false;
+	}
+	try {
+		return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+	} catch {
+		return path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+	}
+}
+
+if (isDirectExecution()) {
+	main().then(code => {
+		process.exitCode = code;
+	}).catch(err => {
+		console.error(String(err?.stack ?? err));
+		process.exitCode = 1;
+	});
+}

@@ -1,0 +1,485 @@
+// Copyright (c) Microsoft Corporation. All rights reserved.
+// Licensed under the MIT License.
+
+import assert from 'node:assert/strict';
+import { describe, test } from 'node:test';
+import {
+	PROCESS_CLASSES,
+	aggregateRuns,
+	classifyProcess,
+	computeIdleCpuSummary,
+	computeStartupTimers,
+	formatSummaryMarkdown,
+	isOtherHeavyProcess,
+	parseAuxvClkTck,
+	parseCpuInfoPhysicalCores,
+	parseMemInfoAvailableKb,
+	parseNullSeparatedStrings,
+	parseProcEnviron,
+	parseProcStat,
+	parseProfAppendTimersLine,
+	parseSmapsRollup,
+	parseStatusVmRss,
+	selectProcessTreePids,
+	summarizeNumbers,
+} from '../../../scripts/noesis/perf/metrics.mjs';
+
+describe('parseSmapsRollup', () => {
+	test('parses Linux /proc/<pid>/smaps_rollup KiB metrics', () => {
+		const fixture = [
+			'55913186c000-7ffda913a000 ---p 00000000 00:00 0                          [rollup]',
+			'Rss:              245760 kB',
+			'Pss:              163840 kB',
+			'Pss_Dirty:        120000 kB',
+			'Pss_Anon:         118000 kB',
+			'Pss_File:          42000 kB',
+			'Pss_Shmem:          3840 kB',
+			'Shared_Clean:      81920 kB',
+			'Shared_Dirty:       4096 kB',
+			'Private_Clean:     20000 kB',
+			'Private_Dirty:    118000 kB',
+			'Swap:               1024 kB',
+			'SwapPss:             512 kB',
+		].join('\n');
+
+		const parsed = parseSmapsRollup(fixture);
+		assert.deepEqual(parsed, {
+			pssKb: 163840,
+			rssKb: 245760,
+			pssDirtyKb: 120000,
+			pssAnonKb: 118000,
+			pssFileKb: 42000,
+			pssShmemKb: 3840,
+			sharedCleanKb: 81920,
+			sharedDirtyKb: 4096,
+			privateCleanKb: 20000,
+			privateDirtyKb: 118000,
+			swapKb: 1024,
+			swapPssKb: 512,
+		});
+	});
+
+	test('returns null pssKb when Pss is absent and null for empty/zombie output', () => {
+		const noPss = 'Rss: 4096 kB\nShared_Clean: 1024 kB\n';
+		const parsed = parseSmapsRollup(noPss);
+		assert.equal(parsed.pssKb, null);
+		assert.equal(parsed.rssKb, 4096);
+		assert.equal(parseSmapsRollup(''), null);
+		assert.equal(parseSmapsRollup('   \n'), null);
+	});
+});
+
+describe('parseStatusVmRss', () => {
+	test('extracts VmRSS in KiB from /proc/<pid>/status', () => {
+		const fixture = [
+			'Name:\tcode-oss',
+			'State:\tS (sleeping)',
+			'VmPeak:\t 1234567 kB',
+			'VmRSS:\t  198432 kB',
+			'RssAnon:\t  120000 kB',
+		].join('\n');
+		assert.equal(parseStatusVmRss(fixture), 198432);
+		assert.equal(parseStatusVmRss('Name:\tzombie\nState:\tZ\n'), null);
+	});
+});
+
+describe('parseProcStat', () => {
+	test('parses standard /proc/<pid>/stat line', () => {
+		const line = '4210 (code-oss) S 4200 4200 4200 0 -1 4194304 5120 0 12 0 1450 325 10 4 20 0 18 0 1681572 95816320 12345 18446744073709551615';
+		const st = parseProcStat(line);
+		assert.deepEqual(st, {
+			pid: 4210,
+			comm: 'code-oss',
+			state: 'S',
+			ppid: 4200,
+			pgrp: 4200,
+			session: 4200,
+			utime: 1450,
+			stime: 325,
+			cutime: 10,
+			cstime: 4,
+			numThreads: 18,
+			starttime: 1681572,
+			rssPages: 12345,
+		});
+	});
+
+	test('handles spaces and nested parentheses inside comm', () => {
+		const line = '9001 (Code - OSS (GPU)) R 4210 4200 4200 0 -1 4194304 100 0 0 0 77 23 0 0 20 0 9 0 1700001 50000000 8000 0';
+		const st = parseProcStat(line);
+		assert.equal(st.pid, 9001);
+		assert.equal(st.comm, 'Code - OSS (GPU)');
+		assert.equal(st.state, 'R');
+		assert.equal(st.ppid, 4210);
+		assert.equal(st.pgrp, 4200);
+		assert.equal(st.utime, 77);
+		assert.equal(st.stime, 23);
+		assert.equal(st.numThreads, 9);
+		assert.equal(st.starttime, 1700001);
+		assert.equal(st.rssPages, 8000);
+	});
+
+	test('returns null on malformed or truncated stat lines', () => {
+		assert.equal(parseProcStat(''), null);
+		assert.equal(parseProcStat('123 (broken S 1 2'), null);
+		assert.equal(parseProcStat('123 (short) S 1 2 3'), null);
+	});
+});
+
+describe('NUL-separated /proc parsers and host metadata parsers', () => {
+	test('parseNullSeparatedStrings and parseProcEnviron', () => {
+		const cmdBuf = Buffer.from('/repo/.build/electron/code-oss\0--type=renderer\0--foo=bar=baz\0');
+		assert.deepEqual(parseNullSeparatedStrings(cmdBuf), [
+			'/repo/.build/electron/code-oss',
+			'--type=renderer',
+			'--foo=bar=baz',
+		]);
+
+		const envBuf = Buffer.from('VSCODE_CRASH_REPORTER_PROCESS_TYPE=extensionHost\0VSCODE_ESM_ENTRYPOINT=vs/workbench/api/node/extensionHostProcess\0EQ=a=b\0');
+		assert.deepEqual(parseProcEnviron(envBuf), {
+			VSCODE_CRASH_REPORTER_PROCESS_TYPE: 'extensionHost',
+			VSCODE_ESM_ENTRYPOINT: 'vs/workbench/api/node/extensionHostProcess',
+			EQ: 'a=b',
+		});
+	});
+
+	test('parseAuxvClkTck reads AT_CLKTCK (17)', () => {
+		const buf = Buffer.alloc(48);
+		buf.writeBigUInt64LE(6n, 0);    // AT_PAGESZ
+		buf.writeBigUInt64LE(4096n, 8);
+		buf.writeBigUInt64LE(17n, 16);  // AT_CLKTCK
+		buf.writeBigUInt64LE(100n, 24);
+		buf.writeBigUInt64LE(0n, 32);   // AT_NULL
+		buf.writeBigUInt64LE(0n, 40);
+		assert.equal(parseAuxvClkTck(buf), 100);
+	});
+
+	test('parseCpuInfoPhysicalCores counts 2 physical cores for a 2C/4T i5-4210M fixture', () => {
+		const cpuinfo = [
+			'processor\t: 0\nphysical id\t: 0\ncore id\t\t: 0\ncpu cores\t: 2',
+			'processor\t: 1\nphysical id\t: 0\ncore id\t\t: 1\ncpu cores\t: 2',
+			'processor\t: 2\nphysical id\t: 0\ncore id\t\t: 0\ncpu cores\t: 2',
+			'processor\t: 3\nphysical id\t: 0\ncore id\t\t: 1\ncpu cores\t: 2',
+		].join('\n\n');
+		assert.equal(parseCpuInfoPhysicalCores(cpuinfo), 2);
+	});
+
+	test('parseMemInfoAvailableKb extracts MemAvailable', () => {
+		const meminfo = 'MemTotal:        8054120 kB\nMemFree:         2100000 kB\nMemAvailable:    5432100 kB\n';
+		assert.equal(parseMemInfoAvailableKb(meminfo), 5432100);
+	});
+});
+
+describe('classifyProcess', () => {
+	test('classifies every process class from cmdline samples', () => {
+		assert.equal(
+			classifyProcess(['/home/u/noesis/.build/electron/code-oss', '.', '/tmp/ws', '--user-data-dir=/tmp/ud', '--disable-extensions']),
+			'main'
+		);
+		assert.equal(
+			classifyProcess('/home/u/noesis/.build/electron/code-oss --type=renderer --enable-crash-reporter'),
+			'renderer'
+		);
+		assert.equal(
+			classifyProcess(['/home/u/noesis/.build/electron/code-oss', '--type=gpu-process', '--gpu-preferences=abc']),
+			'gpu'
+		);
+		assert.equal(
+			classifyProcess(['/home/u/noesis/.build/electron/code-oss', '--type=utility', '--utility-sub-type=network.mojom.NetworkService']),
+			'utility-network'
+		);
+		assert.equal(
+			classifyProcess(['/home/u/noesis/.build/electron/code-oss', '--type=utility', '--utility-sub-type=storage.mojom.StorageService']),
+			'utility-network'
+		);
+		assert.equal(
+			classifyProcess(['/home/u/noesis/.build/electron/code-oss', '--type=shared-process']),
+			'shared-process'
+		);
+		assert.equal(
+			classifyProcess(['/home/u/noesis/.build/electron/code-oss', '--type=extensionHost', '--skipWorkspaceStorageLock']),
+			'extension-host'
+		);
+		assert.equal(
+			classifyProcess(['/home/u/noesis/.build/electron/code-oss', '--type=utility', '--utility-sub-type=node.mojom.NodeService', '/repo/out/bootstrap-fork.js', '--skipWorkspaceStorageLock']),
+			'extension-host'
+		);
+		assert.equal(
+			classifyProcess(['/home/u/noesis/.build/electron/code-oss', '--type=utility', '--utility-sub-type=node.mojom.NodeService', '/repo/out/bootstrap-fork.js', '--logsPath', '/tmp/logs']),
+			'pty-host'
+		);
+		assert.equal(
+			classifyProcess(['/home/u/noesis/.build/electron/code-oss', '--type=fileWatcher']),
+			'file-watcher'
+		);
+		assert.equal(
+			classifyProcess(['/home/u/noesis/.build/electron/code-oss', '--type=zygote', '--no-zygote-sandbox']),
+			'other'
+		);
+		assert.equal(
+			classifyProcess(['/home/u/noesis/.build/electron/chrome_crashpad_handler', '--monitor-self']),
+			'other'
+		);
+		assert.equal(
+			classifyProcess(['bash', './scripts/code.sh', '/tmp/ws']),
+			'other'
+		);
+	});
+
+	test('classifies Electron 43 utilityProcess.fork processes via /proc/<pid>/environ hints', () => {
+		const nodeServiceCmdline = [
+			'/home/u/noesis/.build/electron/code-oss',
+			'--type=utility',
+			'--utility-sub-type=node.mojom.NodeService',
+			'/home/u/noesis/out/bootstrap-fork.js',
+		];
+
+		assert.equal(
+			classifyProcess(nodeServiceCmdline, {
+				VSCODE_CRASH_REPORTER_PROCESS_TYPE: 'shared-process',
+				VSCODE_ESM_ENTRYPOINT: 'vs/code/electron-utility/sharedProcess/sharedProcessMain',
+			}),
+			'shared-process'
+		);
+		assert.equal(
+			classifyProcess(nodeServiceCmdline, {
+				VSCODE_CRASH_REPORTER_PROCESS_TYPE: 'extensionHost',
+				VSCODE_ESM_ENTRYPOINT: 'vs/workbench/api/node/extensionHostProcess',
+			}),
+			'extension-host'
+		);
+		assert.equal(
+			classifyProcess(nodeServiceCmdline, {
+				VSCODE_CRASH_REPORTER_PROCESS_TYPE: 'ptyHost',
+				VSCODE_ESM_ENTRYPOINT: 'vs/platform/terminal/node/ptyHostMain',
+			}),
+			'pty-host'
+		);
+		assert.equal(
+			classifyProcess(nodeServiceCmdline, {
+				VSCODE_CRASH_REPORTER_PROCESS_TYPE: 'fileWatcher',
+				VSCODE_ESM_ENTRYPOINT: 'vs/platform/files/node/watcher/watcherMain',
+			}),
+			'file-watcher'
+		);
+		assert.equal(
+			classifyProcess(nodeServiceCmdline, {
+				VSCODE_CRASH_REPORTER_PROCESS_TYPE: 'agentHost',
+				VSCODE_ESM_ENTRYPOINT: 'vs/platform/agentHost/node/agentHostMain',
+			}),
+			'other'
+		);
+	});
+});
+
+describe('selectProcessTreePids and isOtherHeavyProcess', () => {
+	test('selects process group and setsid-escaped descendants, excluding unrelated pids', () => {
+		const stats = [
+			{ pid: 100, ppid: 1, pgrp: 100 },     // root main
+			{ pid: 101, ppid: 100, pgrp: 100 },   // renderer
+			{ pid: 102, ppid: 100, pgrp: 102 },   // escaped setsid child
+			{ pid: 103, ppid: 102, pgrp: 102 },   // grandchild of escaped child
+			{ pid: 104, ppid: 1, pgrp: 100 },     // reparented orphan still in pgid 100
+			{ pid: 999, ppid: 1, pgrp: 999 },     // unrelated
+			{ pid: 1000, ppid: 999, pgrp: 999 },  // unrelated child
+		];
+		const selected = selectProcessTreePids(stats, 100, 100);
+		assert.deepEqual([...selected].sort((a, b) => a - b), [100, 101, 102, 103, 104]);
+	});
+
+	test('detects heavy external build/editor processes', () => {
+		assert.equal(isOtherHeavyProcess(['/usr/bin/node', '/repo/node_modules/typescript/bin/tsc'], 'node'), true);
+		assert.equal(isOtherHeavyProcess(['/home/u/.build/electron/code-oss', '.'], 'code-oss'), true);
+		assert.equal(isOtherHeavyProcess(['/usr/bin/rustc', 'src/main.rs'], 'rustc'), true);
+		assert.equal(isOtherHeavyProcess(['/usr/bin/xfwm4'], 'xfwm4'), false);
+		assert.equal(isOtherHeavyProcess(['/usr/sbin/sshd', '-D'], 'sshd'), false);
+	});
+});
+
+describe('computeStartupTimers and parseProfAppendTimersLine', () => {
+	test('computes upstream IStartupMetrics durations from main + renderer marks', () => {
+		const t0 = 1700000000000;
+		const mainMarks = [
+			{ name: 'code/timeOrigin', startTime: t0 },
+			{ name: 'code/didStartMain', startTime: t0 + 50 },
+			{ name: 'code/willLoadMainBundle', startTime: t0 },
+			{ name: 'code/didLoadMainBundle', startTime: t0 + 80 },
+			{ name: 'code/mainAppReady', startTime: t0 + 350 },
+			{ name: 'code/willRunMainBundle', startTime: t0 + 360 },
+			{ name: 'code/didRunMainBundle', startTime: t0 + 510 },
+			{ name: 'code/willCreateCodeWindow', startTime: t0 + 520 },
+			{ name: 'code/didCreateCodeWindow', startTime: t0 + 620 },
+			{ name: 'code/willOpenNewWindow', startTime: t0 + 650 },
+		];
+		const rendererMarks = [
+			{ name: 'code/timeOrigin', startTime: t0 + 700 },
+			{ name: 'code/didStartRenderer', startTime: t0 + 720 },
+			{ name: 'code/willLoadWorkbenchMain', startTime: t0 + 800 },
+			{ name: 'code/didLoadWorkbenchMain', startTime: t0 + 1800 },
+			{ name: 'code/willStartWorkbench', startTime: t0 + 1850 },
+			{ name: 'code/willCreateWorkbenchContributions/1', startTime: t0 + 1900 },
+			{ name: 'code/didCreateWorkbenchContributions/2', startTime: t0 + 2150 },
+			{ name: 'code/willLoadExtensions', startTime: t0 + 1950 },
+			{ name: 'code/didLoadExtensions', startTime: t0 + 2300 },
+			{ name: 'code/willRestoreEditors', startTime: t0 + 2000 },
+			{ name: 'code/didRestoreEditors', startTime: t0 + 2200 },
+			{ name: 'code/didStartWorkbench', startTime: t0 + 2450 },
+		];
+
+		const timers = computeStartupTimers(mainMarks, rendererMarks);
+		assert.equal(timers.ellapsed, 2400);
+		assert.equal(timers.ellapsedFromTimeOrigin, 2450);
+		assert.equal(timers.ellapsedAppReady, 300);
+		assert.equal(timers.ellapsedLoadMainBundle, 80);
+		assert.equal(timers.ellapsedRunMainBundle, 150);
+		assert.equal(timers.ellapsedWindowCreate, 100);
+		assert.equal(timers.ellapsedWindowLoad, 300);
+		assert.equal(timers.ellapsedWindowLoadToRequire, 150);
+		assert.equal(timers.ellapsedRequire, 1000);
+		assert.equal(timers.ellapsedWorkbenchContributions, 250);
+		assert.equal(timers.ellapsedExtensions, 350);
+		assert.equal(timers.ellapsedEditorRestore, 200);
+		assert.equal(timers.ellapsedWorkbench, 600);
+		assert.equal(timers.ellapsedRenderer, 1730);
+		assert.equal(timers.ellapsedNlsGeneration, null);
+	});
+
+	test('parses --prof-append-timers TSV output lines', () => {
+		const line = '2415\tCode - OSS\t0123456789\tsess-1\tNO_standard_start : Expected text editor count : 1, Actual : 0\t0042ms\tHeap: 85MB (used) 12MB (garbage) 1 (MajorGC) 4 (MinorGC) 23ms (GC duration)\n';
+		const parsed = parseProfAppendTimersLine(line);
+		assert.deepEqual(parsed, {
+			ellapsedMs: 2415,
+			productNameShort: 'Code - OSS',
+			commit: '0123456789',
+			sessionId: 'sess-1',
+			isStandardStart: false,
+			standardStartNote: 'NO_standard_start : Expected text editor count : 1, Actual : 0',
+			perfBaselineMs: 42,
+			heapStats: 'Heap: 85MB (used) 12MB (garbage) 1 (MajorGC) 4 (MinorGC) 23ms (GC duration)',
+		});
+		assert.equal(parseProfAppendTimersLine('too\tfew\tcols'), null);
+	});
+});
+
+describe('computeIdleCpuSummary', () => {
+	test('computes CPU-seconds and % of 1 core across steady, spawned, exited and reused PIDs', () => {
+		// clkTck = 100 ticks/sec, elapsed = 10 seconds
+		const snapshots = [
+			// T0 baseline
+			[
+				{ pid: 10, starttime: 100, class: 'main', utime: 500, stime: 100 },     // 600 ticks
+				{ pid: 20, starttime: 101, class: 'renderer', utime: 1000, stime: 200 }, // 1200 ticks
+				{ pid: 30, starttime: 102, class: 'file-watcher', utime: 50, stime: 10 }, // 60 ticks, will exit after T1
+			],
+			// T1 mid-window
+			[
+				{ pid: 10, starttime: 100, class: 'main', utime: 510, stime: 105 },
+				{ pid: 20, starttime: 101, class: 'renderer', utime: 1030, stime: 210 },
+				{ pid: 30, starttime: 102, class: 'file-watcher', utime: 60, stime: 15 }, // +15 ticks then exits
+				{ pid: 40, starttime: 500, class: 'other', utime: 12, stime: 3 },        // newly spawned mid-window (+15 ticks from 0)
+			],
+			// T2 end (pid 30 reused with a NEW starttime 600!)
+			[
+				{ pid: 10, starttime: 100, class: 'main', utime: 520, stime: 110 },      // delta = 30 ticks = 0.30s = 3.0%
+				{ pid: 20, starttime: 101, class: 'renderer', utime: 1060, stime: 220 }, // delta = 80 ticks = 0.80s = 8.0%
+				{ pid: 30, starttime: 600, class: 'other', utime: 5, stime: 0 },         // new process on reused pid: +5 ticks
+				{ pid: 40, starttime: 500, class: 'other', utime: 20, stime: 5 },        // total 25 ticks from 0
+			],
+		];
+
+		const res = computeIdleCpuSummary(snapshots, 10, 100);
+		assert.equal(res.byClass.main.cpuSeconds, 0.3);
+		assert.equal(res.byClass.main.avgPctOfOneCore, 3);
+		assert.equal(res.byClass.renderer.cpuSeconds, 0.8);
+		assert.equal(res.byClass.renderer.avgPctOfOneCore, 8);
+		assert.equal(res.byClass['file-watcher'].cpuSeconds, 0.15);
+		assert.equal(res.byClass['file-watcher'].avgPctOfOneCore, 1.5);
+		assert.equal(res.byClass.other.cpuSeconds, 0.3);
+		assert.equal(res.byClass.other.avgPctOfOneCore, 3);
+		assert.equal(res.totalDeltaTicks, 155);
+		assert.equal(res.totalCpuSeconds, 1.55);
+		assert.equal(res.totalAvgPctOfOneCore, 15.5);
+	});
+});
+
+describe('summarizeNumbers, aggregateRuns and formatSummaryMarkdown', () => {
+	test('computes median, min, max for odd, even, single, unsorted and sparse inputs', () => {
+		assert.deepEqual(summarizeNumbers([30, 10, 20]), { count: 3, median: 20, min: 10, max: 30 });
+		assert.deepEqual(summarizeNumbers([40, 10, 30, 20]), { count: 4, median: 25, min: 10, max: 40 });
+		assert.deepEqual(summarizeNumbers([42]), { count: 1, median: 42, min: 42, max: 42 });
+		assert.deepEqual(summarizeNumbers([null, undefined, Number.NaN, 5, 15, Infinity]), { count: 2, median: 10, min: 5, max: 15 });
+		assert.deepEqual(summarizeNumbers([]), { count: 0, median: null, min: null, max: null });
+	});
+
+	test('aggregateRuns and formatSummaryMarkdown report DEV build, PSS headline and warnings', () => {
+		const emptyClasses = {};
+		for (const cls of PROCESS_CLASSES) {
+			emptyClasses[cls] = { count: 0, pssKb: 0, pssMiB: 0, cpuSeconds: 0, avgPctOfOneCore: 0 };
+		}
+		const mkRun = (runIndex, wbMs, pssMiB, peakMiB, cpuPct, load1m) => ({
+			runIndex,
+			loadAvgBefore: [load1m, 0.8, 0.5],
+			highLoadWarning: load1m > 1.5,
+			otherHeavyProcesses: [],
+			error: null,
+			startup: {
+				wall: { cdpReadyMs: 400, firstWindowMs: 700, workbenchReadyMs: wbMs, editorTextVisibleMs: wbMs + 300, editorInteractiveMs: wbMs + 400 },
+				timers: { ellapsed: wbMs - 100, ellapsedAppReady: 200, ellapsedRequire: 900, ellapsedWorkbench: 500, ellapsedRenderer: 1500 },
+			},
+			memoryAtSettle: {
+				totalPssKb: pssMiB * 1024,
+				totalPssMiB: pssMiB,
+				processCount: 6,
+				pssFallbackUsed: false,
+				byClass: { ...emptyClasses, main: { count: 1, pssMiB: 60 }, renderer: { count: 1, pssMiB: pssMiB - 60 } },
+			},
+			peakMemory: { peakPssKb: peakMiB * 1024, peakPssMiB: peakMiB, pssFallbackUsed: false },
+			idleCpu: {
+				totalCpuSeconds: (cpuPct / 100) * 30,
+				totalAvgPctOfOneCore: cpuPct,
+				byClass: { ...emptyClasses, renderer: { cpuSeconds: (cpuPct / 100) * 30, avgPctOfOneCore: cpuPct } },
+			},
+		});
+
+		const runs = [
+			mkRun(1, 3200, 220, 260, 1.2, 0.4),
+			mkRun(2, 3000, 210, 250, 1.0, 2.1),
+			mkRun(3, 3400, 230, 280, 1.5, 0.5),
+		];
+		const summary = aggregateRuns(runs);
+		assert.equal(summary.completedRuns, 3);
+		assert.equal(summary.startupWall.workbenchReadyMs.median, 3200);
+		assert.equal(summary.memoryAtSettle.totalPssMiB.median, 220);
+		assert.equal(summary.peakMemory.peakPssMiB.median, 260);
+		assert.equal(summary.idleCpu.totalAvgPctOfOneCore.median, 1.2);
+
+		const md = formatSummaryMarkdown({
+			timestamp: '2026-12-08T00:00:00.000Z',
+			config: { runs: 3, settleSeconds: 20, idleSeconds: 30, extensionsEnabled: false, workspaceMode: 'copy', workspaceSource: '/tmp/ws', targetFile: 'order.mjs' },
+			environment: {
+				gitRevision: 'abcdef1234',
+				gitDirty: false,
+				product: { nameLong: 'Code - OSS', version: '1.149.0' },
+				buildMode: { kind: 'dev', isDevBuild: true, entry: 'out/ via scripts/code.sh' },
+				electronVersion: '43.8.13',
+				nodeVersion: 'v24.22.3',
+				cpuModel: 'Intel(R) Core(TM) i5-4210M CPU @ 2.60GHz',
+				cpuCores: { physical: 2, logical: 4 },
+				ramTotalMiB: 7865,
+				kernel: 'Linux 6.12.0 (x64)',
+				displayServer: 'x11 (:0)',
+				cpuGovernor: 'powersave',
+			},
+			warnings: ['Run 2: high 1-min load average at start (2.10 > 1.5) — results may be noisy.'],
+			runs,
+			summary,
+		});
+		assert.match(md, /DEV build/);
+		assert.match(md, /Total settled tree PSS/);
+		assert.match(md, /Peak tree PSS/);
+		assert.match(md, /CPU-s median/);
+		assert.match(md, /Avg % of 1 core/);
+		assert.match(md, /high 1-min load average/);
+		assert.doesNotMatch(md, /Total.*RSS/i);
+	});
+});
