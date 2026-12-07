@@ -1,6 +1,6 @@
 # Noesis — engineering roadmap
 
-Status: Personal-project roadmap · Updated: 2026-12-05
+Status: Personal-project roadmap · Updated: 2026-12-07
 
 [Phases](phases/README.md) · [Backlog](BACKLOG.md) · [Practical MVP](MVP.md)
 
@@ -12,10 +12,10 @@ Success is a useful daily editor for the founder. Phases express technical depen
 |---|---|---|
 | v0.1 — Interactive Walkthrough Prototype | Done, checkpoint `noesis-v0.1` | Deterministic source-linked playback. |
 | v0.2 — Explain with Noesis | Done, checkpoint `noesis-v0.2` at `ad941fc45ec` | AI-powered walkthrough infrastructure; fixture-verified pipeline only. Real-model integration unverified. |
-| v0.2.1 — Native AI & Extension Integration | In progress | Native language model bridge, model picker, Agent Host investigation and extension smoke tests. |
+| v0.2.1 — Native AI & Extension Integration | Done, released to `main` 2026-12-07: merge `f3322811a02` (PR #1), tag `noesis-v0.2.1`, tree = gated `c34165715d4` | Native language model bridge (NA-01), SEC-01, COP-01 (Copilot Chat without a gallery), NA-06, model selection (NA-02c), NA-07, Agent Host investigation (NA-04). Real AI walkthrough verified manually by the founder with GitHub Copilot "Auto"; no automated real-model test. Next: NA-05 native-path real-app e2e. |
 | v0.3 — Interactive understanding | Next, planned | Follow-up questions, explanation branching and source-linked diagrams. |
 
-Checkpoints are verified integration revisions, not stable releases. No real AI-generated explanation has been produced yet. [CURRENT_TASK](../development/CURRENT_TASK.md) defines current authorization; Live Mode is not implemented and product branding is a later small task.
+`noesis-v0.1` and `noesis-v0.2` are integration checkpoints; `noesis-v0.2.1` is the first release merged into `main`. The OpenAI-compatible adapter remains untested against a real endpoint. [CURRENT_TASK](../development/CURRENT_TASK.md) defines current authorization; Live Mode is not implemented and product branding is a later small task.
 
 ## Longer-term phases
 

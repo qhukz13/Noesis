@@ -12,12 +12,13 @@ Noesis is a personal engineering project intended to become the founder's daily 
 
 - **v0.1 — Interactive Walkthrough Prototype:** preview local plans, follow highlighted steps across files, move backward and forward, pause/resume, and stop. Freshness checks prevent stale references from being highlighted.
 - **v0.2 — Explain with Noesis:** selection → question and depth → walkthrough preview → source-linked playback. The pipeline is verified with a deterministic fixture provider, including malformed and all-invalid response errors. Fixture output is not AI-generated.
+- **v0.2.1 — Native AI & Extension Integration:** Explain through the editor's native language model service, with **Noesis: Select Explain Model**; the in-tree GitHub Copilot Chat extension loads without a gallery (trusted workspace and GitHub sign-in inside Noesis required); application-scoped Explain settings (SEC-01).
 
 ## Status
 
-`noesis-v0.1` and `noesis-v0.2` are **integration checkpoints, not stable releases**. The v0.2 checkpoint is `ad941fc45ec` on `orch/integration`, verified by the orchestrator on 2026-12-05: full compile with 0 errors; typecheck, oxlint and transpile passed; 239 Node and 109 Electron unit tests passed; Explain e2e 5/5 and walkthrough e2e 10/10 passed.
+**v0.2.1 is the first Noesis release in `main`:** merge commit `f3322811a02` (PR #1, 2026-12-07), tag `noesis-v0.2.1`, tree identical to the gated integration head `c34165715d4`. Full gate on `c34165715d4`: full compile with 0 errors; typecheck, oxlint and transpile passed; 267 Node and 136 Electron unit tests passed; Explain e2e 6/6 and walkthrough e2e 10/10 passed. `noesis-v0.1` and `noesis-v0.2` remain integration checkpoints.
 
-**Real-model integration is unverified. No real AI-generated explanation has been produced yet.** Only the deterministic fixture provider has been exercised end to end. See [verification](docs/noesis/development/TESTING.md) and [changelog](CHANGELOG.md).
+**Real model: manually verified, not automated.** The founder ran Explain with Noesis end to end with GitHub Copilot (model "Auto") in the real app on 2026-12-06 (local preview build) and 2026-12-07 (exact revision `c34165715d4`), producing a correct walkthrough of the selected code. Automated tests use the fixture provider only. See [verification](docs/noesis/development/TESTING.md) and [changelog](CHANGELOG.md).
 
 ## Screenshots
 
@@ -33,7 +34,7 @@ Real app captures from the e2e harness at `ad941fc45ec`; the app retains its Cod
 
 ## Planned / not yet working
 
-- **v0.2.1 — Native AI & Extension Integration (in progress):** a thin bridge to the native Code - OSS language model service, model picker, Agent Host investigation, and extension install/activation smoke tests.
+- **NA-05 (next):** automated real-app e2e of the native language model path with a local fixture vendor.
 - **v0.3 — Interactive understanding (next):** follow-up questions, explanation branching and source-linked diagrams.
 - Live Mode is not implemented. Product branding is a later small task.
 
@@ -54,13 +55,13 @@ Fast build lanes transpile; they are not a full typecheck. BUILD records the ful
 
 ## Extension compatibility
 
-Manual VSIX installation exists. No extension gallery is configured; Open VSX is not configured or tested. Extension install/activation smoke tests are pending in v0.2.1, so compatibility with particular extensions is not yet established. See the [extension audit](docs/noesis/research/EXTENSIONS_AND_PRODUCT.md).
+Manual VSIX installation exists. No extension gallery is configured; Open VSX is not configured or tested. The in-tree GitHub Copilot Chat extension is verified to activate in a trusted workspace; compatibility with other particular extensions is not yet established. See the [extension audit](docs/noesis/research/EXTENSIONS_AND_PRODUCT.md).
 
 ## AI providers and limitations
 
-No provider, endpoint or credentials are configured by default. The fixture provider reads a deterministic local response without network access. An OpenAI-compatible provider exists but is untested against a real endpoint. Native model selection is v0.2.1 work, not a verified capability.
+No provider, endpoint or credentials are configured by default. The fixture provider reads a deterministic local response without network access. An OpenAI-compatible provider exists but is untested against a real endpoint. Native models come from installed extensions; only GitHub Copilot "Auto" has been exercised, manually. On Linux without an OS keyring the GitHub sign-in does not persist across restarts (VS Code's `--password-store=basic` is a user choice, not a Noesis default).
 
-The v0.2 checkpoint uses bounded context and best-effort redaction. **Known gap at `noesis-v0.2`:** Explain settings were not registered, so application scope was not enforced and a trusted workspace's `.vscode/settings.json` could set the provider and endpoint (remote endpoints still required consent naming the host). **Fixed in v0.2.1 by SEC-01:** every `noesis.explain.*` setting is registered application-scoped and read through a helper that ignores workspace and folder values; see [settings](src/vs/workbench/contrib/noesisExplain/README.md#settings).
+Explain uses bounded context and best-effort redaction. **Known gap at `noesis-v0.2`:** Explain settings were not registered, so application scope was not enforced and a trusted workspace's `.vscode/settings.json` could set the provider and endpoint (remote endpoints still required consent naming the host). **Fixed in v0.2.1 by SEC-01:** every `noesis.explain.*` setting is registered application-scoped and read through a helper that ignores workspace and folder values; see [settings](src/vs/workbench/contrib/noesisExplain/README.md#settings).
 
 Every non-loopback endpoint requires explicit disclosure consent, remembered only for the workspace folder + origin (scheme/host/port) + model and revocable. API keys stay in secret storage and are sent only over HTTPS or to loopback. The adapter makes one request, follows no redirects and limits responses to 1 MiB. Redaction is not a guarantee; the question itself is not redacted. See [provider and security details](src/vs/workbench/contrib/noesisExplain/README.md) and the checkpoint record in [HANDOFF](docs/noesis/development/HANDOFF.md).
 

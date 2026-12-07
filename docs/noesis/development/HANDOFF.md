@@ -1,28 +1,45 @@
 # Noesis — engineering handoff
 
-Updated: 2026-12-05 · **v0.2 checkpoint `noesis-v0.2` at `ad941fc45ec` (`ad941fc`, orch/integration)**
+Updated: 2026-12-07 · **v0.2.1 released to `main` (`noesis-v0.2.1` → `f3322811a02`)**
 
-The founder authorized **v0.2.1 Native AI & Extension Integration** on 2026-12-05, plus repository identity documentation, changelog and release workflow. [CURRENT_TASK](CURRENT_TASK.md) is the scope authority. `noesis-v0.1` and `noesis-v0.2` are integration checkpoints, not stable releases.
+[CURRENT_TASK](CURRENT_TASK.md) is the scope authority.
+
+## Where things are
+
+- **`main`:** `f3322811a02`, the merge commit of release PR [#1](https://github.com/qhukz13/Noesis/pull/1) (`orch/integration` → `main`), merged 2026-12-07. First Noesis release in `main`. Its tree is identical to the gated integration head `c34165715d4`.
+- **Tags:** annotated `noesis-v0.2.1` → `f3322811a02`. `noesis-v0.1` and `noesis-v0.2` (`ad941fc45ec`) are unchanged integration checkpoints.
+- **`orch/integration`:** active integrated development; worker branches are `orch/t-*` (see [RELEASING](RELEASING.md)).
+- **Repository:** standalone `qhukz13/Noesis`; the old fork is renamed `qhukz13/Noesis-fork`.
 
 ## Verified result
 
-The orchestrator verified exact revision `ad941fc45ec` on 2026-12-05: `gulp compile` 0 errors; typecheck, oxlint and transpile passed; 239 Node and 109 Electron unit tests passed; Explain real-app e2e 5/5 and walkthrough real-app e2e 10/10 passed. Explain covered selection → question/depth → preview → three highlighted steps across two files, malformed/all-invalid response errors, a byte-identical workspace and no consent prompt for the local fixture.
+Orchestrator-reported full gate on `c34165715d4` (2026-12-07), not re-run by this documentation worker: `gulp compile` 0 errors; typecheck, oxlint and transpile passed; 267 Node and 136 Electron unit tests passed; Explain real-app e2e 6/6 (including the SEC-01 workspace-override attack scenario) and walkthrough real-app e2e 10/10 passed.
 
-Only the deterministic fixture provider has been exercised. **Real-model integration is unverified; no real AI-generated explanation has been produced.** The OpenAI-compatible adapter is untested against a real endpoint. These are orchestrator-reported results for the checkpoint, not new runs by this documentation worker. [TESTING](TESTING.md) retains historical coverage and commands.
+**Real model (manual founder check):** the founder ran Explain with Noesis end to end with GitHub Copilot (model "Auto", vendor `copilot`) in the real app, on 2026-12-06 on a local preview build and on 2026-12-07 on exact revision `c34165715d4`, producing a correct walkthrough of the selected code. There is no automated real-model test; automated tests use the fixture provider. Only Copilot "Auto" was exercised; the OpenAI-compatible adapter is still untested against a real endpoint. [TESTING](TESTING.md) retains historical coverage and commands.
 
-**Security gap — settings scope (present at `noesis-v0.2`, fixed in v0.2.1 by SEC-01):** at `ad941fc45ec` no `noesis.explain.*` setting was registered (no `registerConfiguration` call), so a trusted workspace's `.vscode/settings.json` could choose the provider and endpoint; remote endpoints still required consent naming the host. The supplied v0.2 checkpoint fact list overstated application-scope enforcement. SEC-01 registers every key with `ConfigurationScope.APPLICATION` (`common/explainConfiguration.contribution.ts`) and routes every reader through `readExplainSetting` (`common/explainSettings.ts`), which ignores workspace, folder and in-memory values. `test/common/explainSettings.test.ts` checks registration, scope, types, enum, defaults and bounds of every key and that workspace/folder values are ignored for every key; Explain e2e scenario f runs an attacker `.vscode/settings.json` and expects the user-selected fixture, no consent and no attacker request (the orchestrator runs the e2e after integration). See [settings](../../../src/vs/workbench/contrib/noesisExplain/README.md#settings). Preserve bounded context, best-effort redaction, consent and the read-only compiler/validator boundary.
+## How to repeat the real-model check
+
+Manual, by the founder (agents need no credentials or tokens; see [COPILOT](../research/COPILOT.md#founder-sign-in-and-verification)):
+
+1. Launch Noesis with extensions enabled and trust the workspace (Copilot does not run in Restricted Mode).
+2. Sign in to GitHub in Noesis Chat (Accounts → **Sign in to use GitHub Copilot...**).
+3. Run **Noesis: Select Explain Model** and choose Copilot "Auto". This writes user settings only.
+4. Select code, run **Explain with Noesis**, answer the question/depth steps, and send once when the disclosure consent asks.
+
+**Security history — settings scope (present at `noesis-v0.2`, fixed in v0.2.1 by SEC-01, released in `main`):** at `ad941fc45ec` no `noesis.explain.*` setting was registered (no `registerConfiguration` call), so a trusted workspace's `.vscode/settings.json` could choose the provider and endpoint; remote endpoints still required consent naming the host. The supplied v0.2 checkpoint fact list overstated application-scope enforcement. SEC-01 registers every key with `ConfigurationScope.APPLICATION` (`common/explainConfiguration.contribution.ts`) and routes every reader through `readExplainSetting` (`common/explainSettings.ts`), which ignores workspace, folder and in-memory values. `test/common/explainSettings.test.ts` checks registration, scope, types, enum, defaults and bounds of every key and that workspace/folder values are ignored for every key; Explain e2e scenario f runs an attacker `.vscode/settings.json` and expects the user-selected fixture, no consent and no attacker request (the orchestrator runs the e2e after integration). See [settings](../../../src/vs/workbench/contrib/noesisExplain/README.md#settings). Preserve bounded context, best-effort redaction, consent and the read-only compiler/validator boundary.
 
 ## Next work
 
-NA-01: thin bridge through `ILanguageModelsService`, retaining Noesis collection, budgets, redaction, consent, draft schema, trusted compiler, validator and engine. Add native model selection/model picker UI. NA-04: investigate Agent Host. Run extension install/activation smoke tests; manual VSIX exists, but no gallery is configured and Open VSX is not configured or tested.
+**NA-05 (next authorized):** automated real-app e2e of the native `languageModel` path with a local fixture language-model vendor: Select Explain Model, consent behaviour and cancellation; no network, no real provider. See [CURRENT_TASK](CURRENT_TASK.md).
 
-A real AI-generated walkthrough remains subject to provider availability and founder authorization. No second chat system, custom plugin system or marketplace. Live Mode is not implemented; product branding is a later small task. See [RELEASING](RELEASING.md) for founder-approved stable merges and cleanup.
+No second chat system, custom plugin system or marketplace. Live Mode is not implemented; product branding is a later small task. Manual VSIX exists, but no gallery is configured and Open VSX is not configured or tested. See [RELEASING](RELEASING.md) for release merges and cleanup.
 
 ## Pending founder decisions
 
-- **Real provider path:** authorize a native Code - OSS language model provider if available, or a real endpoint for the existing OpenAI-compatible adapter. Confirm provider/model availability, required credentials and source disclosure before use. Neither path has produced a verified real-model walkthrough. The previous handoff recorded no local model runtime or API credentials on the machine; development subscriptions do not establish API access.
-- **Git identity:** confirm the identity agents should use for commits; this worker leaves commits to the orchestrator.
-- **Repository independence:** decide whether to detach the repository from its upstream fork relationship. No detachment is performed here.
+Decided 2026-12-05: AI provider = GitHub Copilot; commit identity = founder email; repository independence = standalone `qhukz13/Noesis` (old fork renamed `qhukz13/Noesis-fork`). Still open:
+
+- **Worktree/branch cleanup:** grouped deletion proposals require explicit founder approval under [RELEASING](RELEASING.md#task-cleanup).
+- **Branding direction:** the product is still branded Code - OSS; direction for the later branding task is undecided.
 
 ## Demo
 
@@ -32,7 +49,10 @@ Stale demo: open stale.walkthrough.json and go to step 2; or edit a cited file w
 
 ## Known limitations
 
-- No branches/follow-ups, persistence, diagrams or model generation in v0.1.
+- No branches/follow-ups, persistence or diagrams.
+- On Linux without an OS keyring the GitHub sign-in does not persist across restarts (VS Code's `--password-store=basic` is a user choice, not a Noesis default).
+- Only Copilot "Auto" has been exercised with a real model; no automated real-model test; OpenAI-compatible adapter untested against a real endpoint.
+- Product branding is still Code - OSS. Live Mode is not implemented.
 - Walkthrough-opened tabs stay open after Stop (founder decision).
 - Highlight removal can lag ~0.65 s in unfocused/automated windows (paint latency; e2e waits up to 2 s).
 - Emoji glyph missing in the system font, rendering as a box.
@@ -40,7 +60,7 @@ Stale demo: open stale.walkthrough.json and go to step 2; or edit a cited file w
 - Plans are untrusted JSON validated strictly.
 - Noesis-authored files currently carry the upstream Microsoft copyright header; authorship is an open question for the founder. Keep upstream legal notices.
 
-See [open questions](../notes/OPEN_QUESTIONS.md) for provider choice and copyright authorship.
+See [open questions](../notes/OPEN_QUESTIONS.md) for copyright authorship (the provider choice there is now decided: GitHub Copilot).
 
 ## Worker/task log
 
