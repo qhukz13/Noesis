@@ -734,11 +734,18 @@ async function focusActiveEditorDom(page) {
 		const group = document.querySelector('.part.editor .editor-group-container.active') ||
 			document.querySelector('.part.editor .editor-group-container');
 		const editor = group ? [...group.querySelectorAll('.editor-container .monaco-editor')].find(visible) : null;
-		const textarea = editor ? editor.querySelector('textarea.inputarea') : null;
-		if (!textarea) {
+		if (!editor) {
 			return false;
 		}
-		textarea.focus();
+		if (editor.contains(document.activeElement)) {
+			return true;
+		}
+		// VS Code uses NativeEditContext (.native-edit-context) by default in Chromium/Electron,
+		// falling back to TextAreaEditContext (textarea.inputarea) when EditContext is disabled.
+		const target = editor.querySelector('.native-edit-context, textarea.inputarea');
+		if (target && typeof target.focus === 'function') {
+			target.focus();
+		}
 		return editor.contains(document.activeElement);
 	});
 }
@@ -806,7 +813,7 @@ async function openTargetViaQuickOpenFallback(page, absTargetFile, targetBasenam
  * 2. A real keystroke typed into the editor appears in `.monaco-editor .view-lines`
  *    DOM text (independent of X11 window focus; immediately undone, autoSave=off).
  */
-async function measureEditorInteractive(page, absTargetFile, spawnStartMs) {
+async function measureEditorInteractive(page, absTargetFile, spawnStartMs, progress) {
 	const targetBasename = path.basename(absTargetFile);
 
 	// 1. Wait for the CLI-opened target file to render visible text in .monaco-editor .view-lines.
@@ -825,9 +832,13 @@ async function measureEditorInteractive(page, absTargetFile, spawnStartMs) {
 		state = await openTargetViaQuickOpenFallback(page, absTargetFile, targetBasename, Date.now() + 15_000);
 	}
 	const editorTextVisibleMs = Math.round(performance.now() - spawnStartMs);
+	if (progress) {
+		progress.editorTextVisibleMs = editorTextVisibleMs;
+	}
 
-	// 2. Focus the Monaco textarea inside the DOM and type a visible character,
-	//    verifying it appears in `.monaco-editor .view-lines` without relying on OS window focus.
+	// 2. Focus Monaco's edit context (.native-edit-context or textarea.inputarea) inside the DOM
+	//    and type a visible character, verifying it appears in `.monaco-editor .view-lines`
+	//    without relying on OS window focus.
 	const keyDeadline = Date.now() + 15_000;
 	let accepted = false;
 	let beforeViewText = '';
@@ -858,8 +869,25 @@ async function measureEditorInteractive(page, absTargetFile, spawnStartMs) {
 			await delay(25);
 		}
 	}
-	assert(accepted, 'Typed keystroke did not appear in .monaco-editor .view-lines DOM');
+	if (!accepted) {
+		const diag = await page.evaluate(() => {
+			const group = document.querySelector('.part.editor .editor-group-container.active') ||
+				document.querySelector('.part.editor .editor-group-container');
+			const editor = group?.querySelector('.editor-container .monaco-editor');
+			const ae = document.activeElement;
+			return {
+				hasNativeEditContext: Boolean(editor?.querySelector('.native-edit-context')),
+				hasInputArea: Boolean(editor?.querySelector('textarea.inputarea')),
+				focusedInEditor: Boolean(editor && editor.contains(ae)),
+				activeElement: ae ? `${ae.tagName.toLowerCase()}.${[...ae.classList].join('.')}` : null,
+			};
+		}).catch(() => null);
+		throw new Error(`Typed keystroke did not appear in .monaco-editor .view-lines DOM (attempts=${attempt}, diag=${JSON.stringify(diag)})`);
+	}
 	const editorInteractiveMs = Math.round(performance.now() - spawnStartMs);
+	if (progress) {
+		progress.editorInteractiveMs = editorInteractiveMs;
+	}
 
 	// 3. Revert the test keystroke immediately so the buffer is clean during settle/idle
 	//    (files.autoSave=off and files.hotExit=off ensure nothing is ever written to disk).
@@ -1276,19 +1304,17 @@ async function main() {
 				// Measure "editor interactive" without letting a failure of this one metric
 				// discard the run's startup marks, settled PSS, peak PSS, and idle CPU.
 				currentPhase = 'interactive';
-				let editorTextVisibleMs = null;
-				let editorInteractiveMs = null;
+				const interactiveProgress = { editorTextVisibleMs: null, editorInteractiveMs: null };
 				let editorInteractiveError = null;
 				try {
-					const interactive = await measureEditorInteractive(page, absTargetFile, spawnStartMs);
-					editorTextVisibleMs = interactive.editorTextVisibleMs;
-					editorInteractiveMs = interactive.editorInteractiveMs;
+					await measureEditorInteractive(page, absTargetFile, spawnStartMs, interactiveProgress);
 				} catch (err) {
 					editorInteractiveError = String(err?.message ?? err);
 					const w = `Run ${runIndex}: editor-interactive check failed (continuing to memory/CPU): ${editorInteractiveError}`;
 					globalWarnings.push(w);
 					warn(w);
 				}
+				const { editorTextVisibleMs, editorInteractiveMs } = interactiveProgress;
 
 				// Capture initial marks & live Electron version.
 				let perfSnap = await readRendererPerfSnapshot(page);
