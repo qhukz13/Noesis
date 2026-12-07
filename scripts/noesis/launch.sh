@@ -5,8 +5,9 @@ set -euo pipefail
 
 # Launch the Noesis dev build from the checkout this script lives in,
 # always using an isolated user-data and extensions profile.
-# Never touches official VS Code dirs (~/.vscode, ~/.config/Code), never
-# migrates/copies/deletes user data, and never passes --password-store.
+# Never uses VS Code's own directories (~/.vscode, ~/.config/Code,
+# ~/.config/Code - Insiders), never migrates/copies/deletes user data,
+# and never passes --password-store.
 
 SCRIPT_PATH="$(readlink -f -- "${BASH_SOURCE[0]}")"
 SCRIPT_DIR="$(dirname -- "${SCRIPT_PATH}")"
@@ -59,7 +60,9 @@ if [[ ! -x "${CODE_SH}" ]]; then
 fi
 
 cd -- "${REPO_ROOT}"
-exec "${CODE_SH}" \
+# Execute via a relative path because upstream scripts/code.sh:9 runs unquoted
+# `readlink -f $0`, which breaks root resolution if $0 contains spaces.
+exec ./scripts/code.sh \
 	--user-data-dir "${USER_DATA_DIR}" \
 	--extensions-dir "${EXTENSIONS_DIR}" \
 	"$@"

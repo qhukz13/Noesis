@@ -289,6 +289,61 @@ assert_line_present "${launch_after_dash}" "ARG=--" "launch-after-dash"
 assert_line_present "${launch_after_dash}" "ARG=--user-data-dir" "launch-after-dash"
 assert_line_present "${launch_after_dash}" "ARG=${TEST_HOME}/.noesis-dev/user-data" "launch-after-dash"
 
+# 8. Regression: launch.sh from a checkout path containing spaces.
+#    Upstream scripts/code.sh:9 uses unquoted `readlink -f $0`, so executing it
+#    via an absolute path containing spaces breaks ROOT resolution.
+SPACED_REPO="${TMP_ROOT}/noesis checkout with spaces"
+mkdir -p -- "${SPACED_REPO}/scripts/noesis"
+cp -p -- "${LAUNCH_SCRIPT}" "${SPACED_REPO}/scripts/noesis/launch.sh"
+cat > "${SPACED_REPO}/scripts/code.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+# Deliberately unquoted $0 to reproduce upstream scripts/code.sh:9
+ROOT=$(dirname "$(dirname "$(readlink -f $0)")")
+printf 'ROOT=%s\n' "${ROOT}"
+printf 'ARGC=%d\n' "$#"
+for arg in "$@"; do
+	printf 'ARG=%s\n' "${arg}"
+done
+EOF
+chmod +x -- "${SPACED_REPO}/scripts/code.sh"
+
+spaced_output="$(
+	cd -- "${TMP_ROOT}"
+	HOME="${TEST_HOME}" \
+	NOESIS_SKIP_PRELAUNCH= \
+	NOESIS_USER_DATA_DIR= \
+	NOESIS_EXTENSIONS_DIR= \
+	NOESIS_NODE_BIN= \
+	"${SPACED_REPO}/scripts/noesis/launch.sh" --new-window "/tmp/spaced target"
+)"
+expected_spaced_output="$(printf '%s\n' \
+	"ROOT=${SPACED_REPO}" \
+	"ARGC=6" \
+	"ARG=--user-data-dir" \
+	"ARG=${TEST_HOME}/.noesis-dev/user-data" \
+	"ARG=--extensions-dir" \
+	"ARG=${TEST_HOME}/.noesis-dev/extensions" \
+	"ARG=--new-window" \
+	"ARG=/tmp/spaced target")"
+if [[ "${spaced_output}" != "${expected_spaced_output}" ]]; then
+	fail "spaced-checkout: unexpected ROOT or arguments:
+expected:
+${expected_spaced_output}
+actual:
+${spaced_output}"
+fi
+
+# Executability check on scripts/code.sh must still hold
+chmod -x -- "${SPACED_REPO}/scripts/code.sh"
+nonexec_code_err=""
+if nonexec_code_err="$(HOME="${TEST_HOME}" "${SPACED_REPO}/scripts/noesis/launch.sh" 2>&1)"; then
+	fail "spaced-checkout: launch.sh must fail when scripts/code.sh is not executable"
+fi
+if ! grep -Fq -- "missing executable" <<< "${nonexec_code_err}"; then
+	fail "spaced-checkout: expected missing executable error (got: ${nonexec_code_err})"
+fi
+
 # Ensure no ~/.vscode* or ~/.config* paths were created in TEST_HOME
 shopt -s nullglob
 forbidden_paths=("${TEST_HOME}"/.vscode* "${TEST_HOME}"/.config*)
