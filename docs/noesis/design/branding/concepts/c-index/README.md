@@ -1,6 +1,6 @@
-# Index
+# Linked index
 
-Three rising uprights share a single grounded baseline. They represent building understanding step by step, with a solid silhouette that can be recognized without color. Unequal heights give the mark a reading direction while the open spaces suggest indexed sections of source. This is the most architectural and least literal editor symbol of the three.
+Two equal square windows meet at a shared corner, linking an explanation to its source. Their diagonal arrangement produces a compact, continuous silhouette with two open counters. The mark suggests a cross-reference that can be followed in either direction, rather than a sequence of increasing values. It replaces the earlier rising bars with a symbol of correspondence.
 
 ## Palette and contrast
 
@@ -16,11 +16,11 @@ Ratios use the WCAG relative-luminance formula. Both theme-specific symbol pairi
 
 ## Scaling and assets
 
-The main drawing is used at 16, 24 and 32 px. All uprights, slots and the baseline are 8 units wide, becoming 2, 3 and 4 px. The large uninterrupted silhouette is the strongest of the three in monochrome. The app tile reduces these features to 1.5 px at 16 px; the two slots remain open.
+The main drawing is used at 16, 24 and 32 px. Each square window is 24 units across, with 8-unit walls and an 8 × 8 counter; these become 6 px windows with 2 px walls and counters at 16 px. At 24 and 32 px the walls and counters become 3 and 4 px. The app tile scales the symbol to 75%, leaving 1.5 px counters at 16 px. Equal windows, diagonal placement and the absence of a shared baseline remove the signal-strength/bar-chart construction.
 
 All SVGs have a viewBox and transparent surroundings. The app tile includes transparent corner padding and scales to 512 px without raster content. `symbol-on-dark.svg` and `symbol-on-light.svg` contain foreground artwork only; the preview supplies the named background. `mono.svg` uses currentColor: inline it to inherit a host color (an SVG loaded through img does not inherit page color). The preview inlines monochrome specimens.
 
-The lockup deliberately uses the generic `system-ui, sans-serif` stack, with no embedded or downloaded fonts. Its wordmark metrics vary by platform; it is a concept, not a final outlined production wordmark. The symbol retains its primary color; the wordmark inherits currentColor when inline. On dark surfaces the preview switches the symbol to its dark palette counterpart.
+The lockup uses the generic `system-ui, sans-serif` stack, with no embedded or downloaded fonts. Its 272 × 64 canvas gives the wordmark 194 units of horizontal room from x=78, including generous fallback-font clearance. The standalone wordmark defaults to #22282D for a light background; the preview explicitly overrides currentColor to white on dark surfaces and switches the symbol to its pale palette counterpart. Wordmark metrics still vary by platform; no fixed font is required to use this concept.
 
 ## Provenance and status
 

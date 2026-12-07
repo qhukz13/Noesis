@@ -20,7 +20,7 @@ The main drawing is used at 16, 24 and 32 px. The ring is 2, 3 and 4 px thick re
 
 All SVGs have a viewBox and transparent surroundings. The app tile includes transparent corner padding and scales to 512 px without raster content. `symbol-on-dark.svg` and `symbol-on-light.svg` contain foreground artwork only; the preview supplies the named background. `mono.svg` uses currentColor: inline it to inherit a host color (an SVG loaded through img does not inherit page color). The preview inlines monochrome specimens.
 
-The lockup deliberately uses the generic `system-ui, sans-serif` stack, with no embedded or downloaded fonts. Its wordmark metrics vary by platform; it is a concept, not a final outlined production wordmark. The symbol retains its primary color; the wordmark inherits currentColor when inline. On dark surfaces the preview switches the symbol to its dark palette counterpart.
+The lockup uses the generic `system-ui, sans-serif` stack, with no embedded or downloaded fonts. Its 272 × 64 canvas gives the wordmark 194 units of horizontal room from x=78, including generous fallback-font clearance. The standalone wordmark defaults to #22282D for a light background; the preview explicitly overrides currentColor to white on dark surfaces and switches the symbol to its pale palette counterpart. Wordmark metrics still vary by platform; no fixed font is required to use this concept.
 
 ## Provenance and status
 

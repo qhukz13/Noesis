@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="#EFBE78" role="img" aria-label="Noesis Index">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="#EFBE78" role="img" aria-label="Noesis Linked index">
 	<rect x="2" y="2" width="60" height="60" rx="13" fill="#22282D"/>
 	<rect x="2.5" y="2.5" width="59" height="59" rx="12.5" fill="none" stroke="#71808C"/>
-	<g transform="translate(8 8) scale(.75)"><path d="M12 36H20V44H28V24H36V44H44V12H52V52H12Z"/></g>
+	<g transform="translate(8 8) scale(.75)"><path fill-rule="evenodd" d="M12 12H36V28H52V52H28V36H12ZM20 20V28H28V20ZM36 36V44H44V36Z"/></g>
 </svg>

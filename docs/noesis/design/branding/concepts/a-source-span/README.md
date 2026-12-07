@@ -1,6 +1,6 @@
 # Source span
 
-Two upright source delimiters hold one selected span. The central block represents the piece of code currently being understood, rather than a stream of generated output. The open top and bottom keep the mark light and avoid a badge or shield silhouette. Its square construction belongs naturally beside editor controls.
+A single open, faceted frame contains a short source span. Its missing upper-left edge suggests entering the surrounding context, while the central block keeps attention on the range being understood. The connected lower contour and angled sides create an asymmetric silhouette without paired square brackets. The mark combines the precision of source selection with an invitation to explore.
 
 ## Palette and contrast
 
@@ -16,14 +16,14 @@ Ratios use the WCAG relative-luminance formula. Both theme-specific symbol pairi
 
 ## Scaling and assets
 
-The main drawing is used at 16, 24 and 32 px; no alternate geometry is needed. The 8-unit strokes become 2, 3 and 4 px respectively. At 16 px the central span is 3 × 2 px; bracket tips remain visible. In the app tile the symbol is reduced to 75% of the canvas, so the narrowest strokes become 1.5 px at 16 px.
+The main drawing is used at 16, 24 and 32 px; no alternate geometry is needed. The horizontal frame sections and centre span are 8 units thick, becoming 2, 3 and 4 px respectively. The centre span is 3 × 2 px at 16 px; the open upper-left side remains a substantial break in the contour. Angled edges antialias. In the app tile the symbol uses 75% of the canvas, giving the horizontal sections 1.5 px thickness at 16 px.
 
 All SVGs have a viewBox and transparent surroundings. The app tile includes transparent corner padding and scales to 512 px without raster content. `symbol-on-dark.svg` and `symbol-on-light.svg` contain foreground artwork only; the preview supplies the named background. `mono.svg` uses currentColor: inline it to inherit a host color (an SVG loaded through img does not inherit page color). The preview inlines monochrome specimens.
 
-The lockup deliberately uses the generic `system-ui, sans-serif` stack, with no embedded or downloaded fonts. Its wordmark metrics vary by platform; it is a concept, not a final outlined production wordmark. The symbol retains its primary color; the wordmark inherits currentColor when inline. On dark surfaces the preview switches the symbol to its dark palette counterpart.
+The lockup uses the generic `system-ui, sans-serif` stack, with no embedded or downloaded fonts. Its 272 × 64 canvas gives the wordmark 194 units of horizontal room from x=78, including generous fallback-font clearance. The standalone wordmark defaults to #22282D for a light background; the preview explicitly overrides currentColor to white on dark surfaces and switches the symbol to its pale palette counterpart. Wordmark metrics still vary by platform; no fixed font is required to use this concept.
 
 ## Provenance and status
 
-The paired square brackets inside a rounded app tile resemble the Adobe Brackets / Phoenix Code editor logo. The centre span changes the internal meaning, but is not enough to distinguish the overall silhouette reliably at 16 px. Before adopting this direction, replace the paired square-bracket enclosure with a distinctive source-span outline and compare the revised mark with those editor logos at actual title-bar and dock sizes. This concept is recommended for refinement only, not for unchanged production use; the founder should weigh this similarity alongside its direct connection to source ranges.
+This revision replaces the earlier paired-bracket drawing after review identified a resemblance to Adobe Brackets / Phoenix Code. The current artwork uses one connected, open polygonal contour with angled sides and an internal span; it does not retain the paired-bracket silhouette. All six SVGs and the preview use this revision.
 
 Original geometric SVG artwork drawn for Noesis BR-02; no third-party marks, icon sets, fonts or raster assets are incorporated. These original assets are provided under the repository's MIT license. Concept only, pending founder selection; no product resources are replaced. No trademark clearance or exhaustive similarity search is claimed.

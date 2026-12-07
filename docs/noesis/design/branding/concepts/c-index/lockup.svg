@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Index">
-	<g color="#98601C"><path d="M12 36H20V44H28V24H36V44H44V12H52V52H12Z"/></g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 272 64" fill="currentColor" color="#22282D" role="img" aria-label="Noesis Linked index">
+	<g color="#98601C"><path fill-rule="evenodd" d="M12 12H36V28H52V52H28V36H12ZM20 20V28H28V20ZM36 36V44H44V36Z"/></g>
 	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
 </svg>
