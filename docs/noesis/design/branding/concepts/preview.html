@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Noesis — three logo concepts</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#EDF0F2;color:#22282D;font-family:system-ui,sans-serif}
+header{padding:40px 32px 28px;max-width:1000px}
+h1{font-size:38px;letter-spacing:-1.3px;margin:0 0 12px;font-weight:650}
+h2{font-size:24px;margin:0 0 10px;letter-spacing:-.4px}
+h3{font-size:17px;margin:0 0 12px}
+p{font-size:15px;line-height:1.55;margin:8px 0;max-width:72ch}
+a{color:inherit;text-underline-offset:3px}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:0 16px}
+.intro{padding:24px;background:#fff;border-top:4px solid var(--ink)}
+.hero{display:flex;align-items:center;gap:32px;margin:20px 0}
+.hero svg{width:112px;height:112px}
+.section-title{padding:36px 32px 16px;margin:0}
+.panel{min-width:0;background:#fff}
+.caption{padding:16px 20px;margin:0}
+.surface{padding:18px 0 0;overflow:hidden}
+.light{background:#FFFFFF;color:#22282D}
+.dark{background:#1E1E1E;color:#FFFFFF}
+.surface-label{margin:0 20px 16px;font-size:13px}
+.samples{display:flex;gap:18px;align-items:flex-end;min-height:160px;padding:0 20px 16px}
+figure{margin:0;flex-shrink:0}
+figcaption{font-size:12px;margin:8px 0 0}
+img,svg{display:block;flex-shrink:0}
+.large{width:512px;max-width:none;margin:0 auto}
+.large figcaption{padding:0 20px 18px}
+.titlebar{display:flex;align-items:center;gap:10px;height:38px;background:#1E1E1E;color:#ddd;padding:0 12px;font-size:12px}
+.window-buttons{margin-left:auto;letter-spacing:10px}
+.dock{display:flex;align-items:center;gap:20px;padding:16px 20px;background:#292D31;color:#D2D7DC}
+.neighbor{width:32px;height:32px;border:2px solid #6F7C85;border-radius:6px;display:grid;place-items:center;font-size:15px}
+.dock-note{font-size:12px}
+footer{padding:32px}
+@media(min-width:1600px){.grid{grid-template-columns:repeat(3,512px);justify-content:center}}
+@media(max-width:1100px){.grid{grid-template-columns:1fr}.large{max-width:100%}.large img,.large svg{max-width:100%;height:auto}.samples{flex-wrap:wrap}}
+@media print{body{print-color-adjust:exact;-webkit-print-color-adjust:exact}.panel{break-inside:avoid}}
+</style>
+</head>
+<body>
+<header>
+<h1>Noesis, understood.</h1>
+<p>Three original logo concepts for a code editor built around source-linked understanding.</p>
+<p>“AI writes code. Humans should still understand it.”</p>
+<p>BR-02 · Founder selection sheet · 7 December 2026</p>
+<p>Compare silhouette first, then desktop scale. All samples are static SVGs. No external assets, scripts or network requests. <a href="RECOMMENDATION.md">Read the recommendation</a>.</p>
+</header>
+<div class="grid">
+<article class="intro" style="--ink:#147D78">
+<h2>A / Source span</h2>
+<p>Source delimiters around a single selected span.</p>
+<div class="hero"><img src="a-source-span/symbol.svg" width="112" height="112" alt="Source span symbol, 112 pixels"><img src="a-source-span/app-icon.svg" width="112" height="112" alt="Source span app-icon, 112 pixels"></div>
+<p>Recommended: the clearest connection to source-linked comprehension.</p>
+<p><a href="a-source-span/README.md">Palette, rationale and scaling</a></p>
+</article>
+<article class="intro" style="--ink:#6651B8">
+<h2>B / Open lens</h2>
+<p>An open lens and a concrete fragment of source.</p>
+<div class="hero"><img src="b-open-lens/symbol.svg" width="112" height="112" alt="Open lens symbol, 112 pixels"><img src="b-open-lens/app-icon.svg" width="112" height="112" alt="Open lens app-icon, 112 pixels"></div>
+<p>The softer, more exploratory alternative.</p>
+<p><a href="b-open-lens/README.md">Palette, rationale and scaling</a></p>
+</article>
+<article class="intro" style="--ink:#98601C">
+<h2>C / Index</h2>
+<p>A grounded index that builds understanding in steps.</p>
+<div class="hero"><img src="c-index/symbol.svg" width="112" height="112" alt="Index symbol, 112 pixels"><img src="c-index/app-icon.svg" width="112" height="112" alt="Index app-icon, 112 pixels"></div>
+<p>The boldest silhouette; the least specific to an editor.</p>
+<p><a href="c-index/README.md">Palette, rationale and scaling</a></p>
+</article>
+</div>
+<h2 class="section-title">In the desktop</h2>
+<div class="grid"><div class="panel">
+<p class="caption">Source span · 16 px title bar / 32 px dock</p>
+<div class="titlebar"><img src="a-source-span/app-icon.svg" width="16" height="16" alt="Source span app-icon, 16 pixels"><span>Noesis — walkthrough.ts</span><span class="window-buttons">− □ ×</span></div>
+<div class="dock"><span class="neighbor" aria-hidden="true">⌁</span><img src="a-source-span/app-icon.svg" width="32" height="32" alt="Source span app-icon, 32 pixels"><span class="neighbor" aria-hidden="true">≡</span><span class="dock-note">Neutral neighboring placeholders</span></div>
+</div><div class="panel">
+<p class="caption">Open lens · 16 px title bar / 32 px dock</p>
+<div class="titlebar"><img src="b-open-lens/app-icon.svg" width="16" height="16" alt="Open lens app-icon, 16 pixels"><span>Noesis — walkthrough.ts</span><span class="window-buttons">− □ ×</span></div>
+<div class="dock"><span class="neighbor" aria-hidden="true">⌁</span><img src="b-open-lens/app-icon.svg" width="32" height="32" alt="Open lens app-icon, 32 pixels"><span class="neighbor" aria-hidden="true">≡</span><span class="dock-note">Neutral neighboring placeholders</span></div>
+</div><div class="panel">
+<p class="caption">Index · 16 px title bar / 32 px dock</p>
+<div class="titlebar"><img src="c-index/app-icon.svg" width="16" height="16" alt="Index app-icon, 16 pixels"><span>Noesis — walkthrough.ts</span><span class="window-buttons">− □ ×</span></div>
+<div class="dock"><span class="neighbor" aria-hidden="true">⌁</span><img src="c-index/app-icon.svg" width="32" height="32" alt="Index app-icon, 32 pixels"><span class="neighbor" aria-hidden="true">≡</span><span class="dock-note">Neutral neighboring placeholders</span></div>
+</div></div>
+<h2 class="section-title">Size and background proof</h2>
+<p style="padding:0 32px 20px">Each variant is shown at 16, 24, 32, 48, 128 and 512 CSS px on both surfaces. Sizes measure SVG canvas width; lockups keep their wide aspect ratio. At 1600 px viewport width, 512 px samples are unscaled. Theme-specific inks are also shown on the opposite background to expose unsuitable pairings; use dark ink on white and pale ink on dark. Monochrome and lockup adapt to the surface.</p>
+<h2 class="section-title">Primary symbol</h2>
+<div class="grid">
+<section class="panel"><h3 class="caption">Source span</h3><div class="surface light"><p class="surface-label">Light · #FFFFFF</p><div class="samples"><figure><img src="a-source-span/symbol.svg" width="16" height="16" alt="Source span symbol, 16 pixels"><figcaption>16 px</figcaption></figure><figure><img src="a-source-span/symbol.svg" width="24" height="24" alt="Source span symbol, 24 pixels"><figcaption>24 px</figcaption></figure><figure><img src="a-source-span/symbol.svg" width="32" height="32" alt="Source span symbol, 32 pixels"><figcaption>32 px</figcaption></figure><figure><img src="a-source-span/symbol.svg" width="48" height="48" alt="Source span symbol, 48 pixels"><figcaption>48 px</figcaption></figure><figure><img src="a-source-span/symbol.svg" width="128" height="128" alt="Source span symbol, 128 pixels"><figcaption>128 px</figcaption></figure></div><figure class="large"><img src="a-source-span/symbol.svg" width="512" height="512" alt="Source span symbol, 512 pixels"><figcaption>512 px</figcaption></figure></div><div class="surface dark"><p class="surface-label">Dark · #1E1E1E</p><div class="samples"><figure><img src="a-source-span/symbol.svg" width="16" height="16" alt="Source span symbol, 16 pixels"><figcaption>16 px</figcaption></figure><figure><img src="a-source-span/symbol.svg" width="24" height="24" alt="Source span symbol, 24 pixels"><figcaption>24 px</figcaption></figure><figure><img src="a-source-span/symbol.svg" width="32" height="32" alt="Source span symbol, 32 pixels"><figcaption>32 px</figcaption></figure><figure><img src="a-source-span/symbol.svg" width="48" height="48" alt="Source span symbol, 48 pixels"><figcaption>48 px</figcaption></figure><figure><img src="a-source-span/symbol.svg" width="128" height="128" alt="Source span symbol, 128 pixels"><figcaption>128 px</figcaption></figure></div><figure class="large"><img src="a-source-span/symbol.svg" width="512" height="512" alt="Source span symbol, 512 pixels"><figcaption>512 px</figcaption></figure></div></section>
+<section class="panel"><h3 class="caption">Open lens</h3><div class="surface light"><p class="surface-label">Light · #FFFFFF</p><div class="samples"><figure><img src="b-open-lens/symbol.svg" width="16" height="16" alt="Open lens symbol, 16 pixels"><figcaption>16 px</figcaption></figure><figure><img src="b-open-lens/symbol.svg" width="24" height="24" alt="Open lens symbol, 24 pixels"><figcaption>24 px</figcaption></figure><figure><img src="b-open-lens/symbol.svg" width="32" height="32" alt="Open lens symbol, 32 pixels"><figcaption>32 px</figcaption></figure><figure><img src="b-open-lens/symbol.svg" width="48" height="48" alt="Open lens symbol, 48 pixels"><figcaption>48 px</figcaption></figure><figure><img src="b-open-lens/symbol.svg" width="128" height="128" alt="Open lens symbol, 128 pixels"><figcaption>128 px</figcaption></figure></div><figure class="large"><img src="b-open-lens/symbol.svg" width="512" height="512" alt="Open lens symbol, 512 pixels"><figcaption>512 px</figcaption></figure></div><div class="surface dark"><p class="surface-label">Dark · #1E1E1E</p><div class="samples"><figure><img src="b-open-lens/symbol.svg" width="16" height="16" alt="Open lens symbol, 16 pixels"><figcaption>16 px</figcaption></figure><figure><img src="b-open-lens/symbol.svg" width="24" height="24" alt="Open lens symbol, 24 pixels"><figcaption>24 px</figcaption></figure><figure><img src="b-open-lens/symbol.svg" width="32" height="32" alt="Open lens symbol, 32 pixels"><figcaption>32 px</figcaption></figure><figure><img src="b-open-lens/symbol.svg" width="48" height="48" alt="Open lens symbol, 48 pixels"><figcaption>48 px</figcaption></figure><figure><img src="b-open-lens/symbol.svg" width="128" height="128" alt="Open lens symbol, 128 pixels"><figcaption>128 px</figcaption></figure></div><figure class="large"><img src="b-open-lens/symbol.svg" width="512" height="512" alt="Open lens symbol, 512 pixels"><figcaption>512 px</figcaption></figure></div></section>
+<section class="panel"><h3 class="caption">Index</h3><div class="surface light"><p class="surface-label">Light · #FFFFFF</p><div class="samples"><figure><img src="c-index/symbol.svg" width="16" height="16" alt="Index symbol, 16 pixels"><figcaption>16 px</figcaption></figure><figure><img src="c-index/symbol.svg" width="24" height="24" alt="Index symbol, 24 pixels"><figcaption>24 px</figcaption></figure><figure><img src="c-index/symbol.svg" width="32" height="32" alt="Index symbol, 32 pixels"><figcaption>32 px</figcaption></figure><figure><img src="c-index/symbol.svg" width="48" height="48" alt="Index symbol, 48 pixels"><figcaption>48 px</figcaption></figure><figure><img src="c-index/symbol.svg" width="128" height="128" alt="Index symbol, 128 pixels"><figcaption>128 px</figcaption></figure></div><figure class="large"><img src="c-index/symbol.svg" width="512" height="512" alt="Index symbol, 512 pixels"><figcaption>512 px</figcaption></figure></div><div class="surface dark"><p class="surface-label">Dark · #1E1E1E</p><div class="samples"><figure><img src="c-index/symbol.svg" width="16" height="16" alt="Index symbol, 16 pixels"><figcaption>16 px</figcaption></figure><figure><img src="c-index/symbol.svg" width="24" height="24" alt="Index symbol, 24 pixels"><figcaption>24 px</figcaption></figure><figure><img src="c-index/symbol.svg" width="32" height="32" alt="Index symbol, 32 pixels"><figcaption>32 px</figcaption></figure><figure><img src="c-index/symbol.svg" width="48" height="48" alt="Index symbol, 48 pixels"><figcaption>48 px</figcaption></figure><figure><img src="c-index/symbol.svg" width="128" height="128" alt="Index symbol, 128 pixels"><figcaption>128 px</figcaption></figure></div><figure class="large"><img src="c-index/symbol.svg" width="512" height="512" alt="Index symbol, 512 pixels"><figcaption>512 px</figcaption></figure></div></section>
+</div>
+<h2 class="section-title">App icon</h2>
+<div class="grid">
+<section class="panel"><h3 class="caption">Source span</h3><div class="surface light"><p class="surface-label">Light · #FFFFFF</p><div class="samples"><figure><img src="a-source-span/app-icon.svg" width="16" height="16" alt="Source span app-icon, 16 pixels"><figcaption>16 px</figcaption></figure><figure><img src="a-source-span/app-icon.svg" width="24" height="24" alt="Source span app-icon, 24 pixels"><figcaption>24 px</figcaption></figure><figure><img src="a-source-span/app-icon.svg" width="32" height="32" alt="Source span app-icon, 32 pixels"><figcaption>32 px</figcaption></figure><figure><img src="a-source-span/app-icon.svg" width="48" height="48" alt="Source span app-icon, 48 pixels"><figcaption>48 px</figcaption></figure><figure><img src="a-source-span/app-icon.svg" width="128" height="128" alt="Source span app-icon, 128 pixels"><figcaption>128 px</figcaption></figure></div><figure class="large"><img src="a-source-span/app-icon.svg" width="512" height="512" alt="Source span app-icon, 512 pixels"><figcaption>512 px</figcaption></figure></div><div class="surface dark"><p class="surface-label">Dark · #1E1E1E</p><div class="samples"><figure><img src="a-source-span/app-icon.svg" width="16" height="16" alt="Source span app-icon, 16 pixels"><figcaption>16 px</figcaption></figure><figure><img src="a-source-span/app-icon.svg" width="24" height="24" alt="Source span app-icon, 24 pixels"><figcaption>24 px</figcaption></figure><figure><img src="a-source-span/app-icon.svg" width="32" height="32" alt="Source span app-icon, 32 pixels"><figcaption>32 px</figcaption></figure><figure><img src="a-source-span/app-icon.svg" width="48" height="48" alt="Source span app-icon, 48 pixels"><figcaption>48 px</figcaption></figure><figure><img src="a-source-span/app-icon.svg" width="128" height="128" alt="Source span app-icon, 128 pixels"><figcaption>128 px</figcaption></figure></div><figure class="large"><img src="a-source-span/app-icon.svg" width="512" height="512" alt="Source span app-icon, 512 pixels"><figcaption>512 px</figcaption></figure></div></section>
+<section class="panel"><h3 class="caption">Open lens</h3><div class="surface light"><p class="surface-label">Light · #FFFFFF</p><div class="samples"><figure><img src="b-open-lens/app-icon.svg" width="16" height="16" alt="Open lens app-icon, 16 pixels"><figcaption>16 px</figcaption></figure><figure><img src="b-open-lens/app-icon.svg" width="24" height="24" alt="Open lens app-icon, 24 pixels"><figcaption>24 px</figcaption></figure><figure><img src="b-open-lens/app-icon.svg" width="32" height="32" alt="Open lens app-icon, 32 pixels"><figcaption>32 px</figcaption></figure><figure><img src="b-open-lens/app-icon.svg" width="48" height="48" alt="Open lens app-icon, 48 pixels"><figcaption>48 px</figcaption></figure><figure><img src="b-open-lens/app-icon.svg" width="128" height="128" alt="Open lens app-icon, 128 pixels"><figcaption>128 px</figcaption></figure></div><figure class="large"><img src="b-open-lens/app-icon.svg" width="512" height="512" alt="Open lens app-icon, 512 pixels"><figcaption>512 px</figcaption></figure></div><div class="surface dark"><p class="surface-label">Dark · #1E1E1E</p><div class="samples"><figure><img src="b-open-lens/app-icon.svg" width="16" height="16" alt="Open lens app-icon, 16 pixels"><figcaption>16 px</figcaption></figure><figure><img src="b-open-lens/app-icon.svg" width="24" height="24" alt="Open lens app-icon, 24 pixels"><figcaption>24 px</figcaption></figure><figure><img src="b-open-lens/app-icon.svg" width="32" height="32" alt="Open lens app-icon, 32 pixels"><figcaption>32 px</figcaption></figure><figure><img src="b-open-lens/app-icon.svg" width="48" height="48" alt="Open lens app-icon, 48 pixels"><figcaption>48 px</figcaption></figure><figure><img src="b-open-lens/app-icon.svg" width="128" height="128" alt="Open lens app-icon, 128 pixels"><figcaption>128 px</figcaption></figure></div><figure class="large"><img src="b-open-lens/app-icon.svg" width="512" height="512" alt="Open lens app-icon, 512 pixels"><figcaption>512 px</figcaption></figure></div></section>
+<section class="panel"><h3 class="caption">Index</h3><div class="surface light"><p class="surface-label">Light · #FFFFFF</p><div class="samples"><figure><img src="c-index/app-icon.svg" width="16" height="16" alt="Index app-icon, 16 pixels"><figcaption>16 px</figcaption></figure><figure><img src="c-index/app-icon.svg" width="24" height="24" alt="Index app-icon, 24 pixels"><figcaption>24 px</figcaption></figure><figure><img src="c-index/app-icon.svg" width="32" height="32" alt="Index app-icon, 32 pixels"><figcaption>32 px</figcaption></figure><figure><img src="c-index/app-icon.svg" width="48" height="48" alt="Index app-icon, 48 pixels"><figcaption>48 px</figcaption></figure><figure><img src="c-index/app-icon.svg" width="128" height="128" alt="Index app-icon, 128 pixels"><figcaption>128 px</figcaption></figure></div><figure class="large"><img src="c-index/app-icon.svg" width="512" height="512" alt="Index app-icon, 512 pixels"><figcaption>512 px</figcaption></figure></div><div class="surface dark"><p class="surface-label">Dark · #1E1E1E</p><div class="samples"><figure><img src="c-index/app-icon.svg" width="16" height="16" alt="Index app-icon, 16 pixels"><figcaption>16 px</figcaption></figure><figure><img src="c-index/app-icon.svg" width="24" height="24" alt="Index app-icon, 24 pixels"><figcaption>24 px</figcaption></figure><figure><img src="c-index/app-icon.svg" width="32" height="32" alt="Index app-icon, 32 pixels"><figcaption>32 px</figcaption></figure><figure><img src="c-index/app-icon.svg" width="48" height="48" alt="Index app-icon, 48 pixels"><figcaption>48 px</figcaption></figure><figure><img src="c-index/app-icon.svg" width="128" height="128" alt="Index app-icon, 128 pixels"><figcaption>128 px</figcaption></figure></div><figure class="large"><img src="c-index/app-icon.svg" width="512" height="512" alt="Index app-icon, 512 pixels"><figcaption>512 px</figcaption></figure></div></section>
+</div>
+<h2 class="section-title">Monochrome</h2>
+<div class="grid">
+<section class="panel"><h3 class="caption">Source span</h3><div class="surface light"><p class="surface-label">Light · #FFFFFF</p><div class="samples"><figure><svg width="16" height="16" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Source span">
+	<path d="M24 12H12V52H24V44H20V20H24ZM40 12H52V52H40V44H44V20H40Z"/>
+	<path d="M26 28H38V36H26Z"/>
+</svg>
+<figcaption>16 px</figcaption></figure><figure><svg width="24" height="24" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Source span">
+	<path d="M24 12H12V52H24V44H20V20H24ZM40 12H52V52H40V44H44V20H40Z"/>
+	<path d="M26 28H38V36H26Z"/>
+</svg>
+<figcaption>24 px</figcaption></figure><figure><svg width="32" height="32" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Source span">
+	<path d="M24 12H12V52H24V44H20V20H24ZM40 12H52V52H40V44H44V20H40Z"/>
+	<path d="M26 28H38V36H26Z"/>
+</svg>
+<figcaption>32 px</figcaption></figure><figure><svg width="48" height="48" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Source span">
+	<path d="M24 12H12V52H24V44H20V20H24ZM40 12H52V52H40V44H44V20H40Z"/>
+	<path d="M26 28H38V36H26Z"/>
+</svg>
+<figcaption>48 px</figcaption></figure><figure><svg width="128" height="128" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Source span">
+	<path d="M24 12H12V52H24V44H20V20H24ZM40 12H52V52H40V44H44V20H40Z"/>
+	<path d="M26 28H38V36H26Z"/>
+</svg>
+<figcaption>128 px</figcaption></figure></div><figure class="large"><svg width="512" height="512" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Source span">
+	<path d="M24 12H12V52H24V44H20V20H24ZM40 12H52V52H40V44H44V20H40Z"/>
+	<path d="M26 28H38V36H26Z"/>
+</svg>
+<figcaption>512 px</figcaption></figure></div><div class="surface dark"><p class="surface-label">Dark · #1E1E1E</p><div class="samples"><figure><svg width="16" height="16" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Source span">
+	<path d="M24 12H12V52H24V44H20V20H24ZM40 12H52V52H40V44H44V20H40Z"/>
+	<path d="M26 28H38V36H26Z"/>
+</svg>
+<figcaption>16 px</figcaption></figure><figure><svg width="24" height="24" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Source span">
+	<path d="M24 12H12V52H24V44H20V20H24ZM40 12H52V52H40V44H44V20H40Z"/>
+	<path d="M26 28H38V36H26Z"/>
+</svg>
+<figcaption>24 px</figcaption></figure><figure><svg width="32" height="32" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Source span">
+	<path d="M24 12H12V52H24V44H20V20H24ZM40 12H52V52H40V44H44V20H40Z"/>
+	<path d="M26 28H38V36H26Z"/>
+</svg>
+<figcaption>32 px</figcaption></figure><figure><svg width="48" height="48" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Source span">
+	<path d="M24 12H12V52H24V44H20V20H24ZM40 12H52V52H40V44H44V20H40Z"/>
+	<path d="M26 28H38V36H26Z"/>
+</svg>
+<figcaption>48 px</figcaption></figure><figure><svg width="128" height="128" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Source span">
+	<path d="M24 12H12V52H24V44H20V20H24ZM40 12H52V52H40V44H44V20H40Z"/>
+	<path d="M26 28H38V36H26Z"/>
+</svg>
+<figcaption>128 px</figcaption></figure></div><figure class="large"><svg width="512" height="512" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Source span">
+	<path d="M24 12H12V52H24V44H20V20H24ZM40 12H52V52H40V44H44V20H40Z"/>
+	<path d="M26 28H38V36H26Z"/>
+</svg>
+<figcaption>512 px</figcaption></figure></div></section>
+<section class="panel"><h3 class="caption">Open lens</h3><div class="surface light"><p class="surface-label">Light · #FFFFFF</p><div class="samples"><figure><svg width="16" height="16" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Open lens">
+	<path d="M52 32A20 20 0 1 1 32 12" fill="none" stroke="currentColor" stroke-width="8"/>
+	<path d="M44 12H56V24H44Z"/>
+</svg>
+<figcaption>16 px</figcaption></figure><figure><svg width="24" height="24" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Open lens">
+	<path d="M52 32A20 20 0 1 1 32 12" fill="none" stroke="currentColor" stroke-width="8"/>
+	<path d="M44 12H56V24H44Z"/>
+</svg>
+<figcaption>24 px</figcaption></figure><figure><svg width="32" height="32" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Open lens">
+	<path d="M52 32A20 20 0 1 1 32 12" fill="none" stroke="currentColor" stroke-width="8"/>
+	<path d="M44 12H56V24H44Z"/>
+</svg>
+<figcaption>32 px</figcaption></figure><figure><svg width="48" height="48" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Open lens">
+	<path d="M52 32A20 20 0 1 1 32 12" fill="none" stroke="currentColor" stroke-width="8"/>
+	<path d="M44 12H56V24H44Z"/>
+</svg>
+<figcaption>48 px</figcaption></figure><figure><svg width="128" height="128" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Open lens">
+	<path d="M52 32A20 20 0 1 1 32 12" fill="none" stroke="currentColor" stroke-width="8"/>
+	<path d="M44 12H56V24H44Z"/>
+</svg>
+<figcaption>128 px</figcaption></figure></div><figure class="large"><svg width="512" height="512" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Open lens">
+	<path d="M52 32A20 20 0 1 1 32 12" fill="none" stroke="currentColor" stroke-width="8"/>
+	<path d="M44 12H56V24H44Z"/>
+</svg>
+<figcaption>512 px</figcaption></figure></div><div class="surface dark"><p class="surface-label">Dark · #1E1E1E</p><div class="samples"><figure><svg width="16" height="16" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Open lens">
+	<path d="M52 32A20 20 0 1 1 32 12" fill="none" stroke="currentColor" stroke-width="8"/>
+	<path d="M44 12H56V24H44Z"/>
+</svg>
+<figcaption>16 px</figcaption></figure><figure><svg width="24" height="24" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Open lens">
+	<path d="M52 32A20 20 0 1 1 32 12" fill="none" stroke="currentColor" stroke-width="8"/>
+	<path d="M44 12H56V24H44Z"/>
+</svg>
+<figcaption>24 px</figcaption></figure><figure><svg width="32" height="32" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Open lens">
+	<path d="M52 32A20 20 0 1 1 32 12" fill="none" stroke="currentColor" stroke-width="8"/>
+	<path d="M44 12H56V24H44Z"/>
+</svg>
+<figcaption>32 px</figcaption></figure><figure><svg width="48" height="48" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Open lens">
+	<path d="M52 32A20 20 0 1 1 32 12" fill="none" stroke="currentColor" stroke-width="8"/>
+	<path d="M44 12H56V24H44Z"/>
+</svg>
+<figcaption>48 px</figcaption></figure><figure><svg width="128" height="128" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Open lens">
+	<path d="M52 32A20 20 0 1 1 32 12" fill="none" stroke="currentColor" stroke-width="8"/>
+	<path d="M44 12H56V24H44Z"/>
+</svg>
+<figcaption>128 px</figcaption></figure></div><figure class="large"><svg width="512" height="512" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Open lens">
+	<path d="M52 32A20 20 0 1 1 32 12" fill="none" stroke="currentColor" stroke-width="8"/>
+	<path d="M44 12H56V24H44Z"/>
+</svg>
+<figcaption>512 px</figcaption></figure></div></section>
+<section class="panel"><h3 class="caption">Index</h3><div class="surface light"><p class="surface-label">Light · #FFFFFF</p><div class="samples"><figure><svg width="16" height="16" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Index">
+	<path d="M12 36H20V44H28V24H36V44H44V12H52V52H12Z"/>
+</svg>
+<figcaption>16 px</figcaption></figure><figure><svg width="24" height="24" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Index">
+	<path d="M12 36H20V44H28V24H36V44H44V12H52V52H12Z"/>
+</svg>
+<figcaption>24 px</figcaption></figure><figure><svg width="32" height="32" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Index">
+	<path d="M12 36H20V44H28V24H36V44H44V12H52V52H12Z"/>
+</svg>
+<figcaption>32 px</figcaption></figure><figure><svg width="48" height="48" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Index">
+	<path d="M12 36H20V44H28V24H36V44H44V12H52V52H12Z"/>
+</svg>
+<figcaption>48 px</figcaption></figure><figure><svg width="128" height="128" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Index">
+	<path d="M12 36H20V44H28V24H36V44H44V12H52V52H12Z"/>
+</svg>
+<figcaption>128 px</figcaption></figure></div><figure class="large"><svg width="512" height="512" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Index">
+	<path d="M12 36H20V44H28V24H36V44H44V12H52V52H12Z"/>
+</svg>
+<figcaption>512 px</figcaption></figure></div><div class="surface dark"><p class="surface-label">Dark · #1E1E1E</p><div class="samples"><figure><svg width="16" height="16" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Index">
+	<path d="M12 36H20V44H28V24H36V44H44V12H52V52H12Z"/>
+</svg>
+<figcaption>16 px</figcaption></figure><figure><svg width="24" height="24" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Index">
+	<path d="M12 36H20V44H28V24H36V44H44V12H52V52H12Z"/>
+</svg>
+<figcaption>24 px</figcaption></figure><figure><svg width="32" height="32" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Index">
+	<path d="M12 36H20V44H28V24H36V44H44V12H52V52H12Z"/>
+</svg>
+<figcaption>32 px</figcaption></figure><figure><svg width="48" height="48" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Index">
+	<path d="M12 36H20V44H28V24H36V44H44V12H52V52H12Z"/>
+</svg>
+<figcaption>48 px</figcaption></figure><figure><svg width="128" height="128" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Index">
+	<path d="M12 36H20V44H28V24H36V44H44V12H52V52H12Z"/>
+</svg>
+<figcaption>128 px</figcaption></figure></div><figure class="large"><svg width="512" height="512" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Index">
+	<path d="M12 36H20V44H28V24H36V44H44V12H52V52H12Z"/>
+</svg>
+<figcaption>512 px</figcaption></figure></div></section>
+</div>
+<h2 class="section-title">Dark-surface artwork</h2>
+<div class="grid">
+<section class="panel"><h3 class="caption">Source span</h3><div class="surface light"><p class="surface-label">Light · #FFFFFF</p><div class="samples"><figure><img src="a-source-span/symbol-on-dark.svg" width="16" height="16" alt="Source span symbol-on-dark, 16 pixels"><figcaption>16 px</figcaption></figure><figure><img src="a-source-span/symbol-on-dark.svg" width="24" height="24" alt="Source span symbol-on-dark, 24 pixels"><figcaption>24 px</figcaption></figure><figure><img src="a-source-span/symbol-on-dark.svg" width="32" height="32" alt="Source span symbol-on-dark, 32 pixels"><figcaption>32 px</figcaption></figure><figure><img src="a-source-span/symbol-on-dark.svg" width="48" height="48" alt="Source span symbol-on-dark, 48 pixels"><figcaption>48 px</figcaption></figure><figure><img src="a-source-span/symbol-on-dark.svg" width="128" height="128" alt="Source span symbol-on-dark, 128 pixels"><figcaption>128 px</figcaption></figure></div><figure class="large"><img src="a-source-span/symbol-on-dark.svg" width="512" height="512" alt="Source span symbol-on-dark, 512 pixels"><figcaption>512 px</figcaption></figure></div><div class="surface dark"><p class="surface-label">Dark · #1E1E1E</p><div class="samples"><figure><img src="a-source-span/symbol-on-dark.svg" width="16" height="16" alt="Source span symbol-on-dark, 16 pixels"><figcaption>16 px</figcaption></figure><figure><img src="a-source-span/symbol-on-dark.svg" width="24" height="24" alt="Source span symbol-on-dark, 24 pixels"><figcaption>24 px</figcaption></figure><figure><img src="a-source-span/symbol-on-dark.svg" width="32" height="32" alt="Source span symbol-on-dark, 32 pixels"><figcaption>32 px</figcaption></figure><figure><img src="a-source-span/symbol-on-dark.svg" width="48" height="48" alt="Source span symbol-on-dark, 48 pixels"><figcaption>48 px</figcaption></figure><figure><img src="a-source-span/symbol-on-dark.svg" width="128" height="128" alt="Source span symbol-on-dark, 128 pixels"><figcaption>128 px</figcaption></figure></div><figure class="large"><img src="a-source-span/symbol-on-dark.svg" width="512" height="512" alt="Source span symbol-on-dark, 512 pixels"><figcaption>512 px</figcaption></figure></div></section>
+<section class="panel"><h3 class="caption">Open lens</h3><div class="surface light"><p class="surface-label">Light · #FFFFFF</p><div class="samples"><figure><img src="b-open-lens/symbol-on-dark.svg" width="16" height="16" alt="Open lens symbol-on-dark, 16 pixels"><figcaption>16 px</figcaption></figure><figure><img src="b-open-lens/symbol-on-dark.svg" width="24" height="24" alt="Open lens symbol-on-dark, 24 pixels"><figcaption>24 px</figcaption></figure><figure><img src="b-open-lens/symbol-on-dark.svg" width="32" height="32" alt="Open lens symbol-on-dark, 32 pixels"><figcaption>32 px</figcaption></figure><figure><img src="b-open-lens/symbol-on-dark.svg" width="48" height="48" alt="Open lens symbol-on-dark, 48 pixels"><figcaption>48 px</figcaption></figure><figure><img src="b-open-lens/symbol-on-dark.svg" width="128" height="128" alt="Open lens symbol-on-dark, 128 pixels"><figcaption>128 px</figcaption></figure></div><figure class="large"><img src="b-open-lens/symbol-on-dark.svg" width="512" height="512" alt="Open lens symbol-on-dark, 512 pixels"><figcaption>512 px</figcaption></figure></div><div class="surface dark"><p class="surface-label">Dark · #1E1E1E</p><div class="samples"><figure><img src="b-open-lens/symbol-on-dark.svg" width="16" height="16" alt="Open lens symbol-on-dark, 16 pixels"><figcaption>16 px</figcaption></figure><figure><img src="b-open-lens/symbol-on-dark.svg" width="24" height="24" alt="Open lens symbol-on-dark, 24 pixels"><figcaption>24 px</figcaption></figure><figure><img src="b-open-lens/symbol-on-dark.svg" width="32" height="32" alt="Open lens symbol-on-dark, 32 pixels"><figcaption>32 px</figcaption></figure><figure><img src="b-open-lens/symbol-on-dark.svg" width="48" height="48" alt="Open lens symbol-on-dark, 48 pixels"><figcaption>48 px</figcaption></figure><figure><img src="b-open-lens/symbol-on-dark.svg" width="128" height="128" alt="Open lens symbol-on-dark, 128 pixels"><figcaption>128 px</figcaption></figure></div><figure class="large"><img src="b-open-lens/symbol-on-dark.svg" width="512" height="512" alt="Open lens symbol-on-dark, 512 pixels"><figcaption>512 px</figcaption></figure></div></section>
+<section class="panel"><h3 class="caption">Index</h3><div class="surface light"><p class="surface-label">Light · #FFFFFF</p><div class="samples"><figure><img src="c-index/symbol-on-dark.svg" width="16" height="16" alt="Index symbol-on-dark, 16 pixels"><figcaption>16 px</figcaption></figure><figure><img src="c-index/symbol-on-dark.svg" width="24" height="24" alt="Index symbol-on-dark, 24 pixels"><figcaption>24 px</figcaption></figure><figure><img src="c-index/symbol-on-dark.svg" width="32" height="32" alt="Index symbol-on-dark, 32 pixels"><figcaption>32 px</figcaption></figure><figure><img src="c-index/symbol-on-dark.svg" width="48" height="48" alt="Index symbol-on-dark, 48 pixels"><figcaption>48 px</figcaption></figure><figure><img src="c-index/symbol-on-dark.svg" width="128" height="128" alt="Index symbol-on-dark, 128 pixels"><figcaption>128 px</figcaption></figure></div><figure class="large"><img src="c-index/symbol-on-dark.svg" width="512" height="512" alt="Index symbol-on-dark, 512 pixels"><figcaption>512 px</figcaption></figure></div><div class="surface dark"><p class="surface-label">Dark · #1E1E1E</p><div class="samples"><figure><img src="c-index/symbol-on-dark.svg" width="16" height="16" alt="Index symbol-on-dark, 16 pixels"><figcaption>16 px</figcaption></figure><figure><img src="c-index/symbol-on-dark.svg" width="24" height="24" alt="Index symbol-on-dark, 24 pixels"><figcaption>24 px</figcaption></figure><figure><img src="c-index/symbol-on-dark.svg" width="32" height="32" alt="Index symbol-on-dark, 32 pixels"><figcaption>32 px</figcaption></figure><figure><img src="c-index/symbol-on-dark.svg" width="48" height="48" alt="Index symbol-on-dark, 48 pixels"><figcaption>48 px</figcaption></figure><figure><img src="c-index/symbol-on-dark.svg" width="128" height="128" alt="Index symbol-on-dark, 128 pixels"><figcaption>128 px</figcaption></figure></div><figure class="large"><img src="c-index/symbol-on-dark.svg" width="512" height="512" alt="Index symbol-on-dark, 512 pixels"><figcaption>512 px</figcaption></figure></div></section>
+</div>
+<h2 class="section-title">Light-surface artwork</h2>
+<div class="grid">
+<section class="panel"><h3 class="caption">Source span</h3><div class="surface light"><p class="surface-label">Light · #FFFFFF</p><div class="samples"><figure><img src="a-source-span/symbol-on-light.svg" width="16" height="16" alt="Source span symbol-on-light, 16 pixels"><figcaption>16 px</figcaption></figure><figure><img src="a-source-span/symbol-on-light.svg" width="24" height="24" alt="Source span symbol-on-light, 24 pixels"><figcaption>24 px</figcaption></figure><figure><img src="a-source-span/symbol-on-light.svg" width="32" height="32" alt="Source span symbol-on-light, 32 pixels"><figcaption>32 px</figcaption></figure><figure><img src="a-source-span/symbol-on-light.svg" width="48" height="48" alt="Source span symbol-on-light, 48 pixels"><figcaption>48 px</figcaption></figure><figure><img src="a-source-span/symbol-on-light.svg" width="128" height="128" alt="Source span symbol-on-light, 128 pixels"><figcaption>128 px</figcaption></figure></div><figure class="large"><img src="a-source-span/symbol-on-light.svg" width="512" height="512" alt="Source span symbol-on-light, 512 pixels"><figcaption>512 px</figcaption></figure></div><div class="surface dark"><p class="surface-label">Dark · #1E1E1E</p><div class="samples"><figure><img src="a-source-span/symbol-on-light.svg" width="16" height="16" alt="Source span symbol-on-light, 16 pixels"><figcaption>16 px</figcaption></figure><figure><img src="a-source-span/symbol-on-light.svg" width="24" height="24" alt="Source span symbol-on-light, 24 pixels"><figcaption>24 px</figcaption></figure><figure><img src="a-source-span/symbol-on-light.svg" width="32" height="32" alt="Source span symbol-on-light, 32 pixels"><figcaption>32 px</figcaption></figure><figure><img src="a-source-span/symbol-on-light.svg" width="48" height="48" alt="Source span symbol-on-light, 48 pixels"><figcaption>48 px</figcaption></figure><figure><img src="a-source-span/symbol-on-light.svg" width="128" height="128" alt="Source span symbol-on-light, 128 pixels"><figcaption>128 px</figcaption></figure></div><figure class="large"><img src="a-source-span/symbol-on-light.svg" width="512" height="512" alt="Source span symbol-on-light, 512 pixels"><figcaption>512 px</figcaption></figure></div></section>
+<section class="panel"><h3 class="caption">Open lens</h3><div class="surface light"><p class="surface-label">Light · #FFFFFF</p><div class="samples"><figure><img src="b-open-lens/symbol-on-light.svg" width="16" height="16" alt="Open lens symbol-on-light, 16 pixels"><figcaption>16 px</figcaption></figure><figure><img src="b-open-lens/symbol-on-light.svg" width="24" height="24" alt="Open lens symbol-on-light, 24 pixels"><figcaption>24 px</figcaption></figure><figure><img src="b-open-lens/symbol-on-light.svg" width="32" height="32" alt="Open lens symbol-on-light, 32 pixels"><figcaption>32 px</figcaption></figure><figure><img src="b-open-lens/symbol-on-light.svg" width="48" height="48" alt="Open lens symbol-on-light, 48 pixels"><figcaption>48 px</figcaption></figure><figure><img src="b-open-lens/symbol-on-light.svg" width="128" height="128" alt="Open lens symbol-on-light, 128 pixels"><figcaption>128 px</figcaption></figure></div><figure class="large"><img src="b-open-lens/symbol-on-light.svg" width="512" height="512" alt="Open lens symbol-on-light, 512 pixels"><figcaption>512 px</figcaption></figure></div><div class="surface dark"><p class="surface-label">Dark · #1E1E1E</p><div class="samples"><figure><img src="b-open-lens/symbol-on-light.svg" width="16" height="16" alt="Open lens symbol-on-light, 16 pixels"><figcaption>16 px</figcaption></figure><figure><img src="b-open-lens/symbol-on-light.svg" width="24" height="24" alt="Open lens symbol-on-light, 24 pixels"><figcaption>24 px</figcaption></figure><figure><img src="b-open-lens/symbol-on-light.svg" width="32" height="32" alt="Open lens symbol-on-light, 32 pixels"><figcaption>32 px</figcaption></figure><figure><img src="b-open-lens/symbol-on-light.svg" width="48" height="48" alt="Open lens symbol-on-light, 48 pixels"><figcaption>48 px</figcaption></figure><figure><img src="b-open-lens/symbol-on-light.svg" width="128" height="128" alt="Open lens symbol-on-light, 128 pixels"><figcaption>128 px</figcaption></figure></div><figure class="large"><img src="b-open-lens/symbol-on-light.svg" width="512" height="512" alt="Open lens symbol-on-light, 512 pixels"><figcaption>512 px</figcaption></figure></div></section>
+<section class="panel"><h3 class="caption">Index</h3><div class="surface light"><p class="surface-label">Light · #FFFFFF</p><div class="samples"><figure><img src="c-index/symbol-on-light.svg" width="16" height="16" alt="Index symbol-on-light, 16 pixels"><figcaption>16 px</figcaption></figure><figure><img src="c-index/symbol-on-light.svg" width="24" height="24" alt="Index symbol-on-light, 24 pixels"><figcaption>24 px</figcaption></figure><figure><img src="c-index/symbol-on-light.svg" width="32" height="32" alt="Index symbol-on-light, 32 pixels"><figcaption>32 px</figcaption></figure><figure><img src="c-index/symbol-on-light.svg" width="48" height="48" alt="Index symbol-on-light, 48 pixels"><figcaption>48 px</figcaption></figure><figure><img src="c-index/symbol-on-light.svg" width="128" height="128" alt="Index symbol-on-light, 128 pixels"><figcaption>128 px</figcaption></figure></div><figure class="large"><img src="c-index/symbol-on-light.svg" width="512" height="512" alt="Index symbol-on-light, 512 pixels"><figcaption>512 px</figcaption></figure></div><div class="surface dark"><p class="surface-label">Dark · #1E1E1E</p><div class="samples"><figure><img src="c-index/symbol-on-light.svg" width="16" height="16" alt="Index symbol-on-light, 16 pixels"><figcaption>16 px</figcaption></figure><figure><img src="c-index/symbol-on-light.svg" width="24" height="24" alt="Index symbol-on-light, 24 pixels"><figcaption>24 px</figcaption></figure><figure><img src="c-index/symbol-on-light.svg" width="32" height="32" alt="Index symbol-on-light, 32 pixels"><figcaption>32 px</figcaption></figure><figure><img src="c-index/symbol-on-light.svg" width="48" height="48" alt="Index symbol-on-light, 48 pixels"><figcaption>48 px</figcaption></figure><figure><img src="c-index/symbol-on-light.svg" width="128" height="128" alt="Index symbol-on-light, 128 pixels"><figcaption>128 px</figcaption></figure></div><figure class="large"><img src="c-index/symbol-on-light.svg" width="512" height="512" alt="Index symbol-on-light, 512 pixels"><figcaption>512 px</figcaption></figure></div></section>
+</div>
+<h2 class="section-title">Wordmark lockup</h2>
+<div class="grid">
+<section class="panel"><h3 class="caption">Source span</h3><div class="surface light"><p class="surface-label">Light · #FFFFFF</p><div class="samples"><figure><svg width="16" height="4.571428571428571" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Source span">
+	<g color="#147D78"><path d="M24 12H12V52H24V44H20V20H24ZM40 12H52V52H40V44H44V20H40Z"/>
+	<path d="M26 28H38V36H26Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>16 px</figcaption></figure><figure><svg width="24" height="6.857142857142857" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Source span">
+	<g color="#147D78"><path d="M24 12H12V52H24V44H20V20H24ZM40 12H52V52H40V44H44V20H40Z"/>
+	<path d="M26 28H38V36H26Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>24 px</figcaption></figure><figure><svg width="32" height="9.142857142857142" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Source span">
+	<g color="#147D78"><path d="M24 12H12V52H24V44H20V20H24ZM40 12H52V52H40V44H44V20H40Z"/>
+	<path d="M26 28H38V36H26Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>32 px</figcaption></figure><figure><svg width="48" height="13.714285714285714" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Source span">
+	<g color="#147D78"><path d="M24 12H12V52H24V44H20V20H24ZM40 12H52V52H40V44H44V20H40Z"/>
+	<path d="M26 28H38V36H26Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>48 px</figcaption></figure><figure><svg width="128" height="36.57142857142857" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Source span">
+	<g color="#147D78"><path d="M24 12H12V52H24V44H20V20H24ZM40 12H52V52H40V44H44V20H40Z"/>
+	<path d="M26 28H38V36H26Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>128 px</figcaption></figure></div><figure class="large"><svg width="512" height="146.28571428571428" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Source span">
+	<g color="#147D78"><path d="M24 12H12V52H24V44H20V20H24ZM40 12H52V52H40V44H44V20H40Z"/>
+	<path d="M26 28H38V36H26Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>512 px</figcaption></figure></div><div class="surface dark"><p class="surface-label">Dark · #1E1E1E</p><div class="samples"><figure><svg width="16" height="4.571428571428571" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Source span">
+	<g color="#70D9CC"><path d="M24 12H12V52H24V44H20V20H24ZM40 12H52V52H40V44H44V20H40Z"/>
+	<path d="M26 28H38V36H26Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>16 px</figcaption></figure><figure><svg width="24" height="6.857142857142857" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Source span">
+	<g color="#70D9CC"><path d="M24 12H12V52H24V44H20V20H24ZM40 12H52V52H40V44H44V20H40Z"/>
+	<path d="M26 28H38V36H26Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>24 px</figcaption></figure><figure><svg width="32" height="9.142857142857142" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Source span">
+	<g color="#70D9CC"><path d="M24 12H12V52H24V44H20V20H24ZM40 12H52V52H40V44H44V20H40Z"/>
+	<path d="M26 28H38V36H26Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>32 px</figcaption></figure><figure><svg width="48" height="13.714285714285714" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Source span">
+	<g color="#70D9CC"><path d="M24 12H12V52H24V44H20V20H24ZM40 12H52V52H40V44H44V20H40Z"/>
+	<path d="M26 28H38V36H26Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>48 px</figcaption></figure><figure><svg width="128" height="36.57142857142857" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Source span">
+	<g color="#70D9CC"><path d="M24 12H12V52H24V44H20V20H24ZM40 12H52V52H40V44H44V20H40Z"/>
+	<path d="M26 28H38V36H26Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>128 px</figcaption></figure></div><figure class="large"><svg width="512" height="146.28571428571428" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Source span">
+	<g color="#70D9CC"><path d="M24 12H12V52H24V44H20V20H24ZM40 12H52V52H40V44H44V20H40Z"/>
+	<path d="M26 28H38V36H26Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>512 px</figcaption></figure></div></section>
+<section class="panel"><h3 class="caption">Open lens</h3><div class="surface light"><p class="surface-label">Light · #FFFFFF</p><div class="samples"><figure><svg width="16" height="4.571428571428571" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Open lens">
+	<g color="#6651B8"><path d="M52 32A20 20 0 1 1 32 12" fill="none" stroke="currentColor" stroke-width="8"/>
+	<path d="M44 12H56V24H44Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>16 px</figcaption></figure><figure><svg width="24" height="6.857142857142857" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Open lens">
+	<g color="#6651B8"><path d="M52 32A20 20 0 1 1 32 12" fill="none" stroke="currentColor" stroke-width="8"/>
+	<path d="M44 12H56V24H44Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>24 px</figcaption></figure><figure><svg width="32" height="9.142857142857142" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Open lens">
+	<g color="#6651B8"><path d="M52 32A20 20 0 1 1 32 12" fill="none" stroke="currentColor" stroke-width="8"/>
+	<path d="M44 12H56V24H44Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>32 px</figcaption></figure><figure><svg width="48" height="13.714285714285714" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Open lens">
+	<g color="#6651B8"><path d="M52 32A20 20 0 1 1 32 12" fill="none" stroke="currentColor" stroke-width="8"/>
+	<path d="M44 12H56V24H44Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>48 px</figcaption></figure><figure><svg width="128" height="36.57142857142857" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Open lens">
+	<g color="#6651B8"><path d="M52 32A20 20 0 1 1 32 12" fill="none" stroke="currentColor" stroke-width="8"/>
+	<path d="M44 12H56V24H44Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>128 px</figcaption></figure></div><figure class="large"><svg width="512" height="146.28571428571428" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Open lens">
+	<g color="#6651B8"><path d="M52 32A20 20 0 1 1 32 12" fill="none" stroke="currentColor" stroke-width="8"/>
+	<path d="M44 12H56V24H44Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>512 px</figcaption></figure></div><div class="surface dark"><p class="surface-label">Dark · #1E1E1E</p><div class="samples"><figure><svg width="16" height="4.571428571428571" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Open lens">
+	<g color="#C3B4FF"><path d="M52 32A20 20 0 1 1 32 12" fill="none" stroke="currentColor" stroke-width="8"/>
+	<path d="M44 12H56V24H44Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>16 px</figcaption></figure><figure><svg width="24" height="6.857142857142857" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Open lens">
+	<g color="#C3B4FF"><path d="M52 32A20 20 0 1 1 32 12" fill="none" stroke="currentColor" stroke-width="8"/>
+	<path d="M44 12H56V24H44Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>24 px</figcaption></figure><figure><svg width="32" height="9.142857142857142" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Open lens">
+	<g color="#C3B4FF"><path d="M52 32A20 20 0 1 1 32 12" fill="none" stroke="currentColor" stroke-width="8"/>
+	<path d="M44 12H56V24H44Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>32 px</figcaption></figure><figure><svg width="48" height="13.714285714285714" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Open lens">
+	<g color="#C3B4FF"><path d="M52 32A20 20 0 1 1 32 12" fill="none" stroke="currentColor" stroke-width="8"/>
+	<path d="M44 12H56V24H44Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>48 px</figcaption></figure><figure><svg width="128" height="36.57142857142857" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Open lens">
+	<g color="#C3B4FF"><path d="M52 32A20 20 0 1 1 32 12" fill="none" stroke="currentColor" stroke-width="8"/>
+	<path d="M44 12H56V24H44Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>128 px</figcaption></figure></div><figure class="large"><svg width="512" height="146.28571428571428" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Open lens">
+	<g color="#C3B4FF"><path d="M52 32A20 20 0 1 1 32 12" fill="none" stroke="currentColor" stroke-width="8"/>
+	<path d="M44 12H56V24H44Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>512 px</figcaption></figure></div></section>
+<section class="panel"><h3 class="caption">Index</h3><div class="surface light"><p class="surface-label">Light · #FFFFFF</p><div class="samples"><figure><svg width="16" height="4.571428571428571" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Index">
+	<g color="#98601C"><path d="M12 36H20V44H28V24H36V44H44V12H52V52H12Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>16 px</figcaption></figure><figure><svg width="24" height="6.857142857142857" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Index">
+	<g color="#98601C"><path d="M12 36H20V44H28V24H36V44H44V12H52V52H12Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>24 px</figcaption></figure><figure><svg width="32" height="9.142857142857142" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Index">
+	<g color="#98601C"><path d="M12 36H20V44H28V24H36V44H44V12H52V52H12Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>32 px</figcaption></figure><figure><svg width="48" height="13.714285714285714" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Index">
+	<g color="#98601C"><path d="M12 36H20V44H28V24H36V44H44V12H52V52H12Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>48 px</figcaption></figure><figure><svg width="128" height="36.57142857142857" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Index">
+	<g color="#98601C"><path d="M12 36H20V44H28V24H36V44H44V12H52V52H12Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>128 px</figcaption></figure></div><figure class="large"><svg width="512" height="146.28571428571428" style="color:#22282D" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Index">
+	<g color="#98601C"><path d="M12 36H20V44H28V24H36V44H44V12H52V52H12Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>512 px</figcaption></figure></div><div class="surface dark"><p class="surface-label">Dark · #1E1E1E</p><div class="samples"><figure><svg width="16" height="4.571428571428571" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Index">
+	<g color="#EFBE78"><path d="M12 36H20V44H28V24H36V44H44V12H52V52H12Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>16 px</figcaption></figure><figure><svg width="24" height="6.857142857142857" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Index">
+	<g color="#EFBE78"><path d="M12 36H20V44H28V24H36V44H44V12H52V52H12Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>24 px</figcaption></figure><figure><svg width="32" height="9.142857142857142" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Index">
+	<g color="#EFBE78"><path d="M12 36H20V44H28V24H36V44H44V12H52V52H12Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>32 px</figcaption></figure><figure><svg width="48" height="13.714285714285714" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Index">
+	<g color="#EFBE78"><path d="M12 36H20V44H28V24H36V44H44V12H52V52H12Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>48 px</figcaption></figure><figure><svg width="128" height="36.57142857142857" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Index">
+	<g color="#EFBE78"><path d="M12 36H20V44H28V24H36V44H44V12H52V52H12Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>128 px</figcaption></figure></div><figure class="large"><svg width="512" height="146.28571428571428" style="color:#FFFFFF" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 224 64" fill="currentColor" color="inherit" role="img" aria-label="Noesis Index">
+	<g color="#EFBE78"><path d="M12 36H20V44H28V24H36V44H44V12H52V52H12Z"/></g>
+	<text x="78" y="44" font-family="system-ui, sans-serif" font-size="38" font-weight="600" letter-spacing="-1">Noesis</text>
+</svg>
+<figcaption>512 px</figcaption></figure></div></section>
+</div>
+<footer><p>Concepts only. Original geometric artwork, MIT-compatible; no third-party assets. Generic system typography is intentionally provisional. No application icons or product UI have been changed.</p></footer>
+</body>
+</html>
