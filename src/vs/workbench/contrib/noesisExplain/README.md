@@ -11,6 +11,8 @@ The whole pipeline is wired. `browser/noesisExplain.contribution.ts` registers t
 | File | Contents |
 | --- | --- |
 | `common/explain.ts` | Depths and budgets, request, progress, result, error and issue codes, setting keys and defaults, command ids, secret and consent keys |
+| `common/explainSettings.ts` | `readExplainSetting`: the only reader of `noesis.explain.*` settings; ignores workspace, folder and in-memory values |
+| `common/explainConfiguration.contribution.ts` | Registers every `noesis.explain.*` setting with `ConfigurationScope.APPLICATION` |
 | `common/explainContext.ts` | `IExplainContext`: the disclosed file windows (`F1`, `F2`, …) |
 | `common/explainContextCollector.ts` | Bounded, read-only collection of the context: exclusions, windows, budgets, redaction, content hash |
 | `common/explainRedaction.ts` | Best-effort secret redaction (see [Known limitations of redaction](#known-limitations-of-best-effort-redaction)) |
@@ -30,7 +32,7 @@ The whole pipeline is wired. `browser/noesisExplain.contribution.ts` registers t
 | `browser/explainServiceImpl.ts` | `ExplainService`: collect → consent → generate → parse → compile |
 | `browser/explainConsentService.ts` | Consent dialog and remembered consent in profile storage |
 | `browser/ui/explainUi.contribution.ts` | Commands, editor context menu entry, progress and error notifications |
-| `browser/noesisExplain.contribution.ts` | Service registrations and the two contribution imports |
+| `browser/noesisExplain.contribution.ts` | Service registrations and the settings, providers and UI contribution imports |
 
 `IWalkthroughService.openPlanFromText` (in `noesisWalkthrough`) opens the compiled plan in memory. It uses the same validator, limits and load generation as `openPlan`.
 
@@ -46,7 +48,7 @@ Only one explanation runs at a time. Starting another while one runs asks whethe
 
 ## Settings
 
-Every key, default and bound comes from `ExplainSettings` and `ExplainSettingDefaults` in `common/explain.ts`; the clamping is done by the code that reads the value.
+Every key, default and bound comes from `ExplainSettings` and `ExplainSettingDefaults` in `common/explain.ts`; the clamping is done by the code that reads the value. All of them are **application scoped**: set them in your user settings, not in a workspace (see below).
 
 | Key | Default | Bounds and behaviour |
 | --- | --- | --- |
@@ -70,7 +72,13 @@ With the default `maxContextBytes` of 64 KiB, `deep` is capped at 64 KiB of cont
 
 **The API key is not a setting.** It is stored only in `ISecretStorageService` under the key `noesis.explain.openaiCompatible.apiKey` (`EXPLAIN_API_KEY_SECRET`) and set or cleared with `noesis.explain.setApiKey`.
 
-**Deferred: settings schema registration.** The keys are not registered with the configuration registry yet, so they don't appear in the Settings UI, have no schema validation, and must be edited in `settings.json` by hand. Registering them needs localized descriptions, which means adding a `vs/workbench/contrib/noesisExplain` entry to `build/lib/i18n.resources.json`; when that is done every key must use `ConfigurationScope.APPLICATION`. **Until then the application scope is not enforced:** the configuration service reads unregistered keys from every settings level, so a trusted workspace's `.vscode/settings.json` can set them (in Restricted Mode unregistered workspace settings are ignored). A workspace could therefore choose the provider and endpoint. Remote endpoints still need consent, and the consent dialog names the host: check it.
+**Application scope is enforced (SEC-01, v0.2.1).** A workspace must never choose where its own source is sent, so:
+
+- `common/explainConfiguration.contribution.ts` registers **every** key of `ExplainSettings` with `ConfigurationScope.APPLICATION`, with the types, enum, defaults and bounds above and localized descriptions (the `vs/workbench/contrib/noesisExplain` i18n entry). The keys appear in the Settings UI under **Noesis Explain**. Application settings can only be set in the default profile's user settings (or by policy); the configuration service ignores them in workspace (`.vscode/settings.json`, `.code-workspace`) and folder settings.
+- Defense in depth: every reader goes through `readExplainSetting` (`common/explainSettings.ts`). It uses `IConfigurationService.inspect` and takes, in the configuration service's own order, the policy value, then the user value (remote, then local), then the application (default profile) value, then the registered default. It **never** uses `workspaceValue`, `workspaceFolderValue` or `memoryValue`, so even a scope regression or an unregistered key cannot be redirected by a repository.
+- `test/common/explainSettings.test.ts` fails if any `ExplainSettings` key is unregistered, not application scoped, or has the wrong type, enum, default or bound, and proves for every key that workspace and folder values are ignored. The Explain e2e (scenario f) runs the real app with an attacker `.vscode/settings.json` and checks that the fixture is still used without consent.
+
+At the `noesis-v0.2` checkpoint (`ad941fc45ec`) the keys were not registered and were read with `getValue`, so a trusted workspace's `.vscode/settings.json` could choose the provider and endpoint (remote endpoints still required consent naming the host). That gap is fixed by SEC-01 in v0.2.1.
 
 ## Provider setup
 
@@ -217,13 +225,13 @@ The explanation path reads documents and workspace files and nothing else. It ru
 
 | Location | Runner | Covers |
 | --- | --- | --- |
-| `test/common/**` | Node unit tests (also run in Electron) | Draft parser, provider registry, providers including the native bridge and fixture vendor against a real `LanguageModelsService` (`test/common/providers/`), collector, compiler, prompt and redaction (`test/common/core/`) |
+| `test/common/**` | Node unit tests (also run in Electron) | Settings registration and application scope (`explainSettings.test.ts`), draft parser, provider registry, providers including the native bridge and fixture vendor against a real `LanguageModelsService` (`test/common/providers/`), collector, compiler, prompt and redaction (`test/common/core/`) |
 | `test/browser/**` | Electron renderer tests | Service and consent service, native model end to end (`test/browser/core/`), UI (`test/browser/ui/`) |
 
-The orchestration helper runs the checks used for this module:
+The orchestrator validates this module with its own helper, which lives outside this repository (orchestrator tooling):
 
 ```bash
-scripts/noesis-check.sh typecheck lint transpile unit unit-browser
+noesis-check.sh typecheck lint transpile unit unit-browser
 ```
 
 Without the helper, the runners from [TESTING](../../../../../docs/noesis/development/TESTING.md) apply with a `noesisExplain` glob, e.g. `--runGlob '**/noesisExplain/test/{common,node}/**/*.test.js'` for Node and `--runGlob '**/noesisExplain/test/browser/**/*.test.js'` for `./scripts/test.sh`.

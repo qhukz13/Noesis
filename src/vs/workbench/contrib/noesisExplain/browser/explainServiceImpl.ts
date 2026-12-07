@@ -40,6 +40,7 @@ import { compileExplainDraftPlan } from '../common/explainPlanCompiler.js';
 import { buildExplainPrompt } from '../common/explainPrompt.js';
 import { ExplainProviderError, IExplainEndpoint, IExplainModelProvider, IExplainPrompt, IExplainProviderRegistry, IExplainProviderRequestOptions, IExplainProviderResponse } from '../common/explainProvider.js';
 import { IExplainService } from '../common/explainService.js';
+import { readExplainSetting } from '../common/explainSettings.js';
 
 /** Returns the request timeout setting, defaulted and clamped to its documented bounds. */
 export function getExplainRequestTimeoutMs(value: unknown): number {
@@ -372,7 +373,7 @@ export class ExplainService extends Disposable implements IExplainService {
 			}
 			return bridge;
 		}
-		const setting = this._configurationService.getValue<unknown>(ExplainSettings.provider);
+		const setting = readExplainSetting(this._configurationService, ExplainSettings.provider);
 		const id = typeof setting === 'string' ? setting : ExplainSettingDefaults.provider;
 		if (id === 'none') {
 			throw failure(ExplainErrorCode.NoProvider, 'No explanation provider is configured (noesis.explain.provider is "none").');
@@ -390,7 +391,7 @@ export class ExplainService extends Disposable implements IExplainService {
 		if (token.isCancellationRequested) {
 			throw failure(ExplainErrorCode.Cancelled, 'The explanation was cancelled.');
 		}
-		const timeoutMs = getExplainRequestTimeoutMs(this._configurationService.getValue(ExplainSettings.requestTimeoutMs));
+		const timeoutMs = getExplainRequestTimeoutMs(readExplainSetting(this._configurationService, ExplainSettings.requestTimeoutMs));
 		const requestCts = new CancellationTokenSource(token);
 		let timedOut = false;
 		const timer = disposableTimeout(() => {

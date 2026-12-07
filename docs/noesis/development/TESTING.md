@@ -10,7 +10,17 @@ The orchestrator verified exact revision `ad941fc45ec` on 2026-12-05: `gulp comp
 
 Only the deterministic fixture provider has been exercised. **Real-model integration is unverified; no real AI-generated explanation has been produced.** The OpenAI-compatible adapter is untested against a real endpoint. These results were supplied by the orchestrator, not rerun by the documentation worker. This is an integration checkpoint, not a stable release.
 
-Equivalent in-repo regression commands (with the build/toolchain prerequisites below and dependencies installed). The previously cited `scripts/noesis-check.sh` is absent from this repository; these commands use the checked-in build entry points and test runners. They are reproduction instructions, not new verification results.
+**Settings scope (SEC-01, v0.2.1):** at `noesis-v0.2` Explain settings were unregistered, so a workspace's `.vscode/settings.json` could choose the provider and endpoint. SEC-01 adds `src/vs/workbench/contrib/noesisExplain/test/common/explainSettings.test.ts` (every key registered with `ConfigurationScope.APPLICATION` with correct type/enum/default/bounds; workspace and folder values ignored for every key) and Explain e2e scenario f (attacker workspace settings; fixture preview, no consent, no renderer request to `attacker.invalid`). These are new tests; their results are reported by the orchestrator's validation of the SEC-01 commit and its post-integration e2e run, not here.
+
+The unit, typecheck, lint and transpile results were produced by the orchestrator's validation helper, which lives outside this repository (orchestrator tooling) and is run by the orchestrator, not by workers:
+
+```bash
+noesis-check.sh typecheck lint transpile unit unit-browser
+```
+
+The real-app e2e harnesses (`test/noesis/e2e/*.e2e.mjs`) are run by the orchestrator after integration.
+
+To reproduce locally without the helper, the in-repo commands below use the checked-in build entry points and test runners (with the build/toolchain prerequisites below and dependencies installed). They are reproduction instructions only: they are **not** the commands that produced the 239/109 results above, and they are not new verification results.
 
 ```bash
 node node_modules/gulp/bin/gulp.js compile

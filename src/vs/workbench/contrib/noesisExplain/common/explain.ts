@@ -282,9 +282,11 @@ export const ExplainProviderIds = Object.freeze({
 } as const);
 
 /**
- * Setting keys. All must be registered application scoped: a workspace must
- * never be able to choose where its own source is sent. Schema registration is
- * deferred (see the module README).
+ * Setting keys. All are registered application scoped
+ * (explainConfiguration.contribution.ts) and read only through
+ * `readExplainSetting` (explainSettings.ts): a workspace must never be able to
+ * choose where its own source is sent. A new key must be added to the
+ * registration too; a unit test fails otherwise.
  */
 export const ExplainSettings = Object.freeze({
 	/** `none` (default) | `openaiCompatible` | `fixture` | `languageModel`. */

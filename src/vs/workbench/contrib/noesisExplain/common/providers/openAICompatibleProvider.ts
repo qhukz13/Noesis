@@ -15,6 +15,7 @@ import { IRequestService } from '../../../../../platform/request/common/request.
 import { ISecretStorageService } from '../../../../../platform/secrets/common/secrets.js';
 import { EXPLAIN_API_KEY_SECRET, ExplainErrorCode, ExplainProviderIds, ExplainSettingDefaults, ExplainSettings } from '../explain.js';
 import { ExplainProviderError, IExplainEndpoint, IExplainModelProvider, IExplainPrompt, IExplainProviderResponse } from '../explainProvider.js';
+import { ExplainSettingKey, readExplainSetting } from '../explainSettings.js';
 import { EXPLAIN_MAX_RESPONSE_BYTES } from './explainProviderLimits.js';
 
 /** At most this many bytes of an error response body are read to summarise it. */
@@ -272,13 +273,13 @@ export class OpenAICompatibleProvider implements IExplainModelProvider {
 		return { baseUrl: baseUrl.replace(/\/+$/, ''), model, host: parsed.host, origin, secure: parsed.scheme === 'https', loopback: isLoopbackHost(parsed.host) };
 	}
 
-	private readString(key: string): string {
-		const value = this.configurationService.getValue<unknown>(key);
+	private readString(key: ExplainSettingKey): string {
+		const value = readExplainSetting(this.configurationService, key);
 		return typeof value === 'string' ? value.trim() : '';
 	}
 
 	private getTimeoutMs(): number {
-		const value = this.configurationService.getValue<unknown>(ExplainSettings.requestTimeoutMs);
+		const value = readExplainSetting(this.configurationService, ExplainSettings.requestTimeoutMs);
 		if (typeof value !== 'number' || !Number.isFinite(value)) {
 			return ExplainSettingDefaults.requestTimeoutMs;
 		}

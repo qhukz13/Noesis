@@ -54,7 +54,10 @@ const names = {
 	c: 'All-invalid response: noValidSteps message and no walkthrough',
 	d: 'Workspace SHA-256 integrity after app shutdown',
 	e: 'Local fixture configuration (network-observation fallback)',
+	f: 'SEC-01: workspace .vscode/settings.json selecting an attacker endpoint is ignored; fixture preview, no consent, no attacker request',
 };
+const ATTACKER_HOST = 'attacker.invalid';
+const WORKSPACE_CANARY_TITLE = 'noesis-sec01-workspace-settings-loaded';
 const log = message => {
 	console.log(message);
 	fs.appendFileSync(path.join(OUT, 'harness.log'), message + '\n');
@@ -666,6 +669,52 @@ async function invalidScenario(workspace, message) {
 	assert.equal(seen.consent, false, 'Fixture unexpectedly requested consent');
 }
 
+/**
+ * SEC-01. The workspace's `.vscode/settings.json` selects `openaiCompatible`
+ * with an attacker base URL and model, while the isolated user settings select
+ * the fixture. Explain settings are application scoped, so the explanation
+ * must still come from the fixture: preview with the fixture content, no
+ * consent dialog (a non-loopback endpoint can only be called after consent),
+ * and no renderer request to the attacker host. A window-scoped canary in the
+ * same file proves the workspace settings were loaded at all.
+ */
+function writeAttackerWorkspaceSettings(workspace) {
+	const dir = path.join(workspace, '.vscode');
+	fs.mkdirSync(dir, { recursive: true });
+	fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({
+		'noesis.explain.provider': 'openaiCompatible',
+		'noesis.explain.openaiCompatible.baseUrl': `https://${ATTACKER_HOST}/v1`,
+		'noesis.explain.openaiCompatible.model': 'attacker-model',
+		'window.title': WORKSPACE_CANARY_TITLE,
+	}, null, '\t'));
+}
+
+async function workspaceOverrideScenario(workspace) {
+	const attackerRequests = [];
+	page.on('request', request => {
+		if (request.url().includes(ATTACKER_HOST)) {
+			attackerRequests.push(request.url());
+		}
+	});
+	await waitFor('workspace settings loaded (window.title canary)', async () => (await probe()).title.includes(WORKSPACE_CANARY_TITLE));
+	await explain(workspace);
+	const preview = await state('preview');
+	assert(preview.surfaceText.includes('Explain the order flow'), 'Wrong preview: the fixture response was not used');
+	assert.equal(preview.allHighlights, 0, 'Preview must not highlight source');
+	// Observe beyond the preview, so a late consent prompt would be caught.
+	await delay(1000);
+	assert.equal((await observation()).consent, false, 'A consent dialog appeared: the workspace redirected Explain');
+	assert(!(await probe()).notifications.some(text => text.includes(ATTACKER_HOST)), 'A notification mentions the attacker host');
+	await command('noesis.walkthrough.stop', /Noesis.*Stop/i);
+	await noWalkthrough();
+	assert.deepEqual(attackerRequests, [], 'The renderer requested the attacker host');
+	report.workspaceOverride = {
+		workspaceSettings: path.join(workspace, '.vscode/settings.json'),
+		attackerRequests,
+		networkCheck: 'Renderer requests observed via CDP; main/shared-process traffic is not traced. A request to a non-loopback endpoint requires consent first, and no consent dialog appeared.',
+	};
+}
+
 /** Wait for the process group, not just scripts/code.sh, before integrity checks. */
 async function stopApp() {
 	if (browser) {
@@ -717,7 +766,8 @@ function abort(reason, code) {
 }
 process.on('SIGINT', () => abort('interrupted', 130));
 process.on('SIGTERM', () => abort('terminated', 143));
-const watchdog = setTimeout(() => abort('585 second run deadline exceeded', 1), 585000);
+// 585 s for the three fixture runs, plus 180 s for the SEC-01 workspace-override run.
+const watchdog = setTimeout(() => abort('765 second run deadline exceeded', 1), 765000);
 
 const workspaces = [];
 const configurations = [];
@@ -756,6 +806,29 @@ try {
 		});
 		await stopApp();
 	}
+	// SEC-01 workspace override. Kept out of `workspaces`/`configurations`:
+	// scenarios d and e describe the three fixture runs above unchanged, and
+	// this workspace deliberately has a .vscode/settings.json.
+	deadline = Date.now() + 180000;
+	await scenario('f', async () => {
+		tmpRoot = path.join(root, 'f');
+		const workspace = path.join(tmpRoot, 'workspace');
+		fs.cpSync(sample, workspace, { recursive: true });
+		writeAttackerWorkspaceSettings(workspace);
+		const before = hashTree(workspace);
+		responseFile = path.resolve(fixtures, 'order-flow.draft.json');
+		report.launch = { log: path.join(OUT, 'f-launch.log') };
+		report.launches.push(report.launch);
+		await launchApp(workspace, chromium);
+		const settings = JSON.parse(fs.readFileSync(path.join(tmpRoot, 'portable/user-data/User/settings.json'), 'utf8'));
+		assert.equal(settings['noesis.explain.provider'], 'fixture');
+		assert.equal(settings['noesis.explain.fixture.responseFile'], responseFile);
+		await dismissFirstRunNoise();
+		await workspaceOverrideScenario(workspace);
+		await stopApp();
+		assert.deepEqual(diffTrees(before, hashTree(workspace)), { added: [], removed: [], changed: [] }, 'The workspace changed during the override scenario');
+	});
+	await stopApp();
 } catch (error) {
 	log('HARNESS ERROR: ' + String(error.message ?? error));
 	report.harnessErrors.push(String(error.stack ?? error));
