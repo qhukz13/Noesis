@@ -185,39 +185,12 @@ suite('Noesis explain languageModel provider', () => {
 		assert.strictEqual((await rejection(provider.generate(PROMPT, CancellationToken.None))).code, ExplainErrorCode.ResponseTooLarge);
 	});
 
-	test('trailing provider metadata and thinking are dropped, preserving exactly the text', async () => {
-		await provider.prepare({}, CancellationToken.None);
-		acme.respond = async () => streamOf([
-			{ type: 'text', value: 'first' },
-			[
-				{ type: 'text', value: ' second' },
-				{ type: 'text', value: ' third' },
-				{ type: 'data', mimeType: 'stateful_marker', data: VSBuffer.fromString('private marker') },
-				{ type: 'data', mimeType: 'usage', data: VSBuffer.fromString('{"tokens":42}') },
-				{ type: 'thinking', value: 'private reasoning' },
-			],
-		]);
-		assert.deepStrictEqual(await provider.generate(PROMPT, CancellationToken.None), { text: 'first second third' });
-	});
-
-	test('dropped data and thinking do not count toward the text byte limit', async () => {
-		await provider.prepare({}, CancellationToken.None);
-		const text = 'x'.repeat(EXPLAIN_MAX_RESPONSE_BYTES);
-		const parts: IChatResponsePart[] = [
-			{ type: 'text', value: text },
-			{ type: 'data', mimeType: 'usage', data: VSBuffer.fromString(text) },
-			{ type: 'thinking', value: text },
-		];
-		acme.respond = async () => streamOf(parts);
-		assert.deepStrictEqual(await provider.generate(PROMPT, CancellationToken.None), { text });
-		acme.respond = async () => streamOf([...parts, { type: 'text', value: 'x' }]);
-		assert.strictEqual((await rejection(provider.generate(PROMPT, CancellationToken.None))).code, ExplainErrorCode.ResponseTooLarge);
-	});
-
-	test('a tool call or unknown part is malformed output and is never executed', async () => {
+	test('a tool call, data, thinking or unknown part is malformed output and is never executed', async () => {
 		await provider.prepare({}, CancellationToken.None);
 		const parts: IChatResponsePart[] = [
 			{ type: 'tool_use', name: 'runInTerminal', toolCallId: 'call-1', parameters: { command: 'rm -rf /' } },
+			{ type: 'data', mimeType: 'application/json', data: VSBuffer.fromString('{}') },
+			{ type: 'thinking', value: 'hmm' },
 		];
 		for (const part of [...parts, { type: 'mystery' } as unknown as IChatResponsePart]) {
 			acme.respond = async () => streamOf([{ type: 'text', value: 'before' }, part]);
