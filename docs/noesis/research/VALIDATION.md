@@ -1,5 +1,7 @@
 # Noesis — Demand and product validation
 
+> Historical/reference material: preserved from the original commercial framing. ADR-005 supersedes its development/investment gates. Interviews, monetization experiments and market validation are optional and do not block Noesis development. The primary criterion is usefulness as the founder’s daily editor.
+
 Status: Proposed · Updated: 2026-11-29
 
 [Market evidence](MARKET_RESEARCH.md) · [MVP gates](../planning/MVP.md) · [Testing](../development/TESTING.md)

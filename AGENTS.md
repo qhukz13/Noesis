@@ -1,8 +1,8 @@
 # Noesis agent entry point
 
-Noesis is a Code - OSS fork focused on code comprehension. Read [Noesis project rules](docs/noesis/AGENTS.md), [the handoff](docs/noesis/development/HANDOFF.md), and [current task](docs/noesis/development/CURRENT_TASK.md) before choosing work. No source changes or implementation are authorized by the foundation or migration tasks. Commit/push actions require explicit user authorization; the user has now authorized a separate documentation commit and push. Proposed plans do not authorize implementation.
+Noesis is a personal engineering project intended as the founder's daily code editor. Read [Noesis rules](docs/noesis/AGENTS.md), [current task](docs/noesis/development/CURRENT_TASK.md) and [handoff](docs/noesis/development/HANDOFF.md). The current authorization and its scope are defined only in [CURRENT_TASK](docs/noesis/development/CURRENT_TASK.md); do not implement features beyond it or rebrand the product. Market validation is not a prerequisite.
 
-The original upstream instructions follow unchanged. Retain their coding, cancellation, validation and security guidance for future authorized code work. Noesis product scope and current-task limits supplement those instructions.
+The original upstream instructions follow unchanged and apply to the authorized engineering work.
 
 ---
 

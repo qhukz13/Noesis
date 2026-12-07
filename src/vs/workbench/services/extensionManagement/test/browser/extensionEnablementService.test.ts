@@ -79,7 +79,7 @@ function createStorageService(instantiationService: TestInstantiationService, di
 }
 
 export class TestExtensionEnablementService extends ExtensionEnablementService {
-	constructor(instantiationService: TestInstantiationService, chatEntitlementService?: IChatEntitlementService) {
+	constructor(instantiationService: TestInstantiationService, chatEntitlementService?: IChatEntitlementService, product: IProductService = productService) {
 		const disposables = new DisposableStore();
 		const storageService = createStorageService(instantiationService, disposables);
 		const extensionManagementServerService = instantiationService.get(IExtensionManagementServerService) ||
@@ -121,7 +121,7 @@ export class TestExtensionEnablementService extends ExtensionEnablementService {
 			chatEntitlementService ?? new TestChatEntitlementService(),
 			instantiationService,
 			new NullLogService(),
-			productService
+			product
 		);
 		this._register(disposables);
 	}
@@ -1308,7 +1308,16 @@ suite('ExtensionEnablementService Test', () => {
 		const chatEntitlementService = new TestChatEntitlementService();
 		chatEntitlementService.context = new Lazy(() => ({ state: { completed: false }, onDidChange: Event.None })) as unknown as Lazy<ChatEntitlementContext>;
 
-		testObject = disposableStore.add(new TestExtensionEnablementService(instantiationService, chatEntitlementService));
+		testObject = disposableStore.add(new TestExtensionEnablementService(instantiationService, chatEntitlementService, {
+			...productService,
+			extensionsGallery: {
+				serviceUrl: 'https://example.invalid',
+				controlUrl: '',
+				extensionUrlTemplate: '',
+				resourceUrlTemplate: '',
+				nlsBaseUrl: '',
+			}
+		}));
 		await testObject.waitUntilInitialized();
 
 		// Chat extension should be disabled after initial setup
@@ -1323,6 +1332,22 @@ suite('ExtensionEnablementService Test', () => {
 		storageService.store('builtinChatExtensionEnablementMigration', false, StorageScope.PROFILE, StorageTarget.MACHINE);
 
 		// Chat extension should be disabled again after computing enablement state
+		assert.strictEqual(testObject.getEnablementState(chatExtension), EnablementState.DisabledGlobally);
+	});
+
+	test('gallery-free chat stays enabled before setup and respects explicit disablement', async () => {
+		const chatExtension = aLocalExtension(productService.defaultChatAgent!.chatExtensionId, undefined, ExtensionType.System);
+		installed.push(chatExtension);
+		const storageService = instantiationService.get(IStorageService);
+		storageService.store('builtinChatExtensionEnablementMigration', false, StorageScope.PROFILE, StorageTarget.MACHINE);
+		const chatEntitlementService = new TestChatEntitlementService();
+		// The migration must not consult setup state in a gallery-free product.
+		chatEntitlementService.context = new Lazy<ChatEntitlementContext>(() => { throw new Error('Unexpected chat setup migration'); });
+		testObject = disposableStore.add(new TestExtensionEnablementService(instantiationService, chatEntitlementService, { ...productService, extensionsGallery: undefined }));
+		await testObject.waitUntilInitialized();
+		assert.strictEqual(testObject.getEnablementState(chatExtension), EnablementState.EnabledGlobally);
+
+		await testObject.setEnablement([chatExtension], EnablementState.DisabledGlobally);
 		assert.strictEqual(testObject.getEnablementState(chatExtension), EnablementState.DisabledGlobally);
 	});
 

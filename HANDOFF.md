@@ -1,5 +1,3 @@
 # Noesis handoff
 
-The canonical, self-contained [Noesis project handoff](docs/noesis/development/HANDOFF.md) contains the research verdict, competitors, MVP, architecture, risks, decisions, navigation, next phase and exact implementation task. Maintain that file as the single source of handoff state.
-
-Start there, then follow [AGENTS.md](AGENTS.md). Documentation migration is complete; implementation is not authorized by the migration task.
+Read the canonical [project handoff](docs/noesis/development/HANDOFF.md) for the personal-project direction, actual Phase 1 results, limitations and exact next task. [AGENTS.md](AGENTS.md) preserves the upstream coding instructions.

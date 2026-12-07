@@ -1,5 +1,7 @@
 # Noesis — Market research and recommendation
 
+> Historical/reference material: preserved from the original commercial framing. ADR-005 supersedes its development/investment gates. Interviews, monetization experiments and market validation are optional and do not block Noesis development. The primary criterion is usefulness as the founder’s daily editor.
+
 Status: Draft research synthesis · Research cutoff/access date: 2026-11-29
 
 [Documentation index](../README.md) · [Source register](SOURCES.md) · [Competitors](COMPETITORS.md)

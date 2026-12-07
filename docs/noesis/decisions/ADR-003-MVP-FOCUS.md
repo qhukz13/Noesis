@@ -1,7 +1,7 @@
 # Noesis — ADR-003: Bounded feature comprehension before broader modes
 
-Status: Proposed · Date: 2026-11-29
-Decision owner: founder; approval absent
+Status: Deprecated — superseded by ADR-005 · Date: 2026-11-29
+Historical proposal retained for context; no current development prerequisites. See [ADR-005](ADR-005-PERSONAL-PROJECT.md).
 
 ## Context
 

@@ -1,14 +1,18 @@
 # Noesis documentation index and ownership
 
-Status: Active navigation · Updated: 2026-11-29
+Status: Active navigation · Updated: 2026-12-04
 
 [Project overview](../../NOESIS.md) · [Agent rules](../../AGENTS.md) · [Claude entry](../../CLAUDE.md)
 
-Read overview → STATUS → CURRENT_TASK → HANDOFF → MVP → relevant spec. Documents describe a proposed product, not an implemented application. Facts are dated and sourced; recommendations are Proposed. ADR-001 records the founder-accepted fork direction; ADR-004 records the founder-selected Noesis identity and documentation migration. Other architecture/MVP recommendations remain Proposed.
+Read overview → STATUS → CURRENT_TASK → HANDOFF → MVP → relevant spec. Documents describe a proposed product, not an implemented application. Facts are dated and sourced; recommendations are Proposed. ADR-001 records the founder-accepted fork direction; ADR-004 records the founder-selected Noesis identity and documentation migration. ADR-005 supersedes the former commercial MVP framing while retaining the modular architecture proposal.
+
+## Current direction
+
+[ADR-005](decisions/ADR-005-PERSONAL-PROJECT.md) establishes Noesis as a personal daily editor and authorizes Phase 1. Market research and original commercial experiments are preserved references, not development gates. Read [BUILD](development/BUILD.md) for actual setup/build/launch evidence. Keep documentation proportional: update affected specs and concise state; no ritual approvals or ADR for routine choices.
 
 ## Single sources of truth
 
-Requirement meaning belongs to PRODUCT_SPEC; numerical release/experiment gates belong to MVP and VALIDATION respectively; task state belongs to BACKLOG/CURRENT_TASK; durable decisions belong to ADRs; uncertainties belong to OPEN_QUESTIONS. Cross-links and short contextual summaries are allowed; do not maintain competing definitions. Source register IDs S01–S42 resolve to the research register.
+Requirement meaning belongs to PRODUCT_SPEC; practical engineering acceptance belongs to MVP; historical experiment protocols remain reference material in VALIDATION; task state belongs to BACKLOG/CURRENT_TASK; durable decisions belong to ADRs; uncertainties belong to OPEN_QUESTIONS. Cross-links and short contextual summaries are allowed; do not maintain competing definitions. Source register IDs S01–S42 resolve to the research register.
 
 Terminology: plan = explanation structure; step = focused claim/evidence; session = user progress and presentation state; anchor = snapshot-bound source location; branch = follow-up explanation, not Git branch. The engine owns detailed semantics.
 
@@ -63,8 +67,10 @@ Terminology: plan = explanation structure; step = focused claim/evidence; sessio
 |---|---|
 | [STATUS](development/STATUS.md) | Current implemented state and milestones |
 | [CURRENT_TASK](development/CURRENT_TASK.md) | Current authorization and exact next implementation task |
+| [V01_PLAN](development/V01_PLAN.md) | v0.1 walkthrough prototype contract summary and task graph |
 | [HANDOFF](development/HANDOFF.md) | Latest validation, unresolved issues and continuation |
-| [TESTING](development/TESTING.md) | Verification strategy and release requirements |
+| [TESTING](development/TESTING.md) | Practical engineering verification |
+| [BUILD](development/BUILD.md) | Actual environment, commands, failures and build/launch evidence |
 | [MIGRATION](development/MIGRATION.md) | Migration mapping, preservation and consistency audit |
 
 ## Decisions and notes

@@ -4,7 +4,7 @@ Status: Proposed · Updated: 2026-11-29
 
 [Roadmap](../ROADMAP.md) · [Backlog](../BACKLOG.md)
 
-Each phase owns its scope and exit evidence. Tasks are not authorization. Phase 0 documentation is delivered and migrated into Noesis. The founder-created checkout exists; no build or product implementation phase has started.
+Each phase owns its scope and exit evidence. Tasks are not authorization. Phase 0 is complete. Phase 1 build/launch and editor smoke verification are complete; see [build record](../../development/BUILD.md). Phase IDs are stable, but diagrams (7) can proceed after playback (2), alongside core refinement; market research does not constrain the sequence.
 
 - [Phase 0: Foundation and decision](00-FOUNDATION.md)
 - [Phase 1: Fork and development environment](01-FORK-BASELINE.md)

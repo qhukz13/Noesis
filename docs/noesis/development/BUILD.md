@@ -1,0 +1,136 @@
+# Noesis — build record
+
+Historical Phase 1 status: **Complete — build, UI edit/save and clean shutdown verified** · Recorded: 2026-11-29 · Task: P1-001
+
+## Checkout and environment
+
+Repository: `/home/qhukz/Projects/Noesis`; origin: `https://github.com/qhukz13/Noesis`. Baseline `c8678e0d2a3aaff080b1f64a3637d067badece7e` adds documentation over upstream `f37e18ef4e3ac13a1500ee8c7ef7c580aa032496`. No upstream source, license or product branding changed.
+
+| Item | Observed requirement / result |
+|---|---|
+| Host | Void Linux x86_64, kernel 6.18.60_1; X11 `DISPLAY=:0` |
+| Resources | 7.7 GiB RAM, 8 GiB swap; initially about 2.4 GiB RAM available and 751 GiB disk free. Native compilation increased memory/swap use. |
+| Node | `.nvmrc` pins 24.22.3; system 26.8.2 fails the required major. Installed isolated official Node 24.22.3. |
+| Package manager | `package.json` pins pnpm 12.16.0; invoked through the pinned Node's Corepack. |
+| Native target | Electron 43.8.13; node-gyp 12.3.0 observed. |
+| Compiler tools | gcc/g++ 14.2.1, make, Python 3.14.8 and pkg-config available. |
+| Missing native dependencies | `pkg-config` could not resolve libsecret-1, xkbfile or krb5. Void development packages: libsecret-devel, libxkbfile-devel, mit-krb5-devel. |
+
+## Initial attempt and resolved problems
+
+Downloaded `https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-x64.tar.xz` and official `SHASUMS256.txt` into `/home/qhukz/.local/share/noesis-toolchain/`. Verified archive SHA256 `4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb` against the manifest and extracted there with Python tarfile's data filter. This did not replace system Node.
+
+Actual dependency commands, run in the checkout:
+
+```bash
+export PATH=/home/qhukz/.local/share/noesis-toolchain/node-v24.22.3-linux-x64/bin:$PATH
+node --version
+corepack pnpm --version
+set -o pipefail
+corepack pnpm install --frozen-lockfile 2>&1 | tee /home/qhukz/.local/state/noesis-build/install.log
+```
+
+Version checks returned v24.22.3 and 12.16.0. Preinstall and the 2355-entry supply-chain check passed. pnpm processed 57 workspace projects and added 2168 packages. Electron and Node headers downloaded successfully; several native modules compiled, including spdlog and Parcel watcher. No feed-authentication failure was observed before stopping. This is **not a successful dependency installation**: kerberos 2.1.1 compilation failed with `fatal error: gssapi/gssapi.h: No such file or directory` and node-gyp/make exit 2. The remaining install process was interrupted after the prerequisite failure was confirmed; shell exit 130. Full local log is at the path above, outside the repository. Partial dependencies/cache remain for retry.
+
+An initial system-pnpm bootstrap added package-manager metadata to pnpm-lock.yaml. That task-generated change was restored to HEAD; the checked-in lockfile is unchanged.
+
+`sudo -n true` required a password. The founder attempted:
+
+```bash
+sudo xbps-install -S libsecret-devel libxkbfile-devel mit-krb5-devel
+```
+
+XBPS aborted before installation: repository dbus-libs 1.16.4_1 conflicts with installed dbus/dbus-x11 1.16.2_2, and libzstd 1.6.0_1 conflicts with installed zstd 1.5.7_1. This requires host package maintenance with founder privileges. No forced package installation or source workaround was used.
+
+## Host recovery (completed by founder before retry)
+
+The [Void Handbook](https://docs.voidlinux.org/xbps/index.html) documents `sudo xbps-install -Su` for system updates, repeated if XBPS itself is updated first. The founder should review and perform that system transaction, then retry the development-package command above. Do not force dependency breaks. System maintenance may affect applications outside Noesis and cannot be completed through passwordless sudo here.
+
+The initial recovery plan was the following; the successful run used sequential build lanes as recorded below:
+
+```bash
+cd /home/qhukz/Projects/Noesis
+export PATH=/home/qhukz/.local/share/noesis-toolchain/node-v24.22.3-linux-x64/bin:$PATH
+pkg-config --modversion libsecret-1 xkbfile krb5
+set -o pipefail
+corepack pnpm install --frozen-lockfile 2>&1 | tee /home/qhukz/.local/state/noesis-build/install-retry.log
+# Only after successful dependency installation:
+corepack pnpm run build-fast 2>&1 | tee /home/qhukz/.local/state/noesis-build/build.log
+# Only after successful build:
+./scripts/code.sh --user-data-dir /home/qhukz/.local/state/noesis-build/profile --extensions-dir /home/qhukz/.local/state/noesis-build/extensions
+```
+
+Check current upstream instructions before retrying. Full build-fast includes client/extensions/Copilot; watch resource use on this host and sequence supported build lanes if concurrent work exhausts memory. Do not disable Electron sandboxing as a routine workaround. Verify the actual window, open/save a disposable text fixture, shutdown and logs using the isolated profile. Record failures separately from successes. A successful transpile is not a typecheck or a launch verification.
+
+## Successful retry and actual build commands
+
+The founder installed the missing packages. pkg-config reports libsecret-1 0.21.7, xkbfile 1.2.0 and krb5 1.21.3. With the pinned Node PATH, `corepack pnpm install --frozen-lockfile` completed with exit 0 in 10m 34.9s. Kerberos, native-keymap, node-pty and SQLite compiled successfully, including the remote Node-runtime dependencies. The full retry output is `/home/qhukz/.local/state/noesis-build/install-retry.log`. Compiler warnings did not fail installation.
+
+To reduce concurrent memory pressure, executed the same three build lanes sequentially instead of the all-lanes build-fast invocation:
+
+```bash
+export PATH=/home/qhukz/.local/share/noesis-toolchain/node-v24.22.3-linux-x64/bin:$PATH
+corepack pnpm run build-fast --client-only > /home/qhukz/.local/state/noesis-build/build-client.log 2>&1
+corepack pnpm run gulp transpile-extensions compile-extension-media > /home/qhukz/.local/state/noesis-build/build-extensions.log 2>&1
+corepack pnpm -C extensions/copilot run compile > /home/qhukz/.local/state/noesis-build/build-copilot.log 2>&1
+```
+
+All three exited 0. Client transpilation processed 12178 source files and copied 2437 resources; its lane finished in about 29s. Extension compilation reported zero errors; media and Copilot bundles completed. These fast JavaScript lanes transpile, rather than performing a full client/extension typecheck. No source changes justified broad unit/integration suites; those were not run. The build-fast cache records the client lane only because extension/Copilot commands were run separately.
+
+## Actual launch and UI smoke verification
+
+Created `/home/qhukz/.local/state/noesis-build/smoke/baseline.txt` with one disposable line, then ran:
+
+```bash
+export PATH=/home/qhukz/.local/share/noesis-toolchain/node-v24.22.3-linux-x64/bin:$PATH
+./scripts/code.sh --user-data-dir /home/qhukz/.local/state/noesis-build/profile --extensions-dir /home/qhukz/.local/state/noesis-build/extensions --remote-debugging-port=9223 --new-window /home/qhukz/.local/state/noesis-build/smoke/baseline.txt > /home/qhukz/.local/state/noesis-build/launch.log 2>&1
+```
+
+Upstream prelaunch downloaded Electron and built-in debug extensions. X11 showed a real 1200×800 `Code - OSS Dev` window; the rendered title became `baseline.txt - Code - OSS Dev`. Used the installed Playwright Chromium CDP client at `http://127.0.0.1:9223`, continued without signing in, completed the first-run screen, focused the editor, pressed Ctrl+End, inserted `Saved through Code - OSS UI` and a newline, then pressed Ctrl+S. Reading the fixture from disk confirmed both original and inserted lines. Screenshot `/home/qhukz/.local/state/noesis-build/editor-smoke.png` was visually inspected. Restricted Mode remained enabled; no repository was trusted or edited.
+
+Ctrl+Shift+W closed the editor window. The launch process exited 0 and the extension host logged exit 0. The temporary debugging endpoint is no longer running. For ordinary launch, omit `--remote-debugging-port=9223`; it was used only for this smoke check. The application was intentionally closed after verification.
+
+## Limitations and observed warnings
+
+- Fontconfig reported cache-version mismatch; Mesa/VAAPI reported incomplete Haswell Vulkan/video support and GPU sandbox initialization warnings. The editor rendered and saved normally; no sandbox-disabling flags were used.
+- Remote tunneling is unavailable because upstream Code - OSS product.json lacks tunnel configuration. Agent-host MCP receipt discovery reported `policy-context-unavailable`; no Copilot account or model was configured. These did not block basic editing and are not claims that those integrations work.
+- The isolated user-data/extensions directories do not isolate every upstream side effect: the host created shared storage at `/home/qhukz/.vscode-oss-shared/sharedStorage/state.vscdb`. No existing settings were intentionally changed. No exhaustive network/privacy audit, extension compatibility inventory or other-platform test was performed; optional services must be evaluated before relying on them.
+- Upstream prelaunch/package-manager bootstrapping again added only @pnpm/exe metadata to pnpm-lock.yaml. Restored this task-generated diff to HEAD after shutdown. Source, product configuration and lockfile remain unchanged. A future run may repeat this local metadata change.
+- A read-only Antigravity review was attempted but unavailable due service quota; local build and UI checks above provide the verification evidence.
+
+## Final result and next task
+
+**P1-001 / Phase 1 complete; ENG-001 satisfied on this machine.** Pinned dependencies, client/extensions/Copilot build, real X11 launch, disposable-file edit/save and clean shutdown all succeeded. Logs/screenshots/fixture remain outside the repository for inspection. No Noesis feature implementation, product rebranding, upstream source/license changes, commit or push was performed.
+
+The Phase 1 stopping point above is historical. Current authorization is in [CURRENT_TASK](CURRENT_TASK.md); v0.1 results and the next milestone are in [HANDOFF](HANDOFF.md).
+
+COP-01: before a dev launch, build the in-tree provider with `corepack pnpm -C extensions/copilot run compile` (included in full build-fast); client-only transpilation does not produce `extensions/copilot/dist/extension.js`. See [Copilot loading and sign-in](../research/COPILOT.md).
+
+## v0.2 checkpoint
+
+`noesis-v0.2` at `ad941fc45ec` is an integration checkpoint, not a stable release. The orchestrator verified exact revision `ad941fc45ec` on 2026-12-05: `gulp compile` 0 errors; typecheck, oxlint and transpile passed; 239 Node and 109 Electron unit tests passed; Explain real-app e2e 5/5 and walkthrough real-app e2e 10/10 passed. Explain covered selection → question/depth → preview → three highlighted steps across two files, malformed/all-invalid response errors, a byte-identical workspace and no consent prompt for the local fixture.
+
+Only the deterministic fixture provider has been exercised. **Real-model integration is unverified; no real AI-generated explanation has been produced.** The OpenAI-compatible adapter is untested against a real endpoint. See [TESTING](TESTING.md#v02-verified-results) for regression commands, including Explain e2e. The records below remain historical.
+
+## Walkthrough prototype
+
+Recorded: 2026-12-04 · **v0.1 complete on `066441e` (orch/integration)**
+
+Verified on integrated revision `066441e` (2026-12-05): NW-01 + NW-04c fixtures + NW-02b engine head `995f09e` + NW-03 UI head `6058ee3` + NW-05/05b/05c harness. Full client typecheck (`tsc -p src/tsconfig.json --noEmit --skipLibCheck`), oxlint on the contribution and fast transpile pass. Node unit tests: 100 passing; renderer tests: 31 passing, 0 failing; fixture oracle: 22 passing; real-app e2e: 10/10 scenarios pass. [TESTING](TESTING.md) records coverage and limitations.
+
+Full compile: `gulp compile` finished with 0 errors (2.17 min). The Copilot extension compile (`pnpm -C extensions/copilot run compile`) passed. `pnpm run compile` itself is not usable here because a nested pnpm v11.8.0 is on PATH; the gulp entry point was run directly under Node 24.22.3.
+
+```bash
+export PATH=$HOME/.local/share/noesis-toolchain/node-v24.22.3-linux-x64/bin:$PATH
+# in a checkout of orch/integration with dependencies installed (e.g. ~/Projects/noesis-worktrees/_build)
+node build/next/index.ts transpile
+WS=$(bash test/noesis/demo-workspace.sh)
+VSCODE_SKIP_PRELAUNCH=1 ./scripts/code.sh "$WS" --user-data-dir /tmp/noesis-demo/profile --extensions-dir /tmp/noesis-demo/extensions
+# tests
+node --test test/noesis/fixtures.test.mjs
+node node_modules/mocha/bin/mocha.js test/unit/node/index.ts --delay --ui=tdd --exit --runGlob '**/noesisWalkthrough/test/{common,node}/**/*.test.js'
+VSCODE_SKIP_PRELAUNCH=1 ./scripts/test.sh --runGlob '**/noesisWalkthrough/test/browser/**/*.test.js'
+node test/noesis/e2e/walkthrough.e2e.mjs --out /tmp/noesis-e2e
+```
+
+See the [handoff demo](HANDOFF.md#demo). Verification is limited to Void Linux X11; no screen-reader test yet.

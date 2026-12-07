@@ -1,0 +1,43 @@
+{
+	"title": "Explain the order flow",
+	"summary": "Validate an order, calculate its price, and return a paid record.",
+	"coverageGaps": [],
+	"steps": [
+		{
+			"title": "Validate the order",
+			"file": "F1",
+			"startLine": 7,
+			"endLine": 9,
+			"claims": [{
+				"text": "An order without an id or any items throws an error.",
+				"basis": "code",
+				"evidence": [{ "file": "F1", "startLine": 7, "endLine": 9 }],
+				"quote": "\tif (!order.id || order.items.length === 0) {\n\t\tthrow new Error('An order needs an id and at least one item');\n\t}"
+			}]
+		},
+		{
+			"title": "Sum item prices",
+			"file": "F2",
+			"startLine": 11,
+			"endLine": 12,
+			"claims": [{
+				"text": "The reducer adds quantity times unit cents, starting from zero.",
+				"basis": "code",
+				"evidence": [{ "file": "F2", "startLine": 11, "endLine": 12 }],
+				"quote": "\t\treturn total + item.quantity * item.unitCents;\n\t}, 0);"
+			}]
+		},
+		{
+			"title": "Return the paid record",
+			"file": "F1",
+			"startLine": 10,
+			"endLine": 12,
+			"claims": [{
+				"text": "The returned record includes the calculated total and paid status.",
+				"basis": "code",
+				"evidence": [{ "file": "F1", "startLine": 10, "endLine": 12 }],
+				"quote": "\treturn { id: order.id, totalCents, message, status: 'paid' };"
+			}]
+		}
+	]
+}
