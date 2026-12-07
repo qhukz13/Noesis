@@ -30,6 +30,7 @@ import {
 	parseSmapsRollup,
 	parseStatusVmRss,
 	selectProcessTreePids,
+	shouldKillRecordedPid,
 	summarizeNumbers,
 	summarizeProcessMemorySnapshot,
 	updatePeakMemoryTracker,
@@ -948,5 +949,84 @@ describe('verifySentinelInsertionAtLineStart', () => {
 		assert.equal(verifySentinelInsertionAtLineStart(before, 'x' + before, '§'), false);
 		assert.equal(verifySentinelInsertionAtLineStart(before, '//\u00a0Different\u00a0line', '§'), false);
 		assert.equal(verifySentinelInsertionAtLineStart(before, '§//\u00a0Different\u00a0line', '§'), false);
+	});
+
+	test('excludes interactive timings from aggregates when sentinel succeeded but probe restoration failed', () => {
+		const mkSettle = pssMiB => summarizeProcessMemorySnapshot([
+			{ pid: 10, comm: 'code-oss', class: 'main', pssKb: pssMiB * 1024, rssKb: pssMiB * 1024, fallbackRssKb: null, pssFallbackUsed: false },
+		]);
+		const runs = [
+			{
+				runIndex: 1,
+				loadAvgBefore: [0.3, 0.2, 0.2],
+				highLoadWarning: false,
+				otherHeavyProcesses: [],
+				error: null,
+				startup: {
+					wall: { cdpReadyMs: 400, firstWindowMs: 700, workbenchReadyMs: 3000, editorTextVisibleMs: 3200, editorInteractiveMs: 3400 },
+					editorInteractiveError: null,
+					timers: { ellapsed: 2800 },
+				},
+				memoryAtSettle: mkSettle(200),
+				peakMemory: { pssComplete: true, pssFallbackUsed: false, peakPssKb: 220 * 1024, peakPssMiB: 220 },
+				idleCpu: { totalCpuSeconds: 0.3, totalAvgPctOfOneCore: 1.0, byClass: {} },
+			},
+			{
+				runIndex: 2,
+				loadAvgBefore: [0.3, 0.2, 0.2],
+				highLoadWarning: false,
+				otherHeavyProcesses: [],
+				error: null,
+				// Sentinel insertion happened, then restoration failed: timings cleared to null and
+				// editorInteractiveError recorded (plus guard excludes even if stale values existed).
+				startup: {
+					wall: { cdpReadyMs: 410, firstWindowMs: 720, workbenchReadyMs: 3100, editorTextVisibleMs: null, editorInteractiveMs: null },
+					editorInteractiveError: "Line 1 did not revert to 'noesis-perf-probe' after undo",
+					timers: { ellapsed: 2900 },
+				},
+				memoryAtSettle: mkSettle(210),
+				peakMemory: { pssComplete: true, pssFallbackUsed: false, peakPssKb: 230 * 1024, peakPssMiB: 230 },
+				idleCpu: { totalCpuSeconds: 0.4, totalAvgPctOfOneCore: 1.3, byClass: {} },
+			},
+		];
+
+		const summary = aggregateRuns(runs);
+		assert.equal(summary.completedRuns, 2);
+		assert.equal(summary.startupWall.editorTextVisibleMs.count, 1);
+		assert.equal(summary.startupWall.editorTextVisibleMs.median, 3200);
+		assert.equal(summary.startupWall.editorInteractiveMs.count, 1);
+		assert.equal(summary.startupWall.editorInteractiveMs.median, 3400);
+		// Memory and idle CPU from Run 2 are still preserved.
+		assert.equal(summary.memoryAtSettle.totalPssMiB.count, 2);
+		assert.equal(summary.idleCpu.totalCpuSeconds.count, 2);
+
+		// Defensive check: even if stale interactive numbers were present alongside editorInteractiveError,
+		// aggregateRuns still excludes them.
+		const withStale = [
+			runs[0],
+			{
+				...runs[1],
+				startup: {
+					...runs[1].startup,
+					wall: { ...runs[1].startup.wall, editorTextVisibleMs: 9999, editorInteractiveMs: 9999 },
+				},
+			},
+		];
+		const staleSummary = aggregateRuns(withStale);
+		assert.equal(staleSummary.startupWall.editorTextVisibleMs.count, 1);
+		assert.equal(staleSummary.startupWall.editorInteractiveMs.count, 1);
+	});
+});
+
+describe('PID-reuse guard (shouldKillRecordedPid)', () => {
+	test('kills only when /proc/<pid>/stat starttime matches, skipping changed or missing stat', () => {
+		const origStat = '4210 (code-oss) S 4200 4200 4200 0 -1 4194304 5120 0 12 0 1450 325 10 4 20 0 18 0 1681572 95816320 12345 18446744073709551615';
+		const reusedStat = '4210 (unrelated) S 1 4210 4210 0 -1 4194304 100 0 0 0 10 2 0 0 20 0 1 0 1999999 5000000 500 18446744073709551615';
+
+		assert.equal(shouldKillRecordedPid(1681572, origStat), true);
+		assert.equal(shouldKillRecordedPid(1681572, reusedStat), false);
+		assert.equal(shouldKillRecordedPid(1681572, null), false);
+		assert.equal(shouldKillRecordedPid(1681572, ''), false);
+		assert.equal(shouldKillRecordedPid(null, origStat), false);
 	});
 });

@@ -59,6 +59,7 @@ import {
 	parseStatusVmRss,
 	roundTo,
 	selectProcessTreePids,
+	shouldKillRecordedPid,
 	summarizeProcessMemorySnapshot,
 	updatePeakMemoryTracker,
 	verifyCdpEndpointOwnership,
@@ -198,18 +199,6 @@ function killGroup(pgid, signal) {
 	}
 	try {
 		process.kill(-pgid, signal);
-		return true;
-	} catch {
-		return false;
-	}
-}
-
-function pidAlive(pid) {
-	if (!pid) {
-		return false;
-	}
-	try {
-		process.kill(pid, 0);
 		return true;
 	} catch {
 		return false;
@@ -899,7 +888,7 @@ async function restoreProbeLine(page, targetBasename) {
  * 3. Every attempt restores line 1 back to `noesis-perf-probe` in `finally` (bounded undos,
  *    never saving) so retries and settle/idle always start clean.
  */
-async function measureEditorInteractive(page, absTargetFile, spawnStartMs, progress) {
+async function measureEditorInteractive(page, absTargetFile, spawnStartMs) {
 	const targetBasename = path.basename(absTargetFile);
 
 	// 1. Wait for the CLI-opened scratch file to render visible text in .monaco-editor .view-lines.
@@ -918,9 +907,6 @@ async function measureEditorInteractive(page, absTargetFile, spawnStartMs, progr
 		state = await openTargetViaQuickOpenFallback(page, absTargetFile, targetBasename, Date.now() + 15_000);
 	}
 	const editorTextVisibleMs = Math.round(performance.now() - spawnStartMs);
-	if (progress) {
-		progress.editorTextVisibleMs = editorTextVisibleMs;
-	}
 
 	// 2. Focus Monaco's edit context (.native-edit-context or textarea.inputarea) inside the DOM,
 	//    place the cursor at line 1 col 1 (Ctrl+Home), type sentinel '§', and require that the
@@ -974,9 +960,6 @@ async function measureEditorInteractive(page, absTargetFile, spawnStartMs, progr
 				) {
 					accepted = true;
 					editorInteractiveMs = Math.round(performance.now() - spawnStartMs);
-					if (progress) {
-						progress.editorInteractiveMs = editorInteractiveMs;
-					}
 					break;
 				}
 				await delay(25);
@@ -1009,7 +992,20 @@ async function measureEditorInteractive(page, absTargetFile, spawnStartMs, progr
 	return { editorTextVisibleMs, editorInteractiveMs };
 }
 
-async function stopApp(app, browser, seenPids, log) {
+function killStrayPidsVerified(seenPidsMap) {
+	for (const [pid, recordedStartTime] of seenPidsMap.entries()) {
+		if (pid === process.pid) {
+			continue;
+		}
+		const currentStat = safeReadFileText(`/proc/${pid}/stat`);
+		if (!shouldKillRecordedPid(recordedStartTime, currentStat)) {
+			continue;
+		}
+		try { process.kill(pid, 'SIGKILL'); } catch { /* exited */ }
+	}
+}
+
+async function stopApp(app, browser, seenPidsMap, log) {
 	if (browser) {
 		await browser.close().catch(err => log('CDP disconnect: ' + err.message));
 	}
@@ -1026,12 +1022,8 @@ async function stopApp(app, browser, seenPids, log) {
 	for (let i = 0; i < 25 && processGroupAlive(app.pgid); i++) {
 		await delay(200);
 	}
-	// Clean up any stray descendants that might have called setsid().
-	for (const pid of seenPids) {
-		if (pid !== process.pid && pidAlive(pid)) {
-			try { process.kill(pid, 'SIGKILL'); } catch { /* exited */ }
-		}
-	}
+	// Clean up any stray descendants that called setsid(), verifying /proc/<pid>/stat starttime first.
+	killStrayPidsVerified(seenPidsMap);
 	if (processGroupAlive(app.pgid)) {
 		throw new Error(`App process group ${app.pgid} survived SIGKILL`);
 	}
@@ -1132,18 +1124,15 @@ async function main() {
 
 	let activeApp = null;
 	let activeBrowser = null;
-	const activeSeenPids = new Set();
+	// Map of observed descendant pid -> /proc/<pid>/stat starttime (field 22) to avoid killing reused PIDs.
+	const activeSeenPids = new Map();
 
 	const abort = (reason, code) => {
 		console.error('ABORT: ' + reason);
 		if (activeApp?.pgid) {
 			killGroup(activeApp.pgid, 'SIGKILL');
 		}
-		for (const pid of activeSeenPids) {
-			if (pid !== process.pid && pidAlive(pid)) {
-				try { process.kill(pid, 'SIGKILL'); } catch { /* ignore */ }
-			}
-		}
+		killStrayPidsVerified(activeSeenPids);
 		if (!opts['keep-temp']) {
 			fs.rmSync(tempRoot, { recursive: true, force: true });
 		}
@@ -1274,7 +1263,9 @@ async function main() {
 				}
 				const snap = sampleProcessTree(activeApp.pid, activeApp.pgid);
 				for (const p of snap.processes) {
-					activeSeenPids.add(p.pid);
+					if (!activeSeenPids.has(p.pid) && typeof p.starttime === 'number' && Number.isFinite(p.starttime)) {
+						activeSeenPids.set(p.pid, p.starttime);
+					}
 				}
 				if (snap.processCount === 0 && (currentPhase === 'settle' || currentPhase === 'idle')) {
 					samplerFailureReason ??= `App process tree disappeared during ${currentPhase} sampling`;
@@ -1348,7 +1339,10 @@ async function main() {
 
 				activeApp = { child, pid: child.pid, pgid: child.pid, exitInfo: null };
 				if (child.pid) {
-					activeSeenPids.add(child.pid);
+					const rootStat = parseProcStat(safeReadFileText(`/proc/${child.pid}/stat`));
+					if (rootStat) {
+						activeSeenPids.set(child.pid, rootStat.starttime);
+					}
 				}
 				child.on('exit', (code, signal) => {
 					if (activeApp) {
@@ -1467,20 +1461,25 @@ async function main() {
 
 				// Measure "editor interactive" against the isolated scratch buffer outside the
 				// workspace (never typing into workspace files, so workspace/language autosave
-				// overrides cannot modify --workspace-readonly). A failure of this metric does
-				// not discard startup marks, settled PSS, peak PSS, or idle CPU.
+				// overrides cannot modify --workspace-readonly). Both editorTextVisibleMs and
+				// editorInteractiveMs are recorded ONLY after probe restoration succeeds; on
+				// failure, both stay null with editorInteractiveError set while memory/CPU still run.
 				currentPhase = 'interactive';
-				const interactiveProgress = { editorTextVisibleMs: null, editorInteractiveMs: null };
+				let editorTextVisibleMs = null;
+				let editorInteractiveMs = null;
 				let editorInteractiveError = null;
 				try {
-					await measureEditorInteractive(page, scratchFile, spawnStartMs, interactiveProgress);
+					const interactive = await measureEditorInteractive(page, scratchFile, spawnStartMs);
+					editorTextVisibleMs = interactive.editorTextVisibleMs;
+					editorInteractiveMs = interactive.editorInteractiveMs;
 				} catch (err) {
+					editorTextVisibleMs = null;
+					editorInteractiveMs = null;
 					editorInteractiveError = String(err?.message ?? err);
 					const w = `Run ${runIndex}: editor-interactive check failed (continuing to memory/CPU): ${editorInteractiveError}`;
 					globalWarnings.push(w);
 					warn(w);
 				}
-				const { editorTextVisibleMs, editorInteractiveMs } = interactiveProgress;
 
 				// Capture initial marks & live Electron version.
 				let perfSnap = await readRendererPerfSnapshot(page);

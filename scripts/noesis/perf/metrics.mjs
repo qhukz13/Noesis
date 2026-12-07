@@ -902,8 +902,8 @@ export function aggregateRuns(runs) {
 		cdpReadyMs: pick(r => r.startup?.wall?.cdpReadyMs),
 		firstWindowMs: pick(r => r.startup?.wall?.firstWindowMs),
 		workbenchReadyMs: pick(r => r.startup?.wall?.workbenchReadyMs),
-		editorTextVisibleMs: pick(r => r.startup?.wall?.editorTextVisibleMs),
-		editorInteractiveMs: pick(r => r.startup?.wall?.editorInteractiveMs),
+		editorTextVisibleMs: pick(r => (r.startup?.editorInteractiveError ? null : r.startup?.wall?.editorTextVisibleMs)),
+		editorInteractiveMs: pick(r => (r.startup?.editorInteractiveError ? null : r.startup?.wall?.editorInteractiveMs)),
 	};
 
 	const timerKeys = [
@@ -1229,4 +1229,20 @@ export function verifySentinelInsertionAtLineStart(beforeFirstLine, afterFirstLi
 		return false;
 	}
 	return afterFirstLine === sentinel + beforeFirstLine;
+}
+
+/**
+ * Pure PID-reuse guard before sending an individual SIGKILL to a previously
+ * sampled descendant PID: returns true ONLY when `currentStatLine` parses to
+ * the exact same /proc/<pid>/stat starttime (field 22) as `recordedStartTime`.
+ */
+export function shouldKillRecordedPid(recordedStartTime, currentStatLine) {
+	if (typeof recordedStartTime !== 'number' || !Number.isFinite(recordedStartTime)) {
+		return false;
+	}
+	if (typeof currentStatLine !== 'string' || !currentStatLine.trim()) {
+		return false;
+	}
+	const parsed = parseProcStat(currentStatLine);
+	return Boolean(parsed && parsed.starttime === recordedStartTime);
 }
