@@ -1,0 +1,15 @@
+# Recommendation: A — Source span
+
+Choose **A / Source span**, as drawn in this revision, subject to founder selection. Its open, faceted frame and contained span connect directly to Noesis’s defining behavior: understanding a particular range of source. The asymmetric opening gives the silhouette a recognizable feature without relying on color, gradients or tiny details. A continuous lower contour and angled sides distinguish it from paired square-bracket editor marks. It feels precise and calm beside native workbench controls.
+
+## Trade-offs
+
+- **A / Source span:** the strongest connection to a selected source range. Its open polygon and central span form a complete usable concept, replacing the earlier paired-bracket silhouette that resembled Adobe Brackets / Phoenix Code. The trade-off is an abstract enclosure that can also suggest a mechanical part; the wordmark supplies the product name. Diagonal edges antialias, and the tiled 16 px version is softer than the untiled symbol.
+- **B / Open lens:** the circular silhouette is distinct from A and C and gives the identity a more exploratory character. The detached square anchors its meaning in a concrete fragment. It is less obviously an editor, and could be read as a progress indicator or analytics mark; its curves antialias more visibly at 16 px.
+- **C / Linked index:** two equal square windows joined diagonally make a compact, strong monochrome silhouette. They represent the correspondence between source and explanation. The equal windows and two open counters replace the previous rising bars and baseline, eliminating that signal-strength/bar-chart construction. Its trade-off is a possible chain-link or paired-window reading: appropriate to source linking, but less specifically about understanding than A. The counters are smaller inside the app tile, so C needs its clear space preserved.
+
+## Review and next step
+
+Open [preview.html](preview.html) at a 1600 px viewport. Compare the title-bar and dock rows first, then the light/dark and size specimens. Each of the six variants is included at every requested size on both backgrounds; small lockups use canvas height, with explicit labels, so their wordmarks remain readable. The theme-specific variants are deliberately also tested against the opposite surface. The original drawing is used at small sizes for all three concepts, as explained in each README. Large specimens retain their actual dimensions and can scroll horizontally when available column width is reduced by a classic scrollbar.
+
+All three concepts can be selected as drawn; none depends on a deferred symbol redesign. The wordmarks use a generic system font stack without embedded fonts, with a widened canvas for Linux fallback fonts and an explicit dark default for standalone use on light surfaces. They intentionally follow the host system typography rather than prescribing a fixed font. The SVGs are original work, not adapted from third-party assets. No exhaustive similarity or trademark clearance has been performed. This recommendation presents a choice for the founder; it does not implement a product rebrand.

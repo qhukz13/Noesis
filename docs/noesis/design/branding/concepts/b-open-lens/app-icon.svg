@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor" color="#C3B4FF" role="img" aria-label="Noesis Open lens">
+	<rect x="2" y="2" width="60" height="60" rx="13" fill="#22282D"/>
+	<rect x="2.5" y="2.5" width="59" height="59" rx="12.5" fill="none" stroke="#71808C"/>
+	<g transform="translate(8 8) scale(.75)"><path d="M52 32A20 20 0 1 1 32 12" fill="none" stroke="currentColor" stroke-width="8"/>
+	<path d="M44 12H56V24H44Z"/></g>
+</svg>
