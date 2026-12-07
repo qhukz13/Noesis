@@ -437,10 +437,15 @@ export class ExplainService extends Disposable implements IExplainService {
 
 	/** Maps an {@link ExplainProviderError} to the matching service error. The provider's message must not contain secrets. */
 	private _throwProviderError(e: ExplainProviderError): never {
+		if (e.providerErrorType) {
+			// Report the type only: provider messages and stacks can contain disclosed source.
+			this._logService.error(`[noesisExplain] provider failed: ${e.providerErrorType}`);
+		}
 		switch (e.code) {
 			case ExplainErrorCode.NoProvider:
 			case ExplainErrorCode.Cancelled:
 			case ExplainErrorCode.Network:
+			case ExplainErrorCode.RequestFailed:
 			case ExplainErrorCode.Timeout:
 			case ExplainErrorCode.ResponseTooLarge:
 			case ExplainErrorCode.MalformedOutput:

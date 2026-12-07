@@ -57,6 +57,7 @@ suite('Noesis explain languageModel provider', () => {
 			{ identifier: 'acme/alpha', metadata: modelMetadata('acme', 'alpha') },
 			{ identifier: 'acme/beta', metadata: modelMetadata('acme', 'beta') },
 			{ identifier: 'acme/internal', metadata: modelMetadata('acme', 'internal', 'acme.models', { isUserSelectable: false }) },
+			{ identifier: 'acme/session', metadata: modelMetadata('acme', 'session', 'acme.models', { targetChatSessionType: 'agent-host-copilotcli' }) },
 		]);
 		registerTestVendor(store, lm, 'acme', acme, 'Acme AI');
 		provider = new LanguageModelExplainProvider(undefined, configuration, lm);
@@ -84,6 +85,14 @@ suite('Noesis explain languageModel provider', () => {
 		await provider.generate(PROMPT, CancellationToken.None, { modelId: 'acme/beta' });
 		await provider.generate(PROMPT, CancellationToken.None);
 		assert.deepStrictEqual(acme.requests.map(r => r.modelId), ['acme/beta', 'acme/alpha']);
+	});
+
+	test('session-bound models cannot be requested even by explicit override', async () => {
+		await provider.prepare({}, CancellationToken.None);
+		const error = await rejection(provider.generate(PROMPT, CancellationToken.None, { modelId: 'acme/session' }));
+		assert.strictEqual(error.code, ExplainErrorCode.NoProvider);
+		assert.strictEqual(error.message, 'The language model \'acme/session\' cannot be used for explanations.');
+		assert.deepStrictEqual(acme.requests, []);
 	});
 
 	test('unknown, empty, unselectable or unset model: noProvider with a clear message, treated as remote', async () => {
@@ -196,16 +205,18 @@ suite('Noesis explain languageModel provider', () => {
 		await provider.prepare({}, CancellationToken.None);
 		acme.respond = async () => { throw new Error(`upstream echoed ${PROMPT.user}`); };
 		let error = await rejection(provider.generate(PROMPT, CancellationToken.None));
-		assert.strictEqual(error.code, ExplainErrorCode.Network);
+		assert.strictEqual(error.code, ExplainErrorCode.RequestFailed);
+		assert.strictEqual(error.message, 'The language model request failed.');
+		assert.strictEqual(error.providerErrorType, 'Error');
 		assert.ok(!error.message.includes('USER QUESTION'));
 
 		acme.respond = async () => ({ stream: streamOf([{ type: 'text', value: 'partial' }]).stream, result: Promise.reject(new Error('quota exceeded')) });
 		error = await rejection(provider.generate(PROMPT, CancellationToken.None));
-		assert.strictEqual(error.code, ExplainErrorCode.Network);
+		assert.strictEqual(error.code, ExplainErrorCode.RequestFailed);
 
 		acme.respond = async () => ({ stream: (async function* () { yield { type: 'text', value: 'a' } satisfies IChatResponsePart; throw new Error('stream broke'); })(), result: Promise.resolve({}) });
 		error = await rejection(provider.generate(PROMPT, CancellationToken.None));
-		assert.strictEqual(error.code, ExplainErrorCode.Network);
+		assert.strictEqual(error.code, ExplainErrorCode.RequestFailed);
 	});
 
 	test('consent identity: origin lm:<vendor>/<extension>, model = identifier; it changes with the model, the extension and the vendor', async () => {

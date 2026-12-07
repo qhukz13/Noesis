@@ -51,6 +51,7 @@ export type ExplainProviderErrorCode =
 	| ExplainErrorCode.NoProvider
 	| ExplainErrorCode.Cancelled
 	| ExplainErrorCode.Network
+	| ExplainErrorCode.RequestFailed
 	| ExplainErrorCode.HttpStatus
 	| ExplainErrorCode.Timeout
 	| ExplainErrorCode.ResponseTooLarge
@@ -65,6 +66,8 @@ export class ExplainProviderError extends Error {
 		readonly code: ExplainProviderErrorCode,
 		message: string,
 		readonly httpStatus?: number,
+		/** Original error class name only, for diagnostics; never its message or stack. */
+		readonly providerErrorType?: string,
 	) {
 		super(message);
 		this.name = 'ExplainProviderError';
