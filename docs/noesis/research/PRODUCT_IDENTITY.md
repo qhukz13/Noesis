@@ -1,155 +1,246 @@
 # BR-01 — Product identity audit (v0.2.2 "Product Identity")
 
-Authorized by founder decision 2026-12-07 ("Noesis v0.2.2: Product Identity"). This is the **analysis step only**: no source, `product.json` or asset changes; no builds were run. Source audit of the checkout on branch `orch/t-99cc5aa2-br-01-product-identity-audit-classify-ev` (base `8329deb4e66`). Citations are repository-relative `path:line`. Statements about Electron/Chromium, GitHub or Microsoft VS Code behaviour that cannot be read from this checkout are marked **(external, unverified)**. This builds on [EXTENSIONS_AND_PRODUCT](EXTENSIONS_AND_PRODUCT.md) §5 and [COPILOT](COPILOT.md).
+Authorized by founder decision 2026-12-07 ("Noesis v0.2.2: Product Identity"). This is the **analysis step only**: no source, `product.json` or asset changes, and no builds were run.
 
-**Classification key**
+Source audit of the checkout on branch `orch/t-99cc5aa2-br-01-product-identity-audit-classify-ev` (base `8329deb4e66`). Every citation is a full repository-relative `path:line`. Statements about Electron/Chromium, GitHub, Microsoft VS Code or other distributions that cannot be read from this checkout are marked **(external, unverified)**. This audit builds on [EXTENSIONS_AND_PRODUCT](EXTENSIONS_AND_PRODUCT.md) §5 and [COPILOT](COPILOT.md).
+
+**Classification key.** Every row has one number. Recommendations to keep a value ("preserve") are listed separately, in the Step C table of §6.
 
 | Class | Meaning |
 | --- | --- |
 | **1 SAFE** | Visual branding. No observed consumer uses the value as an identity, key, path or compatibility input. |
-| **2 COMPAT** | Product identity change. Moves files, changes an OS registration or is visible to extensions or services. Needs the named compatibility tests. |
-| **3 RISKY** | Can break authentication, extensions, the native AI path or existing user data. Preserve the value, or change it only through a dedicated, tested step with explicit approval. |
+| **2 COMPAT** | Product identity change. It moves files, changes an OS or package registration, or is visible to extensions or services. Needs the named compatibility tests. |
+| **3 RISKY** | Can break authentication, extensions, the native AI path or existing user data. |
 
 ## 1. How the product configuration is resolved
 
-- **Source of truth:** `product.json:1`–250 and `package.json:2`–3 (`name: code-oss-dev`, `version: 1.149.0`).
-- **Dev launch (`scripts/code.sh`)**
-  - `code.sh:41` sets `VSCODE_DEV=1`.
-  - `src/vs/platform/product/common/product.ts:44`–50 then appends ` Dev` to `nameShort` and `nameLong`, and `-dev` to `dataFolderName` and `serverDataFolderName`. `sharedDataFolderName` is **not** suffixed.
-  - `version` comes from `package.json` (`product.ts:56`–59).
-- **Packaged build:** `build/gulpfile.vscode.ts:201`–211 stamps `commit`, `date`, `version` (plus `-<quality>` if a non-stable quality is set, `:178`–183) and `copilotVersions` into the shipped `product.json`. It also rewrites the app `package.json` `name` to `nameShort` (`:185`–186) and, on Linux, `desktopName` to `<applicationName>.desktop` (`:188`–190).
-- **Web fallback:** hard-coded defaults in `product.ts:79`–105 (web only; not used by the desktop app).
-- **Noesis code has no product-identity dependency.**
-  - `src/vs/workbench/contrib/noesisExplain` and `noesisWalkthrough` do not import `IProductService` or `product.js`. They do not read `appName` or `uriScheme` either. The only hit is a test mock: `noesisExplain/test/common/providers/languageModelTestUtils.ts:41`.
-  - The native bridge keys consent on `lm:<vendor>/<extensionId>` (`noesisExplain/common/providers/languageModelProvider.ts:32`–33). It uses no product name.
+**Source of truth.** `product.json:1`–250 and `package.json:2`–3 (`name: code-oss-dev`, `version: 1.149.0`).
+
+**Dev launch.** `scripts/code.sh:41` sets `VSCODE_DEV=1`. `src/vs/platform/product/common/product.ts:44`–50 then appends:
+- ` Dev` to `nameShort` and `nameLong`;
+- `-dev` to `dataFolderName` and `serverDataFolderName`.
+
+`sharedDataFolderName` is **not** suffixed. `version` is read from `package.json` (`src/vs/platform/product/common/product.ts:56`–59).
+
+**Packaged build.** `build/gulpfile.vscode.ts:201`–211 stamps `commit`, `date`, `version` and `copilotVersions` into the shipped `product.json`. If a non-stable `quality` is set, the version gets a `-<quality>` suffix (`build/gulpfile.vscode.ts:178`–183). The same step rewrites the app `package.json`:
+- `name` becomes `nameShort` (`build/gulpfile.vscode.ts:185`–186);
+- on Linux, `desktopName` becomes `<applicationName>.desktop` (`build/gulpfile.vscode.ts:188`–190).
+
+**Web fallback.** Hard-coded defaults in `src/vs/platform/product/common/product.ts:79`–105 apply only on the web.
+
+**Noesis code has no product-identity dependency.**
+- `src/vs/workbench/contrib/noesisExplain` and `src/vs/workbench/contrib/noesisWalkthrough` do not import `IProductService` or `product.js`, and do not read `appName` or `uriScheme`. The only hit is a test mock in `src/vs/workbench/contrib/noesisExplain/test/common/providers/languageModelTestUtils.ts:41`.
+- Native-model consent is keyed on `lm:<vendor>/<extensionId>` (`src/vs/workbench/contrib/noesisExplain/common/providers/languageModelProvider.ts:32`–33).
 
 ## 2. Identifier inventory
 
 | # | Identifier | Current value | Defined | Important consumers | Class |
 | --- | --- | --- | --- | --- | --- |
-| 1 | `nameLong` | `Code - OSS` (dev: `Code - OSS Dev`) | `product.json:3`, dev suffix `product.ts:47` | **Window title** `${appName}`: `windowTitle.ts:418`, fallback `:251`, `:276`.<br>**About** title: `platform/dialogs/electron-browser/dialog.ts:49`, `workbench/browser/parts/dialogs/dialog.ts:70`.<br>**Menu** "About {0}": `menubar.ts:412`.<br>**`vscode.env.appName`**: `localProcessExtensionHost.ts:532` → `extHost.api.impl.ts:434`.<br>**Linux packaging**: `.desktop` `Name=`, AppStream `<name>` and MIME comment (`gulpfile.vscode.linux.ts:55`, `:64`, `:70`).<br>**Electron/platform names**: `productAppName` (`build/lib/electron.ts:159`), macOS URL-type name (`:248`), Windows `FileDescription`/`ProductName` (`gulpfile.vscode.ts:542`, `:547`).<br>**Other text**: CLI help `cli.ts:95`, telemetry setting text `telemetryService.ts:293`, MCP User-Agent `extHostMcp.ts:900`.<br>**Extensions**: see §3. | **2** |
-| 2 | `nameShort` | `Code - OSS` (dev: `Code - OSS Dev`) | `product.json:2`, dev `product.ts:46` | **Packaged user-data dir**: `src/mainImpl.ts:60` → `userDataPath.ts:79`–105, giving `~/.config/Code - OSS`. Dev ignores it (`userDataPath.ts:47`–48 forces `code-oss-dev`).<br>**Electron app name** via package.json `name` (`gulpfile.vscode.ts:185`, `build/lib/electron.ts:274`), which also names the OS keyring "Safe Storage" entry **(external, unverified)**.<br>**Crash reporter** `productName`: `mainImpl.ts:565`.<br>**macOS executable**: `electron.ts:162`, `scripts/code.sh:21`.<br>**Windows**: VisualElements and AppX exe names (`gulpfile.vscode.ts:430`, `:459`).<br>**Server registry path**: `serverServices.ts:312`.<br>**Agent-host label mapping**: `missionControlHost.ts:276`–278 maps exactly `Code - OSS` / `Code - OSS Dev` to `VS Code OSS`. | **3** (packaged data + keyring) |
-| 3 | `applicationName` (executable) | `code-oss` | `product.json:4` | **Linux binary**: `.build/electron/code-oss` (`electron.ts:253`), launched by `scripts/code.sh:24`–25, which all Noesis e2e harnesses use (`test/noesis/e2e/native.e2e.mjs:223`).<br>**deb/rpm**: install path `/usr/share/code-oss/code-oss`, plus completion and MIME file names (`gulpfile.vscode.linux.ts:43`, `:59`, `:72`, `:79`, `:83`, `:224`).<br>**bin wrapper**: `gulpfile.vscode.ts:466`–469.<br>**Linux package.json** `desktopName`: `gulpfile.vscode.ts:189`.<br>**CLI messages**: `cli.ts:94`, `:263`.<br>**GitHub `X-Client-Application`** = `code-oss/<version>`: `platform/github/common/githubRequestMetadata.ts:23`–31.<br>**Snap**: desktop name `gulpfile.vscode.linux.ts:293`. | **2** |
-| 4 | Window title template | `${dirty}${activeEditorShort}…${profileName}${separator}${appName}` | `windowTitle.ts:47`; setting `window.title` `workbench.contribution.ts:933` | User setting can override; `appName` = `nameLong` (`windowTitle.ts:418`). The e2e harness only reads `document.title` (`native.e2e.mjs:388`). | **1** (via `nameLong`) |
-| 5 | About dialog | Title `nameLong`. Body lines: `Version` (`productService.version` + setup target), `Commit`, `Date`, `Electron`, `ElectronBuildId`, `Chromium`, `Node.js`, `V8` (`process.versions`), `@github/copilot` and `@microsoft/copilot-sdk` (`copilotVersions`), `OS`. | `dialog.ts:17`–53 (native); web `workbench/browser/parts/dialogs/dialog.ts:55`–70; remote lines `workbench/common/dialogs.ts:15`–47; native box `electron-browser/parts/dialogs/dialogHandler.ts:78` | `copilotVersions` comes from the build stamp (`gulpfile.vscode.ts:208`) or, in dev, from `package.json` (`product.ts:62`–66). Commit and date are `Unknown` in dev. See §5 for adding Noesis lines. | **1** (text only; do **not** repurpose `version`) |
-| 6 | `version` / `date` / `commit` | `1.149.0` (from `package.json:3`); stamped at build | `package.json:3`; `gulpfile.vscode.ts:203`–207 | **Engine check** `engines.vscode`: `extensionManagementService.ts:133`, `:153`.<br>**`vscode.version`**: `localProcessExtensionHost.ts:524`–527 → `extHost.api.impl.ts:2037`.<br>**Copilot `Editor-Version: vscode/<version>`**: `extensions/copilot/src/platform/env/vscode/envServiceImpl.ts:107`, `env/common/envService.ts:151`.<br>**GitHub client metadata**: `githubRequestMetadata.ts:30`.<br>**Copilot reads `commit`/`date`** from `appRoot/product.json`: `copilot/.../loggingActions.ts:80`, `:651`; `microsoftExperimentationService.ts:59`.<br>**Copilot requires `^1.149.0`**: `extensions/copilot/package.json:25`. | **3** — preserve |
-| 7 | App icon assets | **Linux**: `resources/linux/code.png` (1024² PNG), `resources/linux/rpm/code.xpm` (1024² XPM).<br>**macOS**: `resources/darwin/code.icns`, plus 28 file-type `.icns`.<br>**Windows**: `resources/win32/code.ico` (16/32 px), `code_70x70.png`, `code_150x150.png`, `sessions.ico`, file-type `.ico`, `inno-*.bmp`.<br>**Web/server**: `resources/server/code-192.png`, `code-512.png`, `favicon.ico`.<br>**In-workbench logo**: `src/vs/workbench/browser/media/code-icon.svg`; editor watermark `letterpress-{light,dark,hcLight,hcDark}.svg`. | files | **Dev launch and tarball window icon on Linux**: always `appRoot/resources/linux/code.png` (`platform/windows/electron-main/windows.ts:233`–234), packaged at `gulpfile.vscode.ts:352`.<br>**deb/rpm/snap**: `code.png` is installed as `pixmaps/<linuxIconName>.png` (`gulpfile.vscode.linux.ts:74`–75, `:195`–196, `:300`–301); rpm `.xpm` (`:227`).<br>**macOS**: `electron.ts:163`. **Windows**: `electron.ts:254`; dev only `windows.ts:237`.<br>**`code-icon.svg`**: titlebar, banner, getting started, update tooltip, walkthrough (`titlebarpart.css:330`, `bannerpart.css:33`, `gettingStarted.css:9`, `updateTooltip.css:42`, `walkThroughPart.css:116`). | **1** (replace file contents, keep file names) |
-| 8 | Linux `.desktop` template | `Name=@@NAME_LONG@@`, `Comment=Code Editing. Redefined.`, `Icon=@@ICON@@`, `StartupWMClass=@@DESKTOP_NAME@@`, `MimeType=application/x-@@NAME@@-workspace`, `Keywords=vscode;`. URL handler: `MimeType=x-scheme-handler/@@URLPROTOCOL@@`. | `resources/linux/code.desktop:1`–28, `code-url-handler.desktop:1`–12 | Filled only by the deb/rpm/snap tasks (`gulpfile.vscode.linux.ts:48`–61, `:169`–182, `:283`–297). **Neither the dev launch nor the `VSCode-linux-x64` tarball installs any `.desktop` file.** | **1** text; **2** `StartupWMClass` / `MimeType` |
-| 9 | `linuxDesktopName` (WM class / Wayland app id) | `com.visualstudio.CodeOSS` | `product.json:31` | **Runtime**: `app.setDesktopName()` is called only if `/usr/share/applications/<linuxDesktopName>.desktop` exists, or under Snap (`mainImpl.ts:70`–78). Otherwise Electron's default class applies **(external, unverified; derived from the app name)**.<br>**Packaging**: `.desktop` file names and `StartupWMClass` (`gulpfile.vscode.linux.ts:25`, `:49`, `:57`); AppStream id (`:65`–67). | **2** |
-| 10 | `linuxIconName` | `code-oss` | `product.json:32` | `Icon=` and pixmap filename (`gulpfile.vscode.linux.ts:60`, `:75`); snap (`:296`). No runtime consumer. | **1** (must match the shipped pixmap) |
-| 11 | AppStream metainfo | `<url>`: code.visualstudio.com; summary and description: "Visual Studio Code …"; screenshot from code.visualstudio.com | `resources/linux/code.appdata.xml:1`–18 | Installed as `usr/share/appdata/<linuxDesktopName>.appdata.xml` (`gulpfile.vscode.linux.ts:63`–67). | **1** (id part via `linuxDesktopName` is **2**) |
-| 12 | `dataFolderName` | `.vscode-oss` (dev `.vscode-oss-dev`) | `product.json:5`, `product.ts:48` | **Extensions dir** `~/<dataFolderName>/extensions`: `environmentService.ts:153`.<br>**`argv.json`** (holds `password-store` and crash-reporter id): `:107`.<br>**`policy.json`**: `:280`.<br>**Agent sandbox temp**: `agentHostSandboxEngine.ts:88`.<br>**Windows copilot shim**: `gulpfile.vscode.ts:439`. | **3** (data split, see §4) |
-| 13 | User-data dir | Packaged `~/.config/Code - OSS`; **dev `~/.config/code-oss-dev`** (hard-coded) | `userDataPath.ts:44`–105 | Precedence: `VSCODE_PORTABLE` → `VSCODE_APPDATA` → `--user-data-dir` → platform default (`userDataPath.ts:51`–72). Holds settings, `globalStorage` (incl. encrypted secrets), workspaceStorage, History, Backups and logs. | **3** |
-| 14 | `sharedDataFolderName` | `.vscode-oss-shared` (no dev suffix) | `product.json:6` | `appSharedDataHome`: `environmentService.ts:168`. Already created by dev runs (`docs/noesis/development/BUILD.md:97`). | **2** |
-| 15 | Extensions dir | `~/.vscode-oss[-dev]/extensions` | `environmentService.ts:136`–154 | Override order: `--extensions-dir` → `VSCODE_EXTENSIONS` → portable. Builtins (incl. Copilot) live in the app, not here (`:117`–124). | **3** (via 12) |
-| 16 | `urlProtocol` | `code-oss` | `product.json:37` | **`vscode.env.uriScheme`**: `localProcessExtensionHost.ts:534` → `extHost.api.impl.ts:437`, `asExternalUri` `:481`.<br>**URL service**: `urlService.ts:46`; workbench `services/url/electron-browser/urlService.ts:58`.<br>**OS registration**: Windows `electronUrlListener.ts:57`; macOS `electron.ts:246`–250; Linux only through the deb/rpm URL-handler `.desktop` (`electronUrlListener.ts:25`).<br>**Copilot upgrade redirect**: `chatSetup.ts:139`–140, `chatSetupContributions.ts:740`.<br>**Agent-session deep links**: `app.ts:1098`–1117. Profile links: `userDataProfile.ts:78`.<br>**GitHub/Microsoft auth callbacks**: §3.3. | **3** |
-| 17 | `darwinBundleIdentifier` (+ profile UUIDs) | `com.visualstudio.code.oss` | `product.json:28`–30 | `electron.ts:164`; policy profiles `build/lib/policies/render.ts:228`. Not built by Noesis (Linux only). | **2** (defer) |
-| 18 | Windows ids | `win32MutexName` `vscodeoss`, `win32AppUserModelId` `Microsoft.CodeOSS`, four AppId GUIDs, `win32DirName`, `win32NameVersion`, `win32RegValueName`, `win32ShellNameShort`, tunnel mutexes | `product.json:7`, `:17`–27 | Mutex: `app.ts:1823`–1827, `main.ts:561`–566. AUMID: `app.ts:716`. Installer: `build/gulpfile.vscode.win32.ts:67`–103. AppX: `gulpfile.vscode.ts:454`–458. Not built by Noesis. | **2** (defer; new GUIDs if ever built) |
-| 19 | `serverApplicationName` / `serverDataFolderName` | `code-server-oss` / `.vscode-server-oss` (dev `-dev`) | `product.json:14`–15, `product.ts:49` | Remote data dir `server.main.ts:41`; server bin names `gulpfile.reh.ts:410`, `:427`; dev containers `devContainerAgentHostService.ts:486`, `:873`. | **2** (unused today) |
-| 20 | `tunnelApplicationName` | `code-tunnel-oss` | `product.json:16` | `code tunnel` subcommand `cli.ts:56`–80. The Rust CLI takes its names from build-time env (`cli/src/constants.rs:57`–80, `:105`) and is not built here. | **2** (unused) |
-| 21 | Distribution metadata | `licenseName` MIT, `licenseUrl` / `serverLicenseUrl` → microsoft/vscode `LICENSE.txt`, `licenseFileName`, `reportIssueUrl` → microsoft/vscode issues. **Absent**: `documentationUrl`, `releaseNotesUrl`, `quality`, `updateUrl`. | `product.json:8`–10, `:33`–34 | License action `helpActions.ts:268`; issue reporter `issueService.ts:56`, `:73`, `:157` (also used for builtin-extension issues); docs `helpActions.ts:149`; release notes `update.ts:55`, `:192`; `quality` gates proposed API and many defaults (`agentHostStarter.config.contribution.ts:158`–491, `extensionsProposedApi.ts:37`). AppStream `@@LICENSE@@` (`gulpfile.vscode.linux.ts:66`). | `reportIssueUrl` **1**; license fields **preserve**; `releaseNotesUrl` and `quality` **2** (keep absent) |
-| 22 | `appHost` / `agentsTelemetryAppName` | `desktop`; sessions window `agents` | `product.json:38` | `localProcessExtensionHost.ts:533` → `vscode.env.appHost` (`extHost.api.impl.ts:436`). Used in GitHub-auth User-Agent (`githubServer.ts:269`). | **3** — preserve |
-| 23 | Telemetry / crash | No `enableTelemetry`, `aiConfig`, `crashReporter`, `appCenter` | (absent) | Telemetry off without `enableTelemetry` (`telemetryUtils.ts:101`). Crash reporter is local only; `companyName` falls back to `Microsoft` (`mainImpl.ts:565`–575). | **preserve absent** |
-| 24 | Build artifacts | `package.json` name `code-oss-dev`; gulp tasks `vscode-linux-x64[-min][-ci]`; output `../VSCode-linux-x64`; deb dir `<applicationName>-<arch>`; server `vscode-reh-*` | `package.json:2`; `gulpfile.vscode.ts:604`, `:620`; `gulpfile.vscode.linux.ts:41`, `:43`, `:337`–357; `gulpfile.reh.ts:543` | `package.json` `name` is the **dev Electron app name** (keyring, **external, unverified**). Folder and task names are build-internal. | **1** in principle, but **preserve** (upstream build files; merge cost) |
-| 25 | Electron metadata | `companyName: 'Microsoft Corporation'`, `copyright: 'Copyright (C) 2026 Microsoft…'`, HelpBook `VS Code HelpBook` | `build/lib/electron.ts:160`–167 | macOS/Windows binary metadata. | **preserve** (legal notice; not in scope) |
-| 26 | `defaultChatAgent` | Copilot IDs, provider ids (`github`, `github-enterprise`, …), scopes, commands, entitlement/token URLs | `product.json:90`–158 | Chat setup, entitlements and default account (see [EXTENSIONS_AND_PRODUCT §4](EXTENSIONS_AND_PRODUCT.md)): `chatEntitlementService.ts:463`, `defaultAccount.ts:98`, `:1127`. Upgrade redirect uses `chatExtensionId` + `urlProtocol` (`chatSetup.ts:140`). | **3** — preserve verbatim |
-| 27 | `trustedExtensionAuthAccess`, `builtInExtensionsEnabledWithAutoUpdates` | `GitHub.copilot-chat` for `github`/`github-enterprise`; `vscode.github-authentication` for `microsoft` | `product.json:159`–169, `:245`–247 | Auth-session trust `authenticationAccessService.ts:50`; Copilot enablement (COP-01, [COPILOT](COPILOT.md)). | **3** — preserve |
-| 28 | Extension ids and setting keys | `vscode.github-authentication`, `GitHub.copilot-chat`; `noesis.explain.*` | extension manifests; `noesisExplain/common/explain.ts:291`–332 | Secret keys, settings, consent: §3.5. `vscode` is the builtin **publisher**, not the product name. | **3** — preserve |
+| 1 | `nameLong` | `Code - OSS` (dev `Code - OSS Dev`) | `product.json:3`; dev `src/vs/platform/product/common/product.ts:47` | **Window title** `${appName}`: `src/vs/workbench/browser/parts/titlebar/windowTitle.ts:418`; fallback `:251`, `:276`.<br>**About title**: `src/vs/platform/dialogs/electron-browser/dialog.ts:49`, `src/vs/workbench/browser/parts/dialogs/dialog.ts:70`.<br>**Menu** "About {0}": `src/vs/platform/menubar/electron-main/menubar.ts:412`.<br>**`vscode.env.appName`**: `src/vs/workbench/services/extensions/electron-browser/localProcessExtensionHost.ts:532` → `src/vs/workbench/api/common/extHost.api.impl.ts:434`. Extensions **branch on it**, see §3.1: `extensions/copilot/src/extension/extension/vscode/extension.ts:44`–49.<br>**Linux packaging**: `.desktop`, AppStream and MIME `build/gulpfile.vscode.linux.ts:55`, `:64`, `:70`.<br>**Electron/platform names**: `productAppName` `build/lib/electron.ts:159`; macOS URL type `build/lib/electron.ts:248`; Windows version resources `build/gulpfile.vscode.ts:542`, `:547`; installer `NameLong` `build/gulpfile.vscode.win32.ts:85`.<br>**Other text**: CLI help `src/vs/code/node/cli.ts:95`; telemetry setting text `src/vs/platform/telemetry/common/telemetryService.ts:293`; MCP User-Agent `src/vs/workbench/api/common/extHostMcp.ts:900`. | **2** |
+| 2 | `nameShort` | `Code - OSS` (dev `Code - OSS Dev`) | `product.json:2`; dev `src/vs/platform/product/common/product.ts:46` | **Packaged user-data dir**: `src/mainImpl.ts:60` → `src/vs/platform/environment/node/userDataPath.ts:79`–105. Dev ignores it: `src/vs/platform/environment/node/userDataPath.ts:47`–48.<br>**Electron app name / OS keyring "Safe Storage" entry**, via package.json `name` (`build/gulpfile.vscode.ts:185`, `build/lib/electron.ts:274`) **(external, unverified)**.<br>**Crash reporter**: `src/mainImpl.ts:565`.<br>**macOS executable**: `build/lib/electron.ts:162`, `scripts/code.sh:21`.<br>**Windows**: `build/gulpfile.vscode.ts:430`, `:459`; `build/gulpfile.vscode.win32.ts:86`, `:92`.<br>**Server registry path**: `src/vs/server/node/serverServices.ts:312`.<br>**Agent-host label**: `src/vs/platform/agentHost/node/missionControl/missionControlHost.ts:276`–278. | **3** |
+| 3 | `applicationName` | `code-oss` | `product.json:4` | **Linux binary**: `.build/electron/code-oss` (`build/lib/electron.ts:253`), launched by `scripts/code.sh:24`–25 and so by every Noesis e2e harness (`test/noesis/e2e/native.e2e.mjs:223`).<br>**deb/rpm/snap names**: §2 row 24.<br>**Debian postinst**: adds the Microsoft apt repository and key **unless the name is exactly `code-oss`** (`resources/linux/debian/postinst.template:42`–184). The rpm equivalent is commented out (`resources/linux/rpm/code.spec.template:63`–65).<br>**bin wrapper**: `build/gulpfile.vscode.ts:466`–469.<br>**CLI**: `src/vs/code/node/cli.ts:94`, `:263`.<br>**GitHub header** `X-Client-Application: code-oss/<version>`: `src/vs/platform/github/common/githubRequestMetadata.ts:23`–31.<br>**Windows installer** `ApplicationName`: `build/gulpfile.vscode.win32.ts:99`. | **3** for deb packaging; **2** otherwise |
+| 4 | Window title | Template `${dirty}${activeEditorShort}${separator}${rootName}${separator}${folderLocation}${separator}${profileName}${separator}${appName}` | `src/vs/workbench/browser/parts/titlebar/windowTitle.ts:47`; setting `window.title` `src/vs/workbench/browser/workbench.contribution.ts:933` | **(a)** Changing the title *text* through the template or the user setting: **1**.<br>**(b)** Changing the app name shown in it means changing `nameLong` (`src/vs/workbench/browser/parts/titlebar/windowTitle.ts:418`), which is **2** (row 1).<br>The e2e harness only records `document.title` (`test/noesis/e2e/native.e2e.mjs:388`). | (a) **1** / (b) **2** |
+| 5 | About dialog | Title `nameLong`. Body lines: `Version` (`productService.version` + setup target), `Commit`, `Date`, `Electron`, `ElectronBuildId`, `Chromium`, `Node.js`, `V8` (`process.versions`), `@github/copilot`, `@microsoft/copilot-sdk` (`copilotVersions`), `OS` | `src/vs/platform/dialogs/electron-browser/dialog.ts:17`–53; web `src/vs/workbench/browser/parts/dialogs/dialog.ts:55`–70; remote lines `src/vs/workbench/common/dialogs.ts:15`–47 | Invoked by `src/vs/workbench/electron-browser/parts/dialogs/dialog.contribution.ts:92`–94; native box `src/vs/workbench/electron-browser/parts/dialogs/dialogHandler.ts:78`–92.<br>`copilotVersions` is stamped by `build/gulpfile.vscode.ts:208`; in dev it comes from `src/vs/platform/product/common/product.ts:62`–66. | **1** (added text lines; `version` is row 6) |
+| 6 | `version` / `date` / `commit` | `1.149.0` (from `package.json:3`); date and commit stamped at build | `package.json:3`; `build/gulpfile.vscode.ts:203`–207 | **Extension engine check**: `src/vs/platform/extensionManagement/node/extensionManagementService.ts:133`, `:153`.<br>**`vscode.version`**: `src/vs/workbench/services/extensions/electron-browser/localProcessExtensionHost.ts:524`–527 → `src/vs/workbench/api/common/extHost.api.impl.ts:2037`.<br>**Copilot `Editor-Version`**: `extensions/copilot/src/platform/env/vscode/envServiceImpl.ts:107`, `extensions/copilot/src/platform/env/common/envService.ts:151`.<br>**GitHub header**: `src/vs/platform/github/common/githubRequestMetadata.ts:30`.<br>**Copilot reads `commit`/`date`**: `extensions/copilot/src/extension/log/vscode-node/loggingActions.ts:80`, `:651`–684; `extensions/copilot/src/platform/telemetry/vscode-node/microsoftExperimentationService.ts:59`.<br>**Copilot engine `^1.149.0`**: `extensions/copilot/package.json:25`. | **3** |
+| 7 | App icon assets | See the asset table below this one. | files | **Linux window icon** (dev and tarball): always `<appRoot>/resources/linux/code.png` (`src/vs/platform/windows/electron-main/windows.ts:233`–234); packaged by `build/gulpfile.vscode.ts:352`.<br>**deb/rpm/snap pixmaps**: `build/gulpfile.vscode.linux.ts:74`–75, `:195`–196, `:227`, `:300`–301.<br>**macOS**: `build/lib/electron.ts:77`, `:101`, `:163`.<br>**Windows**: `build/lib/electron.ts:254`; dev only `src/vs/platform/windows/electron-main/windows.ts:237`; file-type icons `build/gulpfile.vscode.ts:317`–347; sessions window `src/vs/platform/windows/electron-main/windowImpl.ts:871`.<br>**In-app logo**: `src/vs/workbench/browser/parts/titlebar/media/titlebarpart.css:330`, `src/vs/workbench/browser/parts/banner/media/bannerpart.css:33`, `src/vs/workbench/contrib/welcomeGettingStarted/browser/media/gettingStarted.css:9`, `src/vs/workbench/contrib/update/browser/media/updateTooltip.css:42`, `src/vs/workbench/contrib/welcomeWalkthrough/browser/media/walkThroughPart.css:116`.<br>**Editor watermark**: `src/vs/workbench/browser/parts/editor/media/editorgroupview.css:143`–158. | **1** (replace contents, keep file names) |
+| 8 | Linux `.desktop` templates | `Name=@@NAME_LONG@@`, `Comment=Code Editing. Redefined.`, `Icon=@@ICON@@`, `StartupWMClass=@@DESKTOP_NAME@@`, `MimeType=application/x-@@NAME@@-workspace`, `Keywords=vscode;`. URL handler: `MimeType=x-scheme-handler/@@URLPROTOCOL@@` | `resources/linux/code.desktop:1`–28; `resources/linux/code-url-handler.desktop:1`–12 | Filled only by the deb/rpm/snap tasks: `build/gulpfile.vscode.linux.ts:48`–61, `:169`–182, `:283`–297.<br>**The dev launch and the `VSCode-linux-x64` folder install no `.desktop` file.** | `Name`/`Comment`/`Keywords` **1**; `StartupWMClass`, `MimeType` **2** |
+| 9 | `linuxDesktopName` (WM class / Wayland app id) | `com.visualstudio.CodeOSS` | `product.json:31` | **Runtime**: `app.setDesktopName()` runs only if `/usr/share/applications/<linuxDesktopName>.desktop` exists, or under Snap (`src/mainImpl.ts:70`–78). Otherwise Electron's default class applies **(external, unverified)**.<br>**Packaging**: `.desktop` names and `StartupWMClass`, AppStream id (`build/gulpfile.vscode.linux.ts:25`, `:49`, `:57`, `:65`–67). | **2** |
+| 10 | `linuxIconName` | `code-oss` | `product.json:32` | `Icon=` and pixmap filename: `build/gulpfile.vscode.linux.ts:60`, `:75`, `:181`, `:196`, `:296`. No runtime consumer. | **1** (must match the shipped pixmap) |
+| 11 | AppStream metainfo | `<url>` code.visualstudio.com; summary and description name "Visual Studio Code"; screenshot hosted on code.visualstudio.com | `resources/linux/code.appdata.xml:7`–17 | Installed as `usr/share/appdata/<linuxDesktopName>.appdata.xml` (`build/gulpfile.vscode.linux.ts:63`–67). | Text **1**; `<id>` via row 9 **2** |
+| 12 | `dataFolderName` | `.vscode-oss` (dev `.vscode-oss-dev`) | `product.json:5`; `src/vs/platform/product/common/product.ts:48` | **Extensions dir**: `src/vs/platform/environment/common/environmentService.ts:153`.<br>**`argv.json`**: `src/vs/platform/environment/common/environmentService.ts:107`.<br>**`policy.json`**: `src/vs/platform/environment/common/environmentService.ts:280`.<br>**Agent sandbox temp**: `src/vs/platform/agentHost/node/copilot/agentHostSandboxEngine.ts:88`.<br>**Windows shim**: `build/gulpfile.vscode.ts:439`. | **3** |
+| 13 | User-data dir | Packaged `~/.config/Code - OSS`; **dev `~/.config/code-oss-dev`** (hard-coded) | `src/vs/platform/environment/node/userDataPath.ts:44`–105 | Precedence: `VSCODE_PORTABLE` → `VSCODE_APPDATA` → `--user-data-dir` → platform default (`src/vs/platform/environment/node/userDataPath.ts:51`–72). Applied with `app.setPath` at `src/mainImpl.ts:60`–67. Contents: §3.6. | **3** |
+| 14 | `sharedDataFolderName` | `.vscode-oss-shared` (no dev suffix) | `product.json:6` | `src/vs/platform/environment/common/environmentService.ts:168`.<br>`sharedStorage/state.vscdb`: `src/vs/platform/storage/electron-main/storageMainService.ts:203`, `src/vs/platform/storage/electron-main/storageMain.ts:362`–366.<br>Already created by dev runs (`docs/noesis/development/BUILD.md:97`). | **2** |
+| 15 | Extensions dir | `~/.vscode-oss[-dev]/extensions` | `src/vs/platform/environment/common/environmentService.ts:136`–154 | Override order: `--extensions-dir` → `VSCODE_EXTENSIONS` → portable.<br>Builtins, including Copilot, live inside the app (`src/vs/platform/environment/common/environmentService.ts:117`–124). | **3** (follows row 12) |
+| 16 | `urlProtocol` | `code-oss` | `product.json:37` | **Extension API**: `vscode.env.uriScheme` (`src/vs/workbench/services/extensions/electron-browser/localProcessExtensionHost.ts:534` → `src/vs/workbench/api/common/extHost.api.impl.ts:437`); `asExternalUri` `src/vs/workbench/api/common/extHost.api.impl.ts:481`.<br>**URL service**: `src/vs/platform/url/common/urlService.ts:46`, `src/vs/workbench/services/url/electron-browser/urlService.ts:58`.<br>**OS registration**: Windows `src/vs/platform/url/electron-main/electronUrlListener.ts:57`; macOS `build/lib/electron.ts:246`–250; Linux only through `resources/linux/code-url-handler.desktop:11`.<br>**Copilot upgrade redirect**: `src/vs/workbench/contrib/chat/browser/chatSetup/chatSetup.ts:139`–140, `src/vs/workbench/contrib/chat/browser/chatSetup/chatSetupContributions.ts:739`–744.<br>**Deep links**: `src/vs/code/electron-main/app.ts:1098`–1117; `src/vs/workbench/services/userDataProfile/common/userDataProfile.ts:78`.<br>**Auth callbacks**: §3.3. | **3** |
+| 17 | `darwinBundleIdentifier`, `darwinProfileUUID`, `darwinProfilePayloadUUID` | `com.visualstudio.code.oss`, `47827DD9-4734-49A0-AF80-7E19B11495CC`, `CF808BE7-53F3-46C6-A7E2-7EDB98A5E959` | `product.json:28`–30 | Bundle identity `build/lib/electron.ts:164`; policy profiles `build/lib/policies/render.ts:228`. Not built for Noesis (Linux only). | **2** |
+| 18 | Windows ids | See the Windows table below this one. | `product.json:7`, `:17`–27 | Installer: `build/gulpfile.vscode.win32.ts:67`–68, `:85`–103.<br>Mutex: `src/vs/code/electron-main/app.ts:1823`–1827, `src/vs/code/electron-main/main.ts:561`–566.<br>AUMID: `src/vs/code/electron-main/app.ts:716`.<br>AppX: `build/gulpfile.vscode.ts:454`–459.<br>Not built for Noesis. | **2** (new GUIDs if ever built) |
+| 19 | `serverApplicationName` / `serverDataFolderName` | `code-server-oss` / `.vscode-server-oss` (dev `-dev`) | `product.json:14`–15; `src/vs/platform/product/common/product.ts:49` | `src/vs/server/node/server.main.ts:41`; `build/gulpfile.reh.ts:410`, `:427`; `src/vs/platform/agentHost/node/devContainerAgentHostService.ts:486`, `:873`. | **2** |
+| 20 | `tunnelApplicationName`, `win32TunnelMutex`, `win32TunnelServiceMutex` | `code-tunnel-oss`, `vscodeoss-tunnel`, `vscodeoss-tunnelservice` | `product.json:16`, `:26`–27 | `src/vs/code/node/cli.ts:56`–80; `build/gulpfile.vscode.win32.ts:96`–98. The Rust CLI takes names from build-time env (`cli/src/constants.rs:57`–80, `:105`) and is not built here. | **2** |
+| 21 | Licence metadata | `licenseName` `MIT`; `licenseUrl` and `serverLicenseUrl` → `https://github.com/microsoft/vscode/blob/main/LICENSE.txt`; `licenseFileName` `LICENSE.txt`; `serverLicense` `[]`; `serverLicensePrompt` `""` | `product.json:8`–13, `:33` | Help action `src/vs/workbench/browser/actions/helpActions.ts:246`, `:268`; licence file copied `build/gulpfile.vscode.ts:233`; AppStream/rpm `@@LICENSE@@` `build/gulpfile.vscode.linux.ts:66`, `:218`. | **1** (links and labels; licence obligations are unchanged either way) |
+| 22 | Support/doc URLs | `reportIssueUrl` → microsoft/vscode issues. **Absent**: `documentationUrl`, `releaseNotesUrl`, `updateUrl` | `product.json:34` | `src/vs/workbench/contrib/issue/browser/issueService.ts:56`, `:73`, `:157`; `src/vs/workbench/browser/actions/helpActions.ts:149`; `src/vs/workbench/contrib/update/browser/update.ts:55`, `:192`. | `reportIssueUrl` / `documentationUrl` **1**; `releaseNotesUrl` / `updateUrl` **2** |
+| 23 | `quality` | **Absent** | — | Version suffix `build/gulpfile.vscode.ts:179`–183; proposed-API rule `src/vs/workbench/services/extensions/common/extensionsProposedApi.ts:37`; setting defaults `src/vs/platform/agentHost/common/agentHostStarter.config.contribution.ts:158`–491; webview authority `src/vs/base/common/network.ts:275`. | **3** |
+| 24 | Build and package artifacts | See the artifact table below this one. | — | — | Folder and task names **1**; package names **2**; deb with a non-`code-oss` name **3** (row 3) |
+| 25 | Telemetry / crash fields | **Absent**: `enableTelemetry`, `aiConfig`, `crashReporter`, `appCenter`. Present: `agentsTelemetryAppName` `agents` | `product.json:38` | Telemetry is off without `enableTelemetry` (`src/vs/platform/telemetry/common/telemetryUtils.ts:101`, `:125`). Crash reports stay local and `companyName` falls back to `Microsoft` (`src/mainImpl.ts:565`–575). `appHost` = `agents` / `desktop` (`src/vs/workbench/services/extensions/electron-browser/localProcessExtensionHost.ts:533` → `src/vs/workbench/api/common/extHost.api.impl.ts:436`). | Adding telemetry/crash fields **2**; `appHost` **3** |
+| 26 | Electron binary metadata | `companyName: 'Microsoft Corporation'`, `copyright: 'Copyright (C) 2026 Microsoft. All rights reserved'`, HelpBook `VS Code HelpBook` | `build/lib/electron.ts:160`–167 | macOS/Windows binary metadata. | **1** (legal text; out of scope) |
+| 27 | `defaultChatAgent` | Copilot IDs, provider ids (`github`, `github-enterprise`, …), scopes, commands, entitlement/token URLs | `product.json:90`–158 | Chat setup and entitlement: `src/vs/workbench/services/chat/common/chatEntitlementService.ts:463`, `src/vs/workbench/services/accounts/browser/defaultAccount.ts:98`, `:1127`.<br>Copilot enablement: `src/vs/workbench/services/extensionManagement/browser/extensionEnablementService.ts:114`–115, `:165`–198.<br>BYOK flag on native models: `src/vs/workbench/api/browser/mainThreadLanguageModels.ts:105`–115.<br>Upgrade redirect: `src/vs/workbench/contrib/chat/browser/chatSetup/chatSetup.ts:140`. | **3** |
+| 28 | `trustedExtensionAuthAccess`, `builtInExtensionsEnabledWithAutoUpdates` | `GitHub.copilot-chat` for `github`/`github-enterprise`; `vscode.github-authentication` for `microsoft` | `product.json:159`–169, `:245`–247 | `src/vs/workbench/services/authentication/browser/authenticationAccessService.ts:50`; Copilot enablement (COP-01, [COPILOT](COPILOT.md)). | **3** |
+| 29 | Extension ids and Noesis keys | `vscode.github-authentication`, `GitHub.copilot-chat`, LM vendor `copilot`; `noesis.explain.*` | `extensions/copilot/package.json:2`, `:11`, `:1609`–1613; `src/vs/workbench/contrib/noesisExplain/common/explain.ts:291`–332 | Secret keys, settings and consent (§3.5–3.7); LM registration (§3.8). `vscode` is the builtin **publisher**, not the product name. | **3** |
+| 30 | Other `product.json` fields | `win32ShellNameShort` etc. (row 18); `serverGreeting` `[]`; `nodejsArtifactFeed` / `electronArtifactFeed` `""`; `webviewContentExternalBaseUrlTemplate` (vscode-cdn.net); `builtInExtensions` (3 ms-vscode debug extensions); `onboardingKeymaps` / `onboardingThemes`; `sessionsWindowAllowedExtensions` `[]`; `voiceWsUrl` (microsoft.com) | `product.json:11`, `:35`–36, `:39`–89, `:170`–244, `:248`–249 | `src/vs/server/node/serverServices.ts:144`; `build/gulpfile.reh.ts:130`; `build/lib/electron.ts:115`; `src/vs/workbench/services/environment/browser/environmentService.ts:243`; `src/vs/platform/extensionManagement/common/extensionsScannerService.ts:452`; `src/vs/workbench/contrib/welcomeOnboarding/browser/onboardingVariationA.ts:157`; `src/vs/workbench/services/extensions/common/extensionManifestPropertiesService.ts:237`; `src/vs/workbench/contrib/chat/browser/voiceClient/voiceEndpoint.ts:15`. | **2** (service and build inputs, not branding) |
+
+**Icon assets (row 7).** All sizes were read with `file` and the `icns` chunk headers.
+
+| Platform | File | Format and sizes | Used by |
+| --- | --- | --- | --- |
+| Linux | `resources/linux/code.png` | PNG 1024×1024, 4-bit palette | Window icon (dev and tarball); deb/rpm/snap pixmap |
+| Linux | `resources/linux/rpm/code.xpm` | XPM 1024×1024 | rpm `SOURCES/<applicationName>.xpm` (`build/gulpfile.vscode.linux.ts:227`) |
+| macOS | `resources/darwin/code.icns` | Chunks `ic04` 16, `ic05` 32, `ic11` 16@2x, `ic12` 32@2x, `ic07` 128, `ic13` 128@2x, `ic08` 256, `ic14` 256@2x, `ic09` 512, `ic10` 512@2x, i.e. 16–1024 px. Also 28 file-type `.icns` in `resources/darwin/` | App bundle |
+| Windows | `resources/win32/code.ico` | 4 images; `file` decodes 16×16 and 32×32 at 32 bpp, the other two were not decoded | App exe |
+| Windows | `resources/win32/code_70x70.png`, `code_150x150.png` | 70×70 RGBA; 150×150 2-bit palette | Start tiles; dev window icon |
+| Windows | `resources/win32/sessions.ico` | 9 images, from 16×16 (PNG-encoded) up | Sessions window |
+| Windows | `resources/win32/*.ico` | 26 file-type icons, e.g. `default.ico` with 9 images from 16×16 | File associations |
+| Windows | `resources/win32/inno-big-{100…250}.bmp`, `inno-small-{100…250}.bmp` | e.g. big 164×314 → 410×797; small 55×55 → 138×140 | Installer artwork |
+| Web/server | `resources/server/code-192.png`, `code-512.png` | Both actually 1024×1024 PNG | Web manifest |
+| Web/server | `resources/server/favicon.ico` | 5 images from 16×16 | Web favicon |
+| In-app | `src/vs/workbench/browser/media/code-icon.svg`; `src/vs/workbench/browser/parts/editor/media/letterpress-{light,dark,hcLight,hcDark}.svg` | SVG | Title bar, Welcome page, watermark |
+
+**Windows identifiers (row 18).**
+
+| Field | Value (`product.json`) |
+| --- | --- |
+| `win32MutexName` | `vscodeoss` (`:7`) |
+| `win32DirName` | `Microsoft Code OSS` (`:17`) |
+| `win32NameVersion` | `Microsoft Code OSS` (`:18`) |
+| `win32RegValueName` | `CodeOSS` (`:19`) |
+| `win32x64AppId` | `{{D77B7E06-80BA-4137-BCF4-654B95CCEBC5}` (`:20`) |
+| `win32arm64AppId` | `{{D1ACE434-89C5-48D1-88D3-E2991DF85475}` (`:21`) |
+| `win32x64UserAppId` | `{{CC6B787D-37A0-49E8-AE24-8559A032BE0C}` (`:22`) |
+| `win32arm64UserAppId` | `{{3AEBF0C8-F733-4AD4-BADE-FDB816D53D7B}` (`:23`) |
+| `win32AppUserModelId` | `Microsoft.CodeOSS` (`:24`) |
+| `win32ShellNameShort` | `C&ode - OSS` (`:25`) |
+
+**Build and package artifacts (row 24).**
+
+| Artifact | Name | Source |
+| --- | --- | --- |
+| Dev Electron app name | `code-oss-dev` | `package.json:2` |
+| Dev binary | `.build/electron/code-oss` | `build/lib/electron.ts:253`, `scripts/code.sh:24`–25 |
+| Client gulp tasks | `vscode-linux-x64[-min][-ci]` | `build/gulpfile.vscode.ts:604`, `:620` |
+| Client output folder | `../VSCode-linux-<arch>` | `build/gulpfile.vscode.ts:137`, `:604`; read by `build/gulpfile.vscode.linux.ts:41` |
+| Debian package | Staged as `.build/linux/deb/<debArch>/code-oss-<debArch>`; package `Package: code-oss`, `Version: <version>-<revision>`; built into `deb/` with `dpkg-deb -b` (the `.deb` filename comes from these control fields, **external convention**) | `build/gulpfile.vscode.linux.ts:43`, `:101`–108, `:144`; `resources/linux/debian/control.template:1`–2. Also `Provides`/`Conflicts`/`Replaces: visual-studio-code-oss` and Microsoft maintainer and homepage: `resources/linux/debian/control.template:8`–13 |
+| RPM package | `SPECS/code-oss.spec`, `Name: code-oss`, Vendor and Packager Microsoft | `build/gulpfile.vscode.linux.ts:224`, `:243`; `resources/linux/rpm/code.spec.template:1`–9 |
+| Snap | `.build/linux/snap/<arch>/code-oss-<arch>`, `name: code-oss`, `title: Visual Studio Code` | `build/gulpfile.vscode.linux.ts:249`; `resources/linux/snap/snapcraft.yaml:1`–4 |
+| Server folder and tasks | `vscode-reh[-web]-<platform>-<arch>` | `build/gulpfile.reh.ts:543`–560 |
+| Upstream CI archive (not used by Noesis) | `builds.tar.gz` containing `VSCode-linux-<arch>`; artifact `vscode_client_linux_<arch>_archive-unsigned` | `build/azure-pipelines/linux/product-build-linux.yml:82`–92, `:144`–147 |
 
 ## 3. Risk analysis by area
 
-### 3.1 Extension host API (`vscode.env.appName`, `uriScheme`, `appHost`, `version`)
+### 3.1 Extension host API: `appName`, `uriScheme`, `appHost`, `version`
 
-All four values are injected once per extension host (`localProcessExtensionHost.ts:524`–534) and exposed unchanged (`extHost.api.impl.ts:434`–437, `:2037`).
+All four values are injected once per extension host (`src/vs/workbench/services/extensions/electron-browser/localProcessExtensionHost.ts:524`–534) and exposed unchanged (`src/vs/workbench/api/common/extHost.api.impl.ts:434`–437, `:2037`).
 
-**`appName`**. These are the in-tree consumers that branch on its value:
+**`nameLong` is class 2, not visual.** In-tree consumers branch on `appName`:
 
-| Consumer | Behaviour today | With `Noesis` |
+| Consumer | Today (`Code - OSS`) | With `Noesis` |
 | --- | --- | --- |
-| Copilot activation gate `extensions/copilot/src/extension/extension/vscode/extension.ts:44`–49 | `isStableVsCode` is false because the name contains `OSS`. | `isStableVsCode` becomes true. Activation is blocked only if `packageJSON.isPreRelease`, which the builtin manifest does not set: no `isPreRelease` in `extensions/copilot/package.json`. **Expected harmless; must be verified** (Copilot running after rename). |
-| Copilot chat participant icon `conversation/vscode-node/chatParticipants.ts:105`–107 | Insiders icon | Stable `vscode` icon (cosmetic). |
-| Copilot completions `readableName` `completions-core/.../config.ts:123` | Sent as editor info | `Noesis` sent as editor info (telemetry-like metadata). |
-| Copilot CLI lockfile/info `chatSessions/copilotcli/vscode-node/lockFile.ts:52`, `tools/getVscodeInfo.ts:17` | — | Informational only. |
-| GitHub-auth User-Agent `githubServer.ts:269`, `:343`, `:387`, `gitHubAccount.ts:37` | Sent | Sent; also PAT description `flows.ts:555` and loopback page `app_name` `node/authServer.ts:101`. Informational only. |
+| Copilot activation gate, `extensions/copilot/src/extension/extension/vscode/extension.ts:44`–49 | `isStableVsCode` is false because the name contains `OSS` | `isStableVsCode` becomes true. Activation is then blocked only if `packageJSON.isPreRelease` is set. The builtin manifest has no `isPreRelease` (`extensions/copilot/package.json`), so this is **expected to pass, but must be tested** (B1). |
+| Copilot participant icon, `extensions/copilot/src/extension/conversation/vscode-node/chatParticipants.ts:105`–107 | Insiders icon | Stable icon |
+| Copilot completions `readableName`, `extensions/copilot/src/extension/completions-core/vscode-node/extension/src/config.ts:123` | Sent as editor metadata | `Noesis` is sent |
+| Copilot CLI info, `extensions/copilot/src/extension/chatSessions/copilotcli/vscode-node/lockFile.ts:52`, `extensions/copilot/src/extension/chatSessions/copilotcli/vscode-node/tools/getVscodeInfo.ts:17` | Informational | Informational |
+| GitHub-auth User-Agent and labels: `extensions/github-authentication/src/githubServer.ts:269`, `:343`, `:387`; `extensions/github-authentication/src/common/gitHubAccount.ts:37`; `extensions/github-authentication/src/flows.ts:555`; `extensions/github-authentication/src/node/authServer.ts:101` | Informational | Informational |
 
-**`uriScheme`**: see §3.3. It also feeds the Copilot completions `devName` (`completions-core/.../config.ts:113`) and the GitHub-auth experiment population (`github-authentication/src/common/experimentationService.ts:18`–33). There, `code-oss` maps to `Team`; any other value falls to `default` → `Public`. Telemetry is disabled anyway (row 23).
-
-**`appHost`**: unchanged by branding; keep.
+**`uriScheme`.** Besides §3.3, it is used by Copilot completions `devName` (`extensions/copilot/src/extension/completions-core/vscode-node/extension/src/config.ts:113`). It also selects the GitHub-auth experiment population: `code-oss` → `Team`, anything else → `Public` (`extensions/github-authentication/src/common/experimentationService.ts:18`–33). Telemetry is disabled anyway (row 25).
 
 ### 3.2 Extension engine compatibility
 
-- **What is compared:** `engines.vscode` against `IProductService.version` and `date` (`extensionManagementService.ts:153`).
-- **Copilot:** requires `^1.149.0` (`extensions/copilot/package.json:25`). Copilot also sends `Editor-Version: vscode/<vscode.version>` to the Copilot service (`envServiceImpl.ts:107`, `envService.ts:151`).
-- **GitHub client metadata:** `X-Client-Application` carries `<applicationName>/<version>` (`githubRequestMetadata.ts:30`).
-- **Consequence:** setting `version` to `0.2.2` would make every VSIX with `engines.vscode ^1.x` fail to install. It would misreport the editor to Copilot/GitHub and break the Copilot engine range.
-- **Rule:** `version` stays the upstream Code - OSS version. The Noesis version must be a **separate** field (§5).
+- `engines.vscode` is checked against `IProductService.version` and `date` (`src/vs/platform/extensionManagement/node/extensionManagementService.ts:153`).
+- Copilot requires `^1.149.0` (`extensions/copilot/package.json:25`).
+- Copilot sends `Editor-Version: vscode/<vscode.version>` to the Copilot service (`extensions/copilot/src/platform/env/vscode/envServiceImpl.ts:107`, `extensions/copilot/src/platform/env/common/envService.ts:151`).
+
+Setting `version` to `0.2.2` would reject VSIXs that target `^1.x`. It would also misreport the editor to Copilot and GitHub, and fail Copilot's own engine range. `version` therefore stays the upstream version, and the Noesis version goes in a separate field (§5).
 
 ### 3.3 GitHub authentication and `urlProtocol`
 
-- **No client secret, so redirect flows are excluded.** `extensions/github-authentication/src/config.ts:17`–19 has a client id (`01ab8ac9400c4e429b23`) and **no client secret**. `getFlows` drops every flow with `supportsNoClientSecret: false` (`flows.ts:641`–643). That excludes the **local-server** (`:304`) and **URL-handler** (`:210`) flows.
-- **`code-oss` is not a supported client.** It is commented out of `VALID_DESKTOP_CALLBACK_SCHEMES` (`common/env.ts:8`–20), so this build is an "unsupported client" (`flows.ts:645`–651).
-- **Result for github.com in a local extension host:** the available flows are **device code** (`flows.ts:389`–455), which uses no callback URI, and **PAT** (`:525`–537). `github-authentication.preferDeviceCodeFlow` only reorders them (`:655`–660).
-- **So `urlProtocol` is not on the current GitHub sign-in path.**
-  - The callback `${uriScheme}://vscode.github-authentication/did-authenticate` is still computed (`githubServer.ts:191`) but not used by these flows.
-  - Renaming `code-oss` → `noesis` keeps the client "unsupported", so the flows stay the same.
-  - **Do not** add `noesis` to `VALID_DESKTOP_CALLBACK_SCHEMES`. That would remove PAT (`flows.ts:536`) and gain nothing without a secret.
-- **Redirect endpoints are fixed** to `https://vscode.dev/redirect` (`githubServer.ts:24`–25, `:131`–152). They do not depend on product identity.
-- **Microsoft auth** builds `${uriScheme}://vscode.microsoft-authentication` callbacks (`extensions/microsoft-authentication/src/node/authProvider.ts:246`, `:384`). It is not on the Noesis/Copilot path. GitHub-via-Entra relies on the `microsoft` trust entry (`product.json:166`–168).
-- **Copilot sign-in** = GitHub session (above) + entitlement URLs from `defaultChatAgent`. The only Copilot redirect into the app is the **upgrade-plan success URL** `${urlProtocol}://GitHub.copilot-chat/upgrade-success` (`chatSetup.ts:139`–140, handler `chatSetupContributions.ts:739`–744).
-  - On Linux that URL reaches the app only if a `x-scheme-handler/<urlProtocol>` desktop entry is installed (`code-url-handler.desktop:12`). The dev launch and the tarball install none, so it already does not round-trip today.
-- **Pre-existing:** Copilot's getting-started command hard-codes `vscode`/`vscode-insiders` (`copilot/.../getting-started/vscode-node/commands.ts:16`–17), regardless of `urlProtocol`.
-- **Verdict:** class **3**, but for deep links and OS-registration collisions rather than GitHub sign-in. Rename it in Step B together with a URL-handler entry, and test both sign-in and a deep link.
+**Which sign-in flows run today.**
+- `extensions/github-authentication/src/config.ts:17`–19 contains the client id `01ab8ac9400c4e429b23` and **no client secret**.
+- `getFlows` therefore drops the flows marked `supportsNoClientSecret: false` (`extensions/github-authentication/src/flows.ts:641`–643): local-server (`extensions/github-authentication/src/flows.ts:304`) and URL-handler (`extensions/github-authentication/src/flows.ts:210`).
+- `code-oss` is commented out of `VALID_DESKTOP_CALLBACK_SCHEMES` (`extensions/github-authentication/src/common/env.ts:8`–20), so this build counts as an unsupported client (`extensions/github-authentication/src/flows.ts:645`–651).
+- The remaining flows are **device code** (`extensions/github-authentication/src/flows.ts:389`–455, no callback URI) and **PAT** (`extensions/github-authentication/src/flows.ts:525`–537). `github-authentication.preferDeviceCodeFlow` only reorders them (`extensions/github-authentication/src/flows.ts:655`–660).
 
-### 3.4 Copilot: what it reads from product identity
+**So `urlProtocol` is not on the current GitHub sign-in path.**
+- The callback URI is still computed (`extensions/github-authentication/src/githubServer.ts:191`), but only the excluded flows use it.
+- A rename to `noesis` leaves the client unsupported, so the same flows run.
+- Adding `noesis` to the supported list would remove PAT (`extensions/github-authentication/src/flows.ts:536`) and gain nothing without a client secret.
+- The redirect endpoints are fixed to `https://vscode.dev/redirect` (`extensions/github-authentication/src/githubServer.ts:24`–25, `:131`–152).
+
+**Where `urlProtocol` does matter.**
+- **Microsoft auth:** it builds `${uriScheme}://vscode.microsoft-authentication` callbacks (`extensions/microsoft-authentication/src/node/authProvider.ts:246`, `:384`).
+- **Copilot plan upgrade:** the redirect target is `${urlProtocol}://GitHub.copilot-chat/upgrade-success` (`src/vs/workbench/contrib/chat/browser/chatSetup/chatSetup.ts:139`–140). On Linux it can only reach the app through an installed `x-scheme-handler` entry (`resources/linux/code-url-handler.desktop:11`). The dev launch has no such entry, so this redirect already fails today.
+- **Copilot getting-started (pre-existing issue):** the command hard-codes `vscode`/`vscode-insiders` (`extensions/copilot/src/extension/getting-started/vscode-node/commands.ts:16`–17).
+
+### 3.4 What Copilot reads from product identity
 
 | Requirement | Source | Branding impact |
 | --- | --- | --- |
-| `defaultChatAgent.*` (IDs, provider ids, scopes, URLs, commands) | `product.json:90`–158 | Must stay verbatim. |
-| `trustedExtensionAuthAccess`, `builtInExtensionsEnabledWithAutoUpdates` | `product.json:159`–169, `:245` | Must stay. |
-| `version` ≥ 1.149.0 (`engines`, `Editor-Version`) | `package.json:3`, `copilot/package.json:25` | Must stay. |
-| `commit`, `date` from `appRoot/product.json` | `loggingActions.ts:80`, `:651`–684; `microsoftExperimentationService.ts:59` | Diagnostics only; unaffected. |
-| `appName` contains `OSS`/`Insiders` | `extension/vscode/extension.ts:44` | §3.1; verify activation. |
-| `INTEGRATION_ID = 'code-oss'` | `copilot/src/platform/endpoint/common/licenseAgreement.ts:12` | A Copilot-internal constant, **not** read from product.json. Do not change: it identifies the integration to the Copilot API **(external, unverified)**. |
-| Copilot `uriScheme` | `envServiceImpl.ts:67`, `copilotDebugCommandContribution.ts:300` | Debug deep link and telemetry metadata only. |
+| `defaultChatAgent.*` | `product.json:90`–158 | Keep verbatim (row 27; §3.8). |
+| `trustedExtensionAuthAccess`, `builtInExtensionsEnabledWithAutoUpdates` | `product.json:159`–169, `:245` | Keep. |
+| `version` ≥ 1.149.0 | `package.json:3`, `extensions/copilot/package.json:25` | Keep (§3.2). |
+| `commit`, `date` | `extensions/copilot/src/extension/log/vscode-node/loggingActions.ts:80`, `:651`–684; `extensions/copilot/src/platform/telemetry/vscode-node/microsoftExperimentationService.ts:59` | Diagnostics only. |
+| `appName` contains `OSS` | `extensions/copilot/src/extension/extension/vscode/extension.ts:44` | §3.1; tested in B1. |
+| `INTEGRATION_ID = 'code-oss'` | `extensions/copilot/src/platform/endpoint/common/licenseAgreement.ts:12` | A Copilot constant, **not** read from `product.json`. It identifies the integration to the Copilot API **(external, unverified)**. Keep. |
+| `uriScheme` | `extensions/copilot/src/platform/env/vscode/envServiceImpl.ts:67`; `extensions/copilot/src/extension/onboardDebug/vscode-node/copilotDebugCommandContribution.ts:300` | Debug deep link and metadata only. |
 
 No in-tree Copilot code compares `nameShort`, `applicationName` or `dataFolderName`.
 
-### 3.5 Secret storage naming
+### 3.5 Secret storage naming and decryption failure
 
-- **Key names are product-independent.**
-  - Extension secrets: `JSON.stringify({extensionId, key})` (`mainThreadSecretState.ts:90`–91), prefixed `secret://` (`platform/secrets/common/secrets.ts:19`–26).
-  - GitHub session: service id `github.auth` (`github-authentication/src/github.ts:231`–235), giving `{"extensionId":"vscode.github-authentication","key":"github.auth"}` (`secrets.ts:82`–84).
-  - Noesis API key: `noesis.explain.openaiCompatible.apiKey` (`noesisExplain/common/explain.ts:325`).
-  - No keyring service name is built from `nameShort`, `applicationName` or `urlProtocol`. The exception is web: `${urlProtocol}.loginAccount` (`authenticationService.ts:35`, `code/browser/workbench/workbench.ts:242`), which is not used by desktop.
-- **Storage location depends on the product.**
-  - Ciphertext lives in `StorageScope.APPLICATION`, i.e. `<user-data>/User/globalStorage/state.vscdb` (`secrets.ts:203`–222). The shared scope is used only on Windows (`secrets.ts:122`–124).
-  - Encryption is Electron `safeStorage` (`encryptionMainService.ts:18`–67). On Linux its key lives in the OS keyring under an entry named from the **Electron app name**. That name is packaged `nameShort` (`gulpfile.vscode.ts:185`) or dev `code-oss-dev` (`package.json:2`) **(external, unverified)**.
-  - `--password-store` is persisted in `argv.json` under `dataFolderName` (`secretStorageService.ts:79`–80, `encryptionMainService.ts:27`).
-- **Consequence:** changing `nameShort` (packaged) or `package.json` `name` (dev) can make previously stored secrets undecryptable **even if the data files are copied**. Expect to sign in again to GitHub and re-enter the Explain API key; no data is corrupted.
+**Key names do not depend on the product.**
+- Extension secrets use the key `JSON.stringify({extensionId, key})` (`src/vs/workbench/api/browser/mainThreadSecretState.ts:90`–91), with the prefix `secret://` (`src/vs/platform/secrets/common/secrets.ts:19`–26).
+- The GitHub session key is `github.auth` (`extensions/github-authentication/src/github.ts:231`–235; full key at `src/vs/platform/secrets/common/secrets.ts:82`–84).
+- The Explain API key is `noesis.explain.openaiCompatible.apiKey` (`src/vs/workbench/contrib/noesisExplain/common/explain.ts:325`).
+- No key is derived from a product name. The one exception is the web-only `${urlProtocol}.loginAccount` (`src/vs/workbench/services/authentication/browser/authenticationService.ts:35`, `src/vs/code/browser/workbench/workbench.ts:242`).
+
+**Storage location and encryption identity do depend on the product.**
+- Ciphertext is stored in application storage (`src/vs/platform/secrets/common/secrets.ts:203`–222). On Linux that is `<user-data>/User/globalStorage/state.vscdb` (`src/vs/platform/storage/electron-main/storageMain.ts:294`–298, `src/vs/platform/userDataProfile/common/userDataProfile.ts:196`).
+- Values are encrypted with Electron `safeStorage` (`src/vs/platform/encryption/electron-main/encryptionMainService.ts:18`–67). On Linux its master key sits in the OS keyring under an entry named after the **Electron app name**: packaged `nameShort` (`build/gulpfile.vscode.ts:185`) or dev `code-oss-dev` (`package.json:2`) **(external, unverified)**.
+- `--password-store` is persisted in `argv.json` under `dataFolderName` (`src/vs/workbench/services/secrets/electron-browser/secretStorageService.ts:79`–80, `src/vs/platform/encryption/electron-main/encryptionMainService.ts:27`).
+
+**A failed decryption deletes the secret.** `SecretStorageService.get` catches any decryption error, logs it and **removes the stored ciphertext** before returning `undefined` (`src/vs/platform/secrets/common/secrets.ts:139`–160, removal at `:153`–155). The cases differ:
+
+| Situation | Result |
+| --- | --- |
+| Fresh, separate profile after a rename (new `nameShort`, so a new user-data dir) | Old `state.vscdb` is never opened and is left untouched. Users sign in again to GitHub and re-enter the Explain API key. |
+| Reopening or copying an existing `state.vscdb` under a different Electron app name or keyring entry, or a different `password-store` | Each secret that is read fails to decrypt and is **deleted from that database on access**. This destroys the ciphertext that the original identity could still have decrypted. |
+
+So the no-migration rule (§3.6) is also a data-safety rule:
+- Never point a renamed build at an existing profile with `--user-data-dir`.
+- Never copy `globalStorage/state.vscdb` without first backing it up.
+- Changing the dev `package.json` `name` has the same effect on `~/.config/code-oss-dev`, because that path is hard-coded and does not move.
 
 ### 3.6 User settings and data
 
-What a renamed build would **not see** (left in place, not migrated, not deleted):
+A renamed build would **not see** these. They are left in place, not migrated and not deleted.
 
-| Rename | Packaged path left behind | Dev path left behind | Contents |
+| Rename | Packaged path left behind | Dev path left behind | Contents (with layout source) |
 | --- | --- | --- | --- |
-| `nameShort` | `~/.config/Code - OSS/` | none: dev is hard-coded to `~/.config/code-oss-dev` (`userDataPath.ts:47`–48) | `User/settings.json`, which includes `noesis.explain.provider`, `noesis.explain.languageModel.id` (model selection, `explain.ts:293`–305) and other `noesis.explain.*` settings.<br>Also: `keybindings.json`, `snippets/`, profiles, `globalStorage/state.vscdb` (encrypted secrets: GitHub session, Explain API key; Copilot and other extension global state), `workspaceStorage/`, `History/` (local history), `Backups/` (unsaved/hot-exit files), logs, `CachedExtensionVSIXs/`.<br>Noesis remote-disclosure consent is profile storage (`explainConsentService.ts:20`), so it is lost and **re-prompted** (fails safe). |
-| `dataFolderName` | `~/.vscode-oss/` | `~/.vscode-oss-dev/` | `extensions/` (user-installed VSIX extensions, not builtins/Copilot), `argv.json` (`password-store`, crash-reporter id, runtime flags), `policy.json`, agent sandbox temp. |
-| `sharedDataFolderName` | `~/.vscode-oss-shared/` | same | `sharedStorage/state.vscdb` (cross-app shared state). |
-| `package.json` `name` (dev) | — | keyring entry | Safe Storage key **(external, unverified)**. |
+| `nameShort` | `~/.config/Code - OSS/` | none: dev is hard-coded to `~/.config/code-oss-dev` (`src/vs/platform/environment/node/userDataPath.ts:47`–48) | Under `User/` (`src/vs/platform/environment/common/environmentService.ts:62`):<br>• `settings.json`, `keybindings.json`, `snippets/` (`src/vs/platform/userDataProfile/common/userDataProfile.ts:197`–200). Settings include `noesis.explain.provider` and `noesis.explain.languageModel.id` (`src/vs/workbench/contrib/noesisExplain/common/explain.ts:291`–306).<br>• `profiles/` (`src/vs/platform/userDataProfile/common/userDataProfile.ts:273`).<br>• `globalStorage/state.vscdb`: encrypted secrets and extension global state (§3.5).<br>• `workspaceStorage/` (`src/vs/platform/environment/common/environmentService.ts:92`).<br>• `History/` (`src/vs/platform/environment/common/environmentService.ts:95`).<br><br>At the user-data root:<br>• `Backups/` (`src/vs/platform/environment/electron-main/environmentMainService.ts:49`).<br>• `logs/` (`src/vs/platform/environment/common/environmentService.ts:79`–82).<br>• `CachedExtensionVSIXs/` (`src/vs/platform/environment/common/environmentService.ts:133`).<br><br>Noesis consent is profile storage (`src/vs/workbench/contrib/noesisExplain/browser/explainConsentService.ts:20`), so it is lost and asked for again (fails safe). |
+| `dataFolderName` | `~/.vscode-oss/` | `~/.vscode-oss-dev/` | `extensions/` (`src/vs/platform/environment/common/environmentService.ts:153`); `argv.json` (`:107`); `policy.json` (`:280`); agent sandbox temp (`src/vs/platform/agentHost/node/copilot/agentHostSandboxEngine.ts:88`). |
+| `sharedDataFolderName` | `~/.vscode-oss-shared/` | same | `sharedStorage/state.vscdb` (`src/vs/platform/storage/electron-main/storageMainService.ts:203`). |
+| Electron app name (`nameShort`, or dev `package.json` `name`) | keyring entry | keyring entry | Safe Storage master key **(external, unverified)**; see §3.5 for deletion on access. |
 
-**Rules:**
+**Rules.**
+- Nothing is migrated, copied, overwritten or deleted without founder approval.
+- A rename starts a fresh profile.
+- Any manual copy is a documented founder action that starts with a backup.
+- Noesis e2e harnesses are unaffected because they pass isolated `--user-data-dir` and `--extensions-dir` (`test/noesis/e2e/native.e2e.mjs:230`–248).
 
-- Noesis must not migrate, copy, overwrite or delete any of these without founder approval.
-- A rename starts with a fresh profile. An optional manual copy is a founder action, documented, not automated.
-- Noesis e2e harnesses are unaffected because they always pass isolated `--user-data-dir` / `--extensions-dir` (`native.e2e.mjs:230`–248).
+### 3.7 Native model selection (Noesis side)
 
-### 3.7 Native model selection
+- `noesis.explain.languageModel.id` stores a native model identifier. It is application-scoped and read only through the SEC-01 helper (`src/vs/workbench/contrib/noesisExplain/common/explain.ts:284`–306).
+- The consent origin is `lm:<vendor>/<extensionId>` (`src/vs/workbench/contrib/noesisExplain/common/providers/languageModelProvider.ts:32`–33).
+- Noesis resolves models with `lookupLanguageModel` / `selectLanguageModels` (`src/vs/workbench/contrib/noesisExplain/common/providers/languageModelProvider.ts:102`–109, `:173`, `:200`–221) and sends with `sendChatRequest` (`:141`).
+- The fixture vendor `noesis-fixture` / `noesis.explain-fixture` (`src/vs/workbench/contrib/noesisExplain/common/providers/nativeFixtureVendor.ts:23`) is independent of branding.
 
-- **Settings are already Noesis-named and product-independent.** `noesis.explain.languageModel.id` holds a native model identifier such as a `copilot` vendor model. Settings are application-scoped (SEC-01; `explain.ts:284`–306).
-- **Consent origin** is `lm:<vendor>/<extensionId>` (`languageModelProvider.ts:32`–33).
-- **Effect of branding:** none, apart from the data-location effect in §3.6.
-- **Fixture vendor:** `noesis-fixture` / `noesis.explain-fixture` (`nativeFixtureVendor.ts:23`) is unaffected.
+### 3.8 Native language-model registration (Copilot → `ILanguageModelsService`)
+
+**Chain, in order:**
+
+1. **Manifest.** Copilot declares the vendor `copilot` in `contributes.languageModelChatProviders` (`extensions/copilot/package.json:1609`–1613). It activates on `onStartupFinished` and `onLanguageModelChat:copilot` (`extensions/copilot/package.json:80`–82), with entry point `./dist/extension` (`extensions/copilot/package.json:90`).
+2. **Extension point.** `languageModelChatProviders` generates `onLanguageModelChatProvider:<vendor>` activation events (`src/vs/workbench/contrib/chat/common/languageModels.ts:1028`–1045). It registers vendors and rejects duplicates (`src/vs/workbench/contrib/chat/common/languageModels.ts:1320`–1346).
+3. **Enablement.** The extension must be enabled. The COP-01 fix skips the "disable chat until setup" migration only when there is **no `extensionsGallery`**. It identifies the chat extension through `defaultChatAgent.chatExtensionId` (`src/vs/workbench/services/extensionManagement/browser/extensionEnablementService.ts:114`–115, `:165`–169). Two further gates: workspace trust must be granted, and the `appName` gate must pass (`extensions/copilot/src/extension/extension/vscode/extension.ts:44`–49).
+4. **Activation.** `LanguageModelAccess` is created as a contribution (`extensions/copilot/src/extension/extension/vscode-node/contributions.ts:82`). It calls `vscode.lm.registerLanguageModelChatProvider('copilot', provider)` (`extensions/copilot/src/extension/conversation/vscode-node/languageModelAccess.ts:272`–279). Models are cleared when there is no GitHub session (`extensions/copilot/src/extension/conversation/vscode-node/languageModelAccess.ts:280`–285).
+5. **Extension host.** `src/vs/workbench/api/common/extHost.api.impl.ts:1941`–1942 → `src/vs/workbench/api/common/extHostLanguageModels.ts:161`–164 → RPC `$registerLanguageModelProvider(vendor)`.
+6. **Main thread.** `src/vs/workbench/api/browser/mainThreadLanguageModels.ts:98`–116 registers with `ILanguageModelsService`. It marks every model **not** from `defaultChatAgent.chatExtensionId` as BYOK (`:105`–115).
+7. **Service.** `ILanguageModelsService.registerLanguageModelProvider` throws for an unknown vendor or a duplicate registration (`src/vs/workbench/contrib/chat/common/languageModels.ts:1675`–1685).
+
+**Effect of branding identifiers on this chain:**
+
+| Identifier | Effect |
+| --- | --- |
+| `nameShort`, `applicationName`, `urlProtocol`, `dataFolderName`, `sharedDataFolderName`, `linux*`, icons, `win32*`, `darwin*` | **None.** No step reads them. Changing `nameShort` or `dataFolderName` loses the GitHub session (§3.5), so models disappear until the founder signs in again (step 4). |
+| `nameLong` (`appName`) | **Indirect.** It is the Copilot activation gate in step 3; expected to pass, tested in B1. |
+| `version` | **Direct.** It decides whether the Copilot manifest (`^1.149.0`) is accepted. Keep it. |
+| `defaultChatAgent.chatExtensionId`, `extensionsGallery` (absent) | **Direct.** They drive enablement (step 3) and the BYOK flag (step 6). Keep the first verbatim and leave the second absent. |
+| Extension id `GitHub.copilot-chat`, vendor `copilot` | **Direct.** These are registration and consent identities. Keep them. |
 
 ## 4. Coexistence with VS Code and other Code - OSS builds
 
@@ -157,21 +248,24 @@ What a renamed build would **not see** (left in place, not migrated, not deleted
 | --- | --- | --- | --- |
 | User data | `~/.config/Code` | `~/.config/Code - OSS` | `~/.config/code-oss-dev` |
 | Extensions / argv | `~/.vscode/` | `~/.vscode-oss/` | `~/.vscode-oss-dev/` |
-| Shared data | `~/.vscode-shared`, by analogy | `~/.vscode-oss-shared/` | `~/.vscode-oss-shared/` (not suffixed) |
+| Shared data | `~/.vscode-shared` (by analogy) | `~/.vscode-oss-shared/` | `~/.vscode-oss-shared/` (no suffix) |
 | URL scheme | `vscode` | `code-oss` | `code-oss` (not registered on Linux) |
 | Remote server data | `~/.vscode-server` | `~/.vscode-server-oss` | `~/.vscode-server-oss-dev` |
 
-- **VS Code:** Noesis never reads or writes Microsoft VS Code's `~/.vscode` or `~/.config/Code`, because every identifier above differs.
-- **Real collision risk is other Code - OSS-based builds.**
-  - Any other Code - OSS dev checkout on the machine shares `~/.config/code-oss-dev`, `~/.vscode-oss-dev` and `~/.vscode-oss-shared`.
-  - Other OSS distributions commonly use `~/.vscode-oss` for extensions **(external, unverified, e.g. VSCodium)**.
-  - The `code-oss` scheme can be claimed by whichever build registered last.
-- **Identifiers that must become Noesis-unique to isolate Noesis:** `dataFolderName`, `sharedDataFolderName`, `nameShort` (packaged user data), `urlProtocol`, `linuxDesktopName`, `applicationName`, `serverDataFolderName`.
-- **Dev builds stay on `code-oss-dev`** unless `userDataPath.ts:47`–48 is changed (an upstream file) or `--user-data-dir` is passed. Recommendation: keep the upstream file and use a Noesis launcher/desktop entry that passes `--user-data-dir`.
+**Microsoft VS Code.** Noesis never reads or writes `~/.vscode` or `~/.config/Code`. Every identifier above differs.
+
+**The real collision risk is other Code - OSS-based builds.**
+- Any other Code - OSS dev checkout shares `~/.config/code-oss-dev`, `~/.vscode-oss-dev` and `~/.vscode-oss-shared`.
+- Other OSS distributions commonly use `~/.vscode-oss` **(external, unverified)**.
+- The `code-oss` URL scheme goes to whichever build registered last.
+
+**Identifiers that must become Noesis-unique to isolate Noesis:** `dataFolderName`, `sharedDataFolderName`, `nameShort`, `urlProtocol`, `linuxDesktopName`, `applicationName` and `serverDataFolderName`.
+
+**Dev builds stay on `code-oss-dev`** unless `src/vs/platform/environment/node/userDataPath.ts:47`–48 is changed (an upstream file) or `--user-data-dir` is passed.
 
 ## 5. About dialog: adding Noesis identity concisely
 
-**Proposed text:**
+**Target text:**
 
 ```
 Noesis 0.2.2 (commit …)
@@ -179,63 +273,69 @@ Based on Code - OSS 1.149.0 · © Microsoft Corporation, MIT
 Electron … / Chromium … / Node.js … / V8 … / OS …
 ```
 
-**Implementation (Step A):**
+**Implementation:**
+1. Add an optional `noesisVersion` to `IProductConfiguration` (`src/vs/base/common/product.ts`) and to `product.json`.
+2. In `createNativeAboutDialogDetails` (`src/vs/platform/dialogs/electron-browser/dialog.ts:28`–42) and `createBrowserAboutDialogDetails` (`src/vs/workbench/browser/parts/dialogs/dialog.ts:55`–70), when `noesisVersion` is set:
+   - prepend `Noesis: {noesisVersion}`;
+   - relabel `Version:` as `Code - OSS: {version}`.
+3. Keep the Copilot runtime/SDK lines.
+4. Do not edit copyright strings (`build/lib/electron.ts:160`–161), licence files or source headers.
 
-- Add an optional `noesisVersion` to `IProductConfiguration` (`src/vs/base/common/product.ts`) and to `product.json`.
-- In `createNativeAboutDialogDetails` (`dialog.ts:28`–42), and in its web twin (`workbench/browser/parts/dialogs/dialog.ts:55`–70), prepend `Noesis: {noesisVersion}` and relabel `Version:` as `Code - OSS: {version}`. Both lines only when `noesisVersion` is set, so the upstream behaviour is unchanged otherwise.
-- The title follows `nameLong`.
-- Keep the Copilot runtime/SDK lines; they help support.
-- Do not edit copyright strings (`electron.ts:160`–161), licence files or source headers.
+The title stays `nameLong`, so it changes only in Step B1.
 
 ## 6. Recommended ordered change list for v0.2.2
 
-### Step A — safe visual and name changes (implementable now)
+### Step A — safe visual changes (implementable now)
+
+Step A changes no identifier that an extension, a data path, the OS or a service consumes.
 
 | # | Change | Where | Test |
 | --- | --- | --- | --- |
-| A1 | `nameLong` → `Noesis` (dev shows `Noesis Dev`) | `product.json:3` | Window title and About title show Noesis.<br>**Copilot still activates** (Developer: Show Running Extensions shows `GitHub.copilot-chat`), because of the `appName` gate in §3.1.<br>Explain e2e, native e2e and walkthrough e2e. |
-| A2 | Replace icon **contents**, keeping file names: `resources/linux/code.png` (1024²), `rpm/code.xpm`, `src/vs/workbench/browser/media/code-icon.svg`, `letterpress-*.svg`; optionally `resources/server/*`, `darwin/code.icns`, `win32/code*.{ico,png}` | files in row 7 | Dev window/taskbar icon (`windows.ts:234`), titlebar and Welcome logo. |
-| A3 | About dialog Noesis lines + `noesisVersion` field | §5 | About shows Noesis version and the Code - OSS version. Copy button output. Unit test for the details builder if one exists or is added. |
-| A4 | `reportIssueUrl` → Noesis repository issues | `product.json:34` | Help → Report Issue opens the Noesis repo. |
-| A5 | Desktop/AppStream text: `Comment=`, `Keywords=`, AppStream summary, description, URL and screenshot. Prefer Noesis-owned copies over editing the upstream templates where practical. | `resources/linux/code.desktop:3`, `:13`; `code.appdata.xml:7`–17 | Only affects deb/rpm; inspect the generated files. |
-| A6 | Optional founder-local desktop entry in `~/.local/share/applications/`: `Name=Noesis`, `Exec=<checkout>/scripts/code.sh --user-data-dir … --extensions-dir …`, `Icon=<path to new png>`, `StartupWMClass=` set to the observed WM class | outside repo, documentation only | Launch from the app menu, then `xprop WM_CLASS` (X11) or `app_id` (Wayland) to set `StartupWMClass`. The taskbar groups the window under the Noesis icon. |
-
-Step A leaves every data path, scheme, ID, version and service contract unchanged.
+| A1 | Replace icon **contents**, keeping file names: `resources/linux/code.png` (1024²), `resources/linux/rpm/code.xpm`, `src/vs/workbench/browser/media/code-icon.svg`, `src/vs/workbench/browser/parts/editor/media/letterpress-*.svg`. Optional: `resources/server/*`, `resources/darwin/code.icns`, `resources/win32/code*.{ico,png}`. | Icon asset table (§2) | Dev window/taskbar icon (`src/vs/platform/windows/electron-main/windows.ts:234`); title-bar and Welcome logo. |
+| A2 | About-dialog Noesis lines and `noesisVersion` field (title unchanged until B1) | §5 | About shows the Noesis and Code - OSS versions; Copy button output; unit test for the details builder. |
+| A3 | `reportIssueUrl` → Noesis repository issues | `product.json:34` | Help → Report Issue opens the Noesis repository. |
+| A4 | Desktop and AppStream text: `Comment=`, `Keywords=`, summary, description, URL, screenshot | `resources/linux/code.desktop:3`, `:13`; `resources/linux/code.appdata.xml:7`–17 | Inspect generated deb/rpm files. |
+| A5 | Founder-local desktop entry in `~/.local/share/applications/`: `Name=Noesis`, `Exec=<checkout>/scripts/code.sh --user-data-dir … --extensions-dir …`, `Icon=<new png>`, `StartupWMClass=` set to the observed class | Outside the repo; documentation only | Launch from the menu. Read the class with `xprop WM_CLASS` (X11) or `app_id` (Wayland), then set `StartupWMClass`. |
+| A6 | Optional: a `window.title` user setting (row 4a) | User settings | Title shows the configured text. |
 
 ### Step B — identity changes (each needs approval and the named tests)
 
-**Order:** B1 → B2 → B3 → B4. Ship each as one PR with a fresh profile; do **not** migrate data.
+Order: B1 → B5. Ship one PR per step, use a fresh profile and do **not** migrate data.
 
 | # | Change | Effect | Required tests |
 | --- | --- | --- | --- |
-| B1 | `dataFolderName` `.noesis`, `sharedDataFolderName` `.noesis-shared` | Packaged and dev extensions dir, `argv.json` and shared storage move to `~/.noesis[-dev]`, `~/.noesis-shared`. | Fresh-profile launch; confirm nothing new appears under `~/.vscode-oss*` (with `--user-data-dir`).<br>Install a VSIX and confirm it activates.<br>Builtins and Copilot still listed.<br>Explain, native and walkthrough e2e. |
-| B2 | `nameShort` `Noesis` (packaged user data `~/.config/Noesis`; Electron app name and keyring entry change) | Packaged profile starts fresh; secrets need re-entry. Dev unaffected (hard-coded `code-oss-dev`). | **Packaged build**: GitHub sign-in round trip (device code) → Accounts shows the user → restart → session persists (keyring decrypt).<br>Copilot model listing in **Select Explain Model** shows `copilot` models.<br>Explain with a Copilot model (founder, manual).<br>Set and use the Explain API key; restart; key persists.<br>`missionControlHost.ts:278` label becomes `Noesis` (cosmetic). |
-| B3 | `applicationName` `noesis`; `linuxIconName` `noesis`; `linuxDesktopName` reverse-DNS chosen by the founder | Binary `.build/electron/noesis`. **Re-run `node build/lib/electron.ts` / preLaunch first**, otherwise `scripts/code.sh` (and e2e with `VSCODE_SKIP_PRELAUNCH=1`) fail. deb/rpm names, `StartupWMClass`, `X-Client-Application: noesis/1.149.0`. | `scripts/code.sh` launch.<br>All three e2e harnesses.<br>Packaged deb/rpm install: menu entry, icon, WM grouping.<br>GitHub sign-in round trip (metadata header change).<br>Copilot model listing. |
-| B4 | `urlProtocol` `noesis` + install a URL-handler entry (`x-scheme-handler/noesis`) for the founder launch | `vscode.env.uriScheme` = `noesis`. Deep links, Copilot upgrade redirect, Microsoft-auth callbacks. | `xdg-open 'noesis://GitHub.copilot-chat/upgrade-success'` reaches the running app.<br>GitHub sign-in round trip (still device code/PAT; confirm the flow list is unchanged).<br>Copilot sign-in and model listing.<br>An extension calling `vscode.env.asExternalUri(noesis://…)`. |
-| B5 (defer) | `serverApplicationName`, `serverDataFolderName`, `tunnelApplicationName`, `darwinBundleIdentifier`, all `win32*` ids (new GUIDs) | Remote/macOS/Windows only; not built today. | Only when those targets are built: remote connect, installer and update. |
+| B1 | `nameLong` `Noesis` (dev shows `Noesis Dev`) | Window title, About, menus, `.desktop` `Name`, and `vscode.env.appName` (§3.1). | **Copilot still activates:** Developer: Show Running Extensions lists `GitHub.copilot-chat` (gate at `extensions/copilot/src/extension/extension/vscode/extension.ts:44`–49).<br>**Select Explain Model** lists `copilot` models after sign-in.<br>Explain with Copilot (founder, manual).<br>Explain, native and walkthrough e2e. |
+| B2 | `dataFolderName` `.noesis`, `sharedDataFolderName` `.noesis-shared` | Extensions, `argv.json` and shared storage move to `~/.noesis[-dev]` and `~/.noesis-shared`. | Fresh-profile launch, then check that nothing new appears under `~/.vscode-oss*`.<br>VSIX install and activation.<br>Builtins and Copilot listed.<br>All three e2e harnesses. |
+| B3 | `nameShort` `Noesis` | Packaged user data moves to `~/.config/Noesis`; new keyring entry. | **Packaged build:**<br>• GitHub device-code sign-in → restart → session persists.<br>• Copilot model listing.<br>• Explain API key persists across a restart.<br>• Confirm the old `~/.config/Code - OSS` is untouched (§3.5). |
+| B4 | `applicationName` `noesis`; `linuxIconName` `noesis`; `linuxDesktopName` (reverse-DNS chosen by the founder) | Binary becomes `.build/electron/noesis`. **Re-run `node build/lib/electron.ts` or preLaunch first**, or `scripts/code.sh` and `VSCODE_SKIP_PRELAUNCH=1` e2e runs fail.<br>**Do not build a `.deb`** until `resources/linux/debian/postinst.template:42` is guarded: a name other than `code-oss` makes it install the Microsoft apt repository and key.<br>Also changes the GitHub `X-Client-Application` header. | `scripts/code.sh` launch.<br>All three e2e harnesses.<br>GitHub sign-in round trip.<br>Copilot model listing.<br>If packaging: inspect the generated `postinst`, then deb/rpm install (menu, icon, WM grouping). |
+| B5 | `urlProtocol` `noesis`, plus an `x-scheme-handler/noesis` desktop entry for the founder launch | `vscode.env.uriScheme`, deep links, Copilot upgrade redirect, Microsoft-auth callbacks. | `xdg-open 'noesis://GitHub.copilot-chat/upgrade-success'` reaches the app.<br>GitHub sign-in: flows still device code / PAT.<br>Copilot listing.<br>An extension `asExternalUri(noesis://…)` round trip. |
+| B6 (defer) | `serverApplicationName`, `serverDataFolderName`, tunnel names, `darwin*`, all `win32*` (with new GUIDs) | Remote, macOS and Windows only. | Only when those targets are built. |
 
-### Step C — intentionally preserve
+### Step C — preserve intentionally
 
 | Identifier | Reason |
 | --- | --- |
-| `version`, `date`, `commit` semantics (`package.json:3`, build stamp) | Extension engine checks, Copilot `^1.149.0`, Copilot `Editor-Version`, GitHub client metadata (§3.2). The Noesis version goes in a separate field. |
-| `defaultChatAgent` (entire object) | Copilot setup, entitlement, token and commands contract (§3.4). |
+| `version`, `date`, `commit` semantics | Engine checks, Copilot `^1.149.0`, `Editor-Version`, GitHub metadata, LM registration (§3.2, §3.8). |
+| `defaultChatAgent`; `extensionsGallery` absent | Copilot setup, entitlement, enablement and BYOK flag (§3.8). |
 | `trustedExtensionAuthAccess`, `builtInExtensionsEnabledWithAutoUpdates` | Copilot auth trust and enablement (COP-01). |
-| Extension IDs `vscode.github-authentication`, `GitHub.copilot-chat`; GitHub client id; redirect URLs; `VALID_DESKTOP_CALLBACK_SCHEMES` | Secret keys and auth trust are keyed on them. The GitHub OAuth app is registered upstream; adding `noesis` as a supported client removes PAT without enabling any flow (§3.3). |
-| Copilot `INTEGRATION_ID = 'code-oss'` | Copilot API integration identity, independent of product.json. |
-| `noesis.explain.*` setting, secret and storage keys | Already Noesis-named; SEC-01 tests depend on them. |
-| `quality` (absent), `updateUrl`, `releaseNotesUrl`, telemetry/crash fields (absent) | Adding them changes proposed-API rules, setting defaults, update and telemetry behaviour. |
-| `appHost` / `agentsTelemetryAppName` | Extension-visible host identity; unrelated to branding. |
-| Licence fields (`licenseName`, `licenseUrl`, `licenseFileName`), `LICENSE.txt`, `ThirdPartyNotices.txt`, copyright headers, Electron `companyName`/`copyright` (`electron.ts:160`–161) | Legal notices must be retained (MIT); out of scope. |
-| Gulp task names, `VSCode-linux-*` folder, `package.json` name `code-oss-dev` | Build-internal. Renaming conflicts with upstream merges; the dev `name` also keys the dev keyring entry. |
-| `userDataPath.ts:47`–48 dev `code-oss-dev` | Upstream file. Isolate dev profiles with `--user-data-dir` in the Noesis launcher instead. |
-| Existing user data under `~/.config/Code - OSS`, `~/.config/code-oss-dev`, `~/.vscode-oss*` | No migration, overwrite or deletion without founder approval. |
+| Extension ids, LM vendor `copilot`, GitHub client id, redirect URLs, `VALID_DESKTOP_CALLBACK_SCHEMES` | Secret keys, registration and auth flows (§3.3, §3.5, §3.8). |
+| Copilot `INTEGRATION_ID = 'code-oss'` | Copilot API integration identity. |
+| `noesis.explain.*` settings, secret and storage keys | Already Noesis-named; SEC-01 tests depend on them. |
+| `quality`, `updateUrl`, `releaseNotesUrl`, telemetry/crash fields (all absent); `appHost` | Behaviour, privacy and API gating (rows 22, 23, 25). |
+| Licence fields, `LICENSE.txt`, `ThirdPartyNotices.txt`, copyright headers, Electron `companyName`/`copyright` | MIT notices must be retained; out of scope. |
+| Gulp task names, `VSCode-linux-*` folder, `package.json` name `code-oss-dev`, `src/vs/platform/environment/node/userDataPath.ts:47`–48 | Upstream build files: renaming adds merge cost, and the dev `name` keys the dev keyring entry (§3.5). |
+| Existing data in `~/.config/Code - OSS`, `~/.config/code-oss-dev`, `~/.vscode-oss*` | No migration, overwrite or deletion without approval. Decryption failures delete secrets (§3.5). |
 
 ## 7. Summary
 
-- **Visual branding is cheap and safe (Step A).** The user-visible name is `nameLong` (window title, About, menus, `vscode.env.appName`). Icons are file replacements, and the Linux dev and tarball window icon is always `resources/linux/code.png`. Copilot's `appName.includes('OSS')` gate should not block a builtin extension, but must be checked once.
-- **Data identity is product-driven.** `nameShort` sets the packaged user-data dir and Electron app/keyring name. `dataFolderName` sets the extensions dir and `argv.json`. Dev builds always use `~/.config/code-oss-dev` and `~/.vscode-oss-dev`. Renaming means a fresh profile and signing in again. Nothing must be migrated without approval.
-- **Secret key names are product-independent.** Only their storage file and keyring entry follow the product.
-- **GitHub sign-in in this build uses device code/PAT.** There is no client secret and `code-oss` is unsupported, so `urlProtocol` is not on that path. It does matter for deep links, the Copilot upgrade redirect and Microsoft-auth callbacks.
-- **Never change for branding:** `version`, `defaultChatAgent`, auth trust lists, extension IDs, Copilot `INTEGRATION_ID` and licences.
-- **Noesis code is identity-agnostic.** Explain, walkthrough and native-model selection have no product-name dependency.
+- **Step A is visual only:** icons, About lines (`noesisVersion`), issue URL, desktop/AppStream text, a local desktop entry. The Linux dev window icon is `resources/linux/code.png`.
+- **`nameLong` is class 2, not visual.** It is `vscode.env.appName`, and Copilot gates activation on it, so it moved to Step B1 with an activation test.
+- **Data identity is product-driven.**
+  - `nameShort` sets the packaged user-data dir and the Electron/keyring name.
+  - `dataFolderName` sets the extensions dir and `argv.json`.
+  - Dev builds always use `~/.config/code-oss-dev`.
+- **Secret key names are product-independent, but a failed decryption deletes the secret.** A fresh profile is safe; reopening or copying an old database under a new identity destroys its secrets. Hence no migration without approval and a backup.
+- **GitHub sign-in uses device code or PAT** (no client secret, unsupported client), so `urlProtocol` affects deep links, the Copilot upgrade redirect and Microsoft auth, not GitHub sign-in.
+- **Native LM registration** (`copilot` vendor → `ILanguageModelsService`) depends on `version`, `defaultChatAgent`, the extension id and vendor, and the `appName` activation gate. It does not depend on names, folders, schemes or icons.
+- **Packaging trap:** a `.deb` built with `applicationName` other than `code-oss` adds Microsoft's apt repository.
+- **Noesis code is identity-agnostic.**
