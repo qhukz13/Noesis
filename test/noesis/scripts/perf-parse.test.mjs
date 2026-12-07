@@ -917,14 +917,32 @@ describe('extension mode launch args and descriptions', () => {
 			extensionsEnabled: false,
 			disableBuiltins: ['GitHub.copilot-chat', 'vscode.git', '  GitHub.copilot-chat  ', ''],
 		});
-		assert.ok(attrArgs.includes('--disable-extensions'));
+		// Never emit both --disable-extensions and --disable-extension= (environmentService.ts:206-218).
+		assert.equal(attrArgs.includes('--disable-extensions'), false);
 		assert.deepEqual(
 			attrArgs.filter(a => a.startsWith('--disable-extension=')),
 			['--disable-extension=GitHub.copilot-chat', '--disable-extension=vscode.git']
 		);
-		const attrDesc = describeExtensionMode(false, ['GitHub.copilot-chat', 'vscode.git']);
-		assert.match(attrDesc, /user extensions disabled, built-in extensions enabled/);
-		assert.match(attrDesc, /disabled built-ins: GitHub\.copilot-chat, vscode\.git/);
+		assert.equal(
+			describeExtensionMode(false, ['GitHub.copilot-chat', 'vscode.git']),
+			'built-ins enabled except: GitHub.copilot-chat, vscode.git; isolated extensions dir (empty)'
+		);
+
+		// Combining --extensions with --disable-builtin produces the same per-id flags and mode.
+		const combinedArgs = buildCodeLaunchArgs({
+			...base,
+			extensionsEnabled: true,
+			disableBuiltins: ['GitHub.copilot-chat'],
+		});
+		assert.equal(combinedArgs.includes('--disable-extensions'), false);
+		assert.deepEqual(
+			combinedArgs.filter(a => a.startsWith('--disable-extension=')),
+			['--disable-extension=GitHub.copilot-chat']
+		);
+		assert.equal(
+			describeExtensionMode(true, ['GitHub.copilot-chat']),
+			'built-ins enabled except: GitHub.copilot-chat; isolated extensions dir (empty)'
+		);
 	});
 });
 

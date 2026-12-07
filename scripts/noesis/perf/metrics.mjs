@@ -1172,20 +1172,27 @@ export function normalizeDisableBuiltins(disableBuiltins = []) {
 /**
  * Honest human-readable description of the extension mode.
  * Upstream `--disable-extensions` only disables non-built-in user extensions
- * (`src/vs/workbench/services/extensionManagement/browser/extensionEnablementService.ts:531`);
- * built-in extensions remain enabled by default unless explicitly disabled via
- * `--disable-builtin <id>`.
+ * (`src/vs/workbench/services/extensionManagement/browser/extensionEnablementService.ts:531`)
+ * and takes precedence over `--disable-extension=<id>`
+ * (`src/vs/platform/environment/common/environmentService.ts:206-218`), so when
+ * `--disable-builtin <id>` is specified we omit `--disable-extensions` and rely on
+ * the empty per-run isolated `--extensions-dir`.
  */
 export function describeExtensionMode(extensionsEnabled = false, disableBuiltins = []) {
-	const base = extensionsEnabled
+	const disabled = normalizeDisableBuiltins(disableBuiltins);
+	if (disabled.length > 0) {
+		return `built-ins enabled except: ${disabled.join(', ')}; isolated extensions dir (empty)`;
+	}
+	return extensionsEnabled
 		? 'user extensions-dir enabled too (isolated dir is empty unless populated; built-in extensions enabled)'
 		: 'user extensions disabled, built-in extensions enabled';
-	const disabled = normalizeDisableBuiltins(disableBuiltins);
-	return disabled.length > 0 ? `${base}; disabled built-ins: ${disabled.join(', ')}` : base;
 }
 
 /**
  * Pure helper building the argv array passed to `bash` for launching `./scripts/code.sh`.
+ * Never emits both `--disable-extensions` and `--disable-extension=<id>`:
+ * `src/vs/platform/environment/common/environmentService.ts:206-218` returns `true`
+ * for `--disable-extensions` before inspecting `--disable-extension`.
  */
 export function buildCodeLaunchArgs({
 	workspace,
@@ -1210,11 +1217,15 @@ export function buildCodeLaunchArgs({
 		'--disable-telemetry',
 		'--disable-updates',
 	];
-	if (!extensionsEnabled) {
+	const disabled = normalizeDisableBuiltins(disableBuiltins);
+	if (disabled.length > 0) {
+		// Omit `--disable-extensions` so upstream `environmentService.ts:206-218`
+		// honors `--disable-extension=<id>`; the isolated `--extensions-dir` is empty.
+		for (const id of disabled) {
+			args.push(`--disable-extension=${id}`);
+		}
+	} else if (!extensionsEnabled) {
 		args.push('--disable-extensions');
-	}
-	for (const id of normalizeDisableBuiltins(disableBuiltins)) {
-		args.push(`--disable-extension=${id}`);
 	}
 	return args;
 }

@@ -68,10 +68,10 @@ PATH="$HOME/.local/share/noesis-toolchain/node-v24.22.3-linux-x64/bin:$PATH" \
     --out "$out"
 ```
 
-Extension modes (matching upstream `extensionEnablementService.ts:531`, where `--disable-extensions` only disables non-built-in user extensions):
+Extension modes (matching upstream `extensionEnablementService.ts:531` and `environmentService.ts:206-218`):
 - **Default:** user extensions disabled (`--disable-extensions`), **built-in extensions enabled** (for realistic A/B baselines).
 - **`--extensions`:** enables the isolated user `--extensions-dir` too (the per-run isolated directory is empty unless populated, so in practice the two modes are identical unless extensions are installed into it).
-- **`--disable-builtin <id>` (repeatable):** passes `--disable-extension=<id>` to `code.sh` to attribute built-in extension cost, e.g. `--disable-builtin GitHub.copilot-chat --disable-builtin vscode.git`.
+- **`--disable-builtin <id>` (repeatable):** passes `--disable-extension=<id>` to `code.sh` and omits `--disable-extensions` (because upstream `environmentService.ts:206-218` short-circuits on `--disable-extensions` before reading `--disable-extension`; the per-run isolated `--extensions-dir` is empty so no user extensions exist). Reported as `built-ins enabled except: <ids>; isolated extensions dir (empty)`. Example: `--disable-builtin GitHub.copilot-chat --disable-builtin vscode.git`.
 
 Add `--workspace-readonly /path/to/large-repo` (optionally with `--file path/to/file.ts`) to open an existing repository directly without copying or modifying it.
 
