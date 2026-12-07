@@ -60,9 +60,10 @@ if [[ ! -x "${CODE_SH}" ]]; then
 fi
 
 cd -- "${REPO_ROOT}"
-# Execute via a relative path because upstream scripts/code.sh:9 runs unquoted
-# `readlink -f $0`, which breaks root resolution if $0 contains spaces.
-exec ./scripts/code.sh \
+# Invoke via /usr/bin/env so Bash's `exec` builtin does not expand a relative
+# script path to an absolute pathname before execve: upstream scripts/code.sh:9
+# runs unquoted `readlink -f $0`, which breaks root resolution if $0 contains spaces.
+exec /usr/bin/env -- ./scripts/code.sh \
 	--user-data-dir "${USER_DATA_DIR}" \
 	--extensions-dir "${EXTENSIONS_DIR}" \
 	"$@"
