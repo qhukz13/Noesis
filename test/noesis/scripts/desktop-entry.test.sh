@@ -157,27 +157,34 @@ set -euo pipefail
 printf 'PWD=%s\n' "$(pwd -P)"
 printf 'PATH=%s\n' "${PATH}"
 printf 'VSCODE_SKIP_PRELAUNCH=%s\n' "${VSCODE_SKIP_PRELAUNCH-<unset>}"
+printf 'VSCODE_APPDATA=%s\n' "${VSCODE_APPDATA-<unset>}"
 printf 'VSCODE_PORTABLE=%s\n' "${VSCODE_PORTABLE-<unset>}"
+printf 'VSCODE_EXTENSIONS=%s\n' "${VSCODE_EXTENSIONS-<unset>}"
 for arg in "$@"; do
 	printf 'ARG=%s\n' "${arg}"
 done
 EOF
 chmod +x -- "${FAKE_REPO}/scripts/code.sh"
 
-# Default launch: isolated user-data and extensions, VSCODE_SKIP_PRELAUNCH cleared unless NOESIS_SKIP_PRELAUNCH=1
+# Default launch: isolated user-data and extensions, VSCODE_SKIP_PRELAUNCH cleared unless NOESIS_SKIP_PRELAUNCH=1,
+# and inherited VSCODE_APPDATA / VSCODE_PORTABLE / VSCODE_EXTENSIONS cleared so they cannot override profile dirs
 launch_default="$(
 	HOME="${TEST_HOME}" \
 	VSCODE_SKIP_PRELAUNCH=1 \
+	VSCODE_APPDATA="${TEST_HOME}/.config" \
+	VSCODE_PORTABLE="${TEST_HOME}/foreign-portable" \
+	VSCODE_EXTENSIONS="${TEST_HOME}/foreign-extensions" \
 	NOESIS_SKIP_PRELAUNCH= \
 	NOESIS_USER_DATA_DIR= \
 	NOESIS_EXTENSIONS_DIR= \
 	NOESIS_NODE_BIN= \
-	env -u VSCODE_PORTABLE \
 	"${FAKE_REPO}/scripts/noesis/launch.sh" --new-window "/tmp/my workspace"
 )"
 assert_line_present "${launch_default}" "PWD=${FAKE_REPO}" "launch-default"
 assert_line_present "${launch_default}" "VSCODE_SKIP_PRELAUNCH=<unset>" "launch-default"
+assert_line_present "${launch_default}" "VSCODE_APPDATA=<unset>" "launch-default"
 assert_line_present "${launch_default}" "VSCODE_PORTABLE=<unset>" "launch-default"
+assert_line_present "${launch_default}" "VSCODE_EXTENSIONS=<unset>" "launch-default"
 assert_line_present "${launch_default}" "ARG=--user-data-dir" "launch-default"
 assert_line_present "${launch_default}" "ARG=${TEST_HOME}/.noesis-dev/user-data" "launch-default"
 assert_line_present "${launch_default}" "ARG=--extensions-dir" "launch-default"
@@ -190,15 +197,19 @@ assert_not_present "${launch_default}" "--password-store" "launch-default"
 CUSTOM_NODE_BIN="${TMP_ROOT}/custom-node/bin"
 launch_custom="$(
 	HOME="${TEST_HOME}" \
+	VSCODE_APPDATA="${TEST_HOME}/.config" \
+	VSCODE_PORTABLE="${TEST_HOME}/foreign-portable" \
+	VSCODE_EXTENSIONS="${TEST_HOME}/foreign-extensions" \
 	NOESIS_SKIP_PRELAUNCH=1 \
 	NOESIS_USER_DATA_DIR="${TMP_ROOT}/ud" \
 	NOESIS_EXTENSIONS_DIR="${TMP_ROOT}/ext" \
 	NOESIS_NODE_BIN="${CUSTOM_NODE_BIN}" \
-	env -u VSCODE_PORTABLE \
 	"${FAKE_REPO}/scripts/noesis/launch.sh" /some/folder
 )"
 assert_line_present "${launch_custom}" "VSCODE_SKIP_PRELAUNCH=1" "launch-custom"
+assert_line_present "${launch_custom}" "VSCODE_APPDATA=<unset>" "launch-custom"
 assert_line_present "${launch_custom}" "VSCODE_PORTABLE=<unset>" "launch-custom"
+assert_line_present "${launch_custom}" "VSCODE_EXTENSIONS=<unset>" "launch-custom"
 assert_line_present "${launch_custom}" "ARG=${TMP_ROOT}/ud" "launch-custom"
 assert_line_present "${launch_custom}" "ARG=${TMP_ROOT}/ext" "launch-custom"
 assert_line_present "${launch_custom}" "ARG=/some/folder" "launch-custom"
@@ -206,6 +217,51 @@ if ! grep -Fq -- "PATH=${CUSTOM_NODE_BIN}:" <<< "${launch_custom}"; then
 	fail "launch-custom: expected NOESIS_NODE_BIN prepended to PATH"
 fi
 assert_not_present "${launch_custom}" "--password-store" "launch-custom"
+
+# Reject duplicate/conflicting profile flags forwarded on the command line
+dup_err=""
+if dup_err="$(HOME="${TEST_HOME}" "${FAKE_REPO}/scripts/noesis/launch.sh" --user-data-dir "${TEST_HOME}/.config/Code" 2>&1)"; then
+	fail "launch.sh must reject --user-data-dir argument"
+fi
+if ! grep -Fq -- "NOESIS_USER_DATA_DIR" <<< "${dup_err}"; then
+	fail "expected guidance to use NOESIS_USER_DATA_DIR (got: ${dup_err})"
+fi
+
+if dup_err="$(HOME="${TEST_HOME}" "${FAKE_REPO}/scripts/noesis/launch.sh" "--user-data-dir=${TEST_HOME}/.config/Code" 2>&1)"; then
+	fail "launch.sh must reject --user-data-dir= argument"
+fi
+if ! grep -Fq -- "NOESIS_USER_DATA_DIR" <<< "${dup_err}"; then
+	fail "expected guidance to use NOESIS_USER_DATA_DIR for = form (got: ${dup_err})"
+fi
+
+if dup_err="$(HOME="${TEST_HOME}" "${FAKE_REPO}/scripts/noesis/launch.sh" --extensions-dir "${TEST_HOME}/.vscode/extensions" 2>&1)"; then
+	fail "launch.sh must reject --extensions-dir argument"
+fi
+if ! grep -Fq -- "NOESIS_EXTENSIONS_DIR" <<< "${dup_err}"; then
+	fail "expected guidance to use NOESIS_EXTENSIONS_DIR (got: ${dup_err})"
+fi
+
+if dup_err="$(HOME="${TEST_HOME}" "${FAKE_REPO}/scripts/noesis/launch.sh" "--extensions-dir=${TEST_HOME}/.vscode/extensions" 2>&1)"; then
+	fail "launch.sh must reject --extensions-dir= argument"
+fi
+if ! grep -Fq -- "NOESIS_EXTENSIONS_DIR" <<< "${dup_err}"; then
+	fail "expected guidance to use NOESIS_EXTENSIONS_DIR for = form (got: ${dup_err})"
+fi
+
+if dup_err="$(HOME="${TEST_HOME}" "${FAKE_REPO}/scripts/noesis/launch.sh" --extensionHomePath "${TEST_HOME}/.vscode/extensions" 2>&1)"; then
+	fail "launch.sh must reject --extensionHomePath deprecated alias"
+fi
+
+# Arguments after -- are positional and must still be forwarded untouched
+launch_after_dash="$(
+	HOME="${TEST_HOME}" \
+	NOESIS_USER_DATA_DIR= \
+	NOESIS_EXTENSIONS_DIR= \
+	"${FAKE_REPO}/scripts/noesis/launch.sh" -- --user-data-dir
+)"
+assert_line_present "${launch_after_dash}" "ARG=--" "launch-after-dash"
+assert_line_present "${launch_after_dash}" "ARG=--user-data-dir" "launch-after-dash"
+assert_line_present "${launch_after_dash}" "ARG=${TEST_HOME}/.noesis-dev/user-data" "launch-after-dash"
 
 # Ensure no ~/.vscode* or ~/.config* paths were created in TEST_HOME
 shopt -s nullglob

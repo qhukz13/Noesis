@@ -15,6 +15,29 @@ REPO_ROOT="$(cd -- "${SCRIPT_DIR}/../.." && pwd -P)"
 USER_DATA_DIR="${NOESIS_USER_DATA_DIR:-${HOME}/.noesis-dev/user-data}"
 EXTENSIONS_DIR="${NOESIS_EXTENSIONS_DIR:-${HOME}/.noesis-dev/extensions}"
 
+for arg in "$@"; do
+	case "${arg}" in
+		--)
+			break
+			;;
+		--user-data-dir|--user-data-dir=*)
+			printf 'noesis launch: do not pass --user-data-dir; set NOESIS_USER_DATA_DIR instead\n' >&2
+			exit 2
+			;;
+		--extensions-dir|--extensions-dir=*|--extensionHomePath|--extensionHomePath=*)
+			printf 'noesis launch: do not pass --extensions-dir; set NOESIS_EXTENSIONS_DIR instead\n' >&2
+			exit 2
+			;;
+	esac
+done
+
+# Clear upstream environment variables that take precedence over or conflict
+# with --user-data-dir / --extensions-dir (see userDataPath.ts:52-70 and
+# environmentService.ts:138-151).
+unset VSCODE_APPDATA
+unset VSCODE_PORTABLE
+unset VSCODE_EXTENSIONS
+
 if [[ -n "${NOESIS_NODE_BIN:-}" ]]; then
 	export PATH="${NOESIS_NODE_BIN}:${PATH}"
 fi

@@ -139,7 +139,7 @@ See the [handoff demo](HANDOFF.md#demo). Verification is limited to Void Linux X
 
 Two scripts under `scripts/noesis/` launch the dev build with an isolated profile and manage a user-level Linux desktop entry:
 
-- **`scripts/noesis/launch.sh`**: launches `scripts/code.sh` from the checkout it lives in, always passing `--user-data-dir "${NOESIS_USER_DATA_DIR:-$HOME/.noesis-dev/user-data}"` and `--extensions-dir "${NOESIS_EXTENSIONS_DIR:-$HOME/.noesis-dev/extensions}"`, and forwarding any extra arguments. Optional environment variables:
+- **`scripts/noesis/launch.sh`**: launches `scripts/code.sh` from the checkout it lives in, always passing `--user-data-dir "${NOESIS_USER_DATA_DIR:-$HOME/.noesis-dev/user-data}"` and `--extensions-dir "${NOESIS_EXTENSIONS_DIR:-$HOME/.noesis-dev/extensions}"`, and forwarding any extra arguments. It clears inherited `VSCODE_APPDATA`, `VSCODE_PORTABLE`, and `VSCODE_EXTENSIONS` so they cannot override the isolated profile, and rejects conflicting `--user-data-dir` / `--extensions-dir` CLI arguments (use the `NOESIS_*` env vars instead). Optional environment variables:
   - `NOESIS_NODE_BIN`: prepended to `PATH` when set (for example, `$HOME/.local/share/noesis-toolchain/node-v24.22.3-linux-x64/bin`).
   - `NOESIS_SKIP_PRELAUNCH=1`: sets `VSCODE_SKIP_PRELAUNCH=1` to skip prelaunch checks when already built; otherwise `VSCODE_SKIP_PRELAUNCH` is unset.
   - `NOESIS_USER_DATA_DIR` / `NOESIS_EXTENSIONS_DIR`: override the default isolated user-data and extensions directories.
