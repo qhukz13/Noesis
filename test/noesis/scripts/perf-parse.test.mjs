@@ -755,7 +755,7 @@ describe('isolated scratch buffer protects autosave-enabled readonly workspaces'
 			const scratchPath = createIsolatedScratchFile(runTmp, targetPath, [ws]);
 			assert.equal(path.basename(scratchPath), 'noesis-perf-scratch.txt');
 			assert.equal(path.relative(fs.realpathSync(ws), scratchPath).startsWith('..'), true);
-			assert.equal(fs.readFileSync(scratchPath, 'utf8'), 'export const order = 1;\n');
+			assert.equal(fs.readFileSync(scratchPath, 'utf8'), 'noesis-perf-probe\nexport const order = 1;\n');
 
 			// Simulate autosave writing typed text into the scratch buffer.
 			fs.writeFileSync(scratchPath, 'xexport const order = 1;\n');
@@ -929,11 +929,20 @@ describe('extension mode launch args and descriptions', () => {
 
 describe('verifySentinelInsertionAtLineStart', () => {
 	test('accepts sentinel inserted at start of line 1 and rejects unrelated viewport changes', () => {
+		// The scratch buffer prepends a plain-ASCII, tab-free probe line (`noesis-perf-probe`)
+		// because Monaco expands `\t` to variable-width spaces based on tab stops: inserting a
+		// character at column 1 shifts tab-stop alignment on tabbed lines and would change
+		// rendered whitespace length, breaking exact DOM first-line comparison.
+		const probeLine = 'noesis-perf-probe';
+		assert.equal(verifySentinelInsertionAtLineStart(probeLine, '§noesis-perf-probe', '§'), true);
+
 		const before = '//\u00a0Copyright\u00a0(c)\u00a0Microsoft\u00a0Corporation.';
 		assert.equal(verifySentinelInsertionAtLineStart(before, '§' + before, '§'), true);
 		assert.equal(verifySentinelInsertionAtLineStart('', '§', '§'), true);
 
 		// Unrelated changes or wrong position/character must fail.
+		assert.equal(verifySentinelInsertionAtLineStart(probeLine, probeLine, '§'), false);
+		assert.equal(verifySentinelInsertionAtLineStart(probeLine, probeLine + '§', '§'), false);
 		assert.equal(verifySentinelInsertionAtLineStart(before, before, '§'), false);
 		assert.equal(verifySentinelInsertionAtLineStart(before, before + '§', '§'), false);
 		assert.equal(verifySentinelInsertionAtLineStart(before, 'x' + before, '§'), false);

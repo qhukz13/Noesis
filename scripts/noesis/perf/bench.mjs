@@ -70,6 +70,7 @@ const QI = '.quick-input-widget';
 const QI_INPUT = QI + ' .quick-input-box input';
 const LOAD_WARN_THRESHOLD = 1.5;
 const INTERACTIVE_SENTINEL = '§';
+const INTERACTIVE_PROBE_LINE = 'noesis-perf-probe';
 
 const USAGE = `Usage: node scripts/noesis/perf/bench.mjs [options]
 
@@ -529,15 +530,12 @@ export function createIsolatedScratchFile(runTmp, absTargetFile, protectedDirs) 
 		assert(!isInside(scratchFile, resolvedDir), `Scratch buffer must be outside ${resolvedDir}: ${scratchFile}`);
 	}
 	fs.mkdirSync(scratchDir, { recursive: true });
-	let seed = '// Noesis perf interactive scratch buffer\n';
+	let seed = '';
 	try {
 		const buf = fs.readFileSync(absTargetFile);
-		const text = buf.subarray(0, 64 * 1024).toString('utf8');
-		if (text.trim().length > 0) {
-			seed = text;
-		}
-	} catch { /* fallback seed */ }
-	fs.writeFileSync(scratchFile, seed, 'utf8');
+		seed = buf.subarray(0, 64 * 1024).toString('utf8');
+	} catch { /* empty seed; controlled probe line still ensures non-empty buffer */ }
+	fs.writeFileSync(scratchFile, `${INTERACTIVE_PROBE_LINE}\n${seed}`, 'utf8');
 	return scratchFile;
 }
 
@@ -848,17 +846,63 @@ async function openTargetViaQuickOpenFallback(page, absTargetFile, targetBasenam
 	throw new Error(`Target file ${targetBasename} did not open (${lastError})`);
 }
 
+async function restoreProbeLine(page, targetBasename) {
+	await focusActiveEditorDom(page).catch(() => { });
+	await page.keyboard.press('Control+Home').catch(() => { });
+	const initial = await editorProbe(page).catch(() => null);
+	if (!initial || initial.activeTab !== targetBasename) {
+		return false;
+	}
+	if (initial.firstLineText === INTERACTIVE_PROBE_LINE) {
+		return true;
+	}
+	// Undo until line 1 returns to the controlled probe line (bounded to 5 undos; never saves).
+	for (let i = 0; i < 5; i++) {
+		await focusActiveEditorDom(page).catch(() => { });
+		await page.keyboard.press('Control+z').catch(() => { });
+		const waitUntil = Date.now() + 400;
+		while (Date.now() < waitUntil) {
+			const cur = await editorProbe(page).catch(() => null);
+			if (cur && cur.activeTab === targetBasename && cur.firstLineText === INTERACTIVE_PROBE_LINE) {
+				return true;
+			}
+			await delay(25);
+		}
+	}
+	// Fallback if sentinel(s) remained at line 1 start after bounded undos.
+	for (let i = 0; i < 5; i++) {
+		const cur = await editorProbe(page).catch(() => null);
+		if (!cur || cur.activeTab !== targetBasename) {
+			return false;
+		}
+		if (cur.firstLineText === INTERACTIVE_PROBE_LINE) {
+			return true;
+		}
+		if (!cur.firstLineText.startsWith(INTERACTIVE_SENTINEL)) {
+			break;
+		}
+		await focusActiveEditorDom(page).catch(() => { });
+		await page.keyboard.press('Control+Home').catch(() => { });
+		await page.keyboard.press('Delete').catch(() => { });
+		await delay(50);
+	}
+	const finalProbe = await editorProbe(page).catch(() => null);
+	return Boolean(finalProbe && finalProbe.activeTab === targetBasename && finalProbe.firstLineText === INTERACTIVE_PROBE_LINE);
+}
+
 /**
  * Measure "editor interactive" from spawn:
- * 1. The target file (passed on the CLI to scripts/code.sh) renders non-empty text
- *    in `.monaco-editor .view-lines` with the expected active tab.
- * 2. A real keystroke typed into the editor appears in `.monaco-editor .view-lines`
- *    DOM text (independent of X11 window focus; immediately undone, autoSave=off).
+ * 1. The isolated scratch buffer (line 1 = plain-ASCII `noesis-perf-probe` with no tabs,
+ *    followed by seeded workspace text) renders visible text in `.monaco-editor .view-lines`.
+ * 2. Cursor is moved to line 1 col 1 (`Ctrl+Home`), sentinel `§` is typed, and line 1
+ *    must equal `§noesis-perf-probe` (unrelated viewport changes do not count).
+ * 3. Every attempt restores line 1 back to `noesis-perf-probe` in `finally` (bounded undos,
+ *    never saving) so retries and settle/idle always start clean.
  */
 async function measureEditorInteractive(page, absTargetFile, spawnStartMs, progress) {
 	const targetBasename = path.basename(absTargetFile);
 
-	// 1. Wait for the CLI-opened target file to render visible text in .monaco-editor .view-lines.
+	// 1. Wait for the CLI-opened scratch file to render visible text in .monaco-editor .view-lines.
 	const cliOpenDeadline = Date.now() + 20_000;
 	let state = null;
 	while (Date.now() < cliOpenDeadline) {
@@ -880,11 +924,11 @@ async function measureEditorInteractive(page, absTargetFile, spawnStartMs, progr
 
 	// 2. Focus Monaco's edit context (.native-edit-context or textarea.inputarea) inside the DOM,
 	//    place the cursor at line 1 col 1 (Ctrl+Home), type sentinel '§', and require that the
-	//    first rendered line in `.view-lines` is exactly '§' + prior line 1 (unrelated viewport
-	//    changes do not count).
+	//    first rendered line in `.view-lines` is exactly '§noesis-perf-probe'.
 	const keyDeadline = Date.now() + 15_000;
 	let accepted = false;
-	let beforeFirstLine = '';
+	let editorInteractiveMs = null;
+	let restoredAfterSuccess = false;
 	let attempt = 0;
 	while (Date.now() < keyDeadline && !accepted) {
 		attempt++;
@@ -907,22 +951,42 @@ async function measureEditorInteractive(page, absTargetFile, spawnStartMs, progr
 			}
 			await delay(25);
 		}
-		const before = await editorProbe(page);
+		let before = await editorProbe(page);
 		assert.equal(before.activeTab, targetBasename, `Refusing to type into non-scratch tab: ${before.activeTab}`);
-		beforeFirstLine = before.firstLineText;
-		await page.keyboard.type(INTERACTIVE_SENTINEL);
-
-		const reflectDeadline = Math.min(keyDeadline, Date.now() + 2000);
-		while (Date.now() < reflectDeadline) {
-			const after = await editorProbe(page);
-			if (
-				after.activeTab === targetBasename &&
-				verifySentinelInsertionAtLineStart(beforeFirstLine, after.firstLineText, INTERACTIVE_SENTINEL)
-			) {
-				accepted = true;
-				break;
+		if (before.firstLineText !== INTERACTIVE_PROBE_LINE) {
+			await restoreProbeLine(page, targetBasename);
+			before = await editorProbe(page);
+			if (before.firstLineText !== INTERACTIVE_PROBE_LINE) {
+				await delay(100);
+				continue;
 			}
-			await delay(25);
+		}
+
+		let restored = false;
+		try {
+			await page.keyboard.type(INTERACTIVE_SENTINEL);
+			const reflectDeadline = Math.min(keyDeadline, Date.now() + 2000);
+			while (Date.now() < reflectDeadline) {
+				const after = await editorProbe(page);
+				if (
+					after.activeTab === targetBasename &&
+					verifySentinelInsertionAtLineStart(INTERACTIVE_PROBE_LINE, after.firstLineText, INTERACTIVE_SENTINEL)
+				) {
+					accepted = true;
+					editorInteractiveMs = Math.round(performance.now() - spawnStartMs);
+					if (progress) {
+						progress.editorInteractiveMs = editorInteractiveMs;
+					}
+					break;
+				}
+				await delay(25);
+			}
+		} finally {
+			// Always restore clean probe line after every attempt (success, failure, or timeout).
+			restored = await restoreProbeLine(page, targetBasename).catch(() => false);
+		}
+		if (accepted) {
+			restoredAfterSuccess = restored;
 		}
 	}
 	if (!accepted) {
@@ -938,42 +1002,9 @@ async function measureEditorInteractive(page, absTargetFile, spawnStartMs, progr
 				activeElement: ae ? `${ae.tagName.toLowerCase()}.${[...ae.classList].join('.')}` : null,
 			};
 		}).catch(() => null);
-		throw new Error(`Sentinel '${INTERACTIVE_SENTINEL}' did not appear at start of line 1 in .monaco-editor .view-lines (attempts=${attempt}, diag=${JSON.stringify(diag)})`);
+		throw new Error(`Sentinel '${INTERACTIVE_SENTINEL}${INTERACTIVE_PROBE_LINE}' did not appear on line 1 in .monaco-editor .view-lines (attempts=${attempt}, diag=${JSON.stringify(diag)})`);
 	}
-	const editorInteractiveMs = Math.round(performance.now() - spawnStartMs);
-	if (progress) {
-		progress.editorInteractiveMs = editorInteractiveMs;
-	}
-
-	// 3. Undo and verify line 1 returns to its exact original text so the scratch buffer is clean
-	//    during settle/idle.
-	await focusActiveEditorDom(page).catch(() => { });
-	await page.keyboard.press('Control+z').catch(() => { });
-	let reverted = false;
-	const undoDeadline = Date.now() + 2000;
-	while (Date.now() < undoDeadline) {
-		const afterUndo = await editorProbe(page).catch(() => null);
-		if (afterUndo && afterUndo.firstLineText === beforeFirstLine) {
-			reverted = true;
-			break;
-		}
-		await delay(25);
-	}
-	if (!reverted) {
-		await focusActiveEditorDom(page).catch(() => { });
-		await page.keyboard.press('Control+Home').catch(() => { });
-		await page.keyboard.press('Delete').catch(() => { });
-		const delDeadline = Date.now() + 1000;
-		while (Date.now() < delDeadline) {
-			const afterDel = await editorProbe(page).catch(() => null);
-			if (afterDel && afterDel.firstLineText === beforeFirstLine) {
-				reverted = true;
-				break;
-			}
-			await delay(25);
-		}
-	}
-	assert(reverted, `Line 1 did not revert to original text after undo (expected=${JSON.stringify(beforeFirstLine)})`);
+	assert(restoredAfterSuccess, `Line 1 did not revert to '${INTERACTIVE_PROBE_LINE}' after undo`);
 
 	return { editorTextVisibleMs, editorInteractiveMs };
 }
