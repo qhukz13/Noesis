@@ -997,7 +997,7 @@ export function formatSummaryMarkdown(results) {
 	lines.push('');
 
 	const pssCaveat = sum.memoryAtSettle.anyPssFallbackUsed || sum.peakMemory.anyPssFallbackUsed
-		? ` (**NOTE:** \`smaps_rollup\` PSS was unavailable for >=1 process in ${sum.memoryAtSettle.excludedIncompleteRuns} settled / ${sum.peakMemory.excludedIncompleteRuns} peak run(s); incomplete PSS totals are marked unavailable, excluded from PSS aggregates, and per-process fallback RSS is recorded separately in \`results.json\` without summing.)`
+		? ` (**NOTE:** \`smaps_rollup\` PSS was unavailable for >=1 process in ${sum.memoryAtSettle.excludedIncompleteRuns} settled / ${sum.peakMemory.excludedIncompleteRuns} peak run(s); incomplete runs are marked unavailable and excluded from PSS aggregates; per-process fallback values are kept only in \`results.json\` and never summed.)`
 		: '';
 	lines.push('## Memory — Process-Tree PSS (MiB)');
 	lines.push('');
