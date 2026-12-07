@@ -145,6 +145,32 @@ if [[ -e "${NONEXEC_HOME}/.local/share/applications/noesis-dev.desktop" ]]; then
 	fail "install created desktop file despite non-executable launch.sh"
 fi
 
+# 6c. Desktop-entry string escaping + Exec quoting for literal backslashes, spaces, and quotes
+bs1='\'
+bs2='\\'
+bs4='\\\\'
+
+BS_REPO="${TMP_ROOT}/repo${bs1}slash"
+BS_HOME="${TMP_ROOT}/bs-home"
+mkdir -p -- "${BS_REPO}/scripts/noesis" "${BS_REPO}/resources/linux" "${BS_HOME}"
+cp -p -- "${INSTALL_SCRIPT}" "${BS_REPO}/scripts/noesis/install-desktop-entry.sh"
+cp -p -- "${LAUNCH_SCRIPT}" "${BS_REPO}/scripts/noesis/launch.sh"
+cp -- "${ICON_PATH}" "${BS_REPO}/resources/linux/code.png"
+
+bs_output="$(HOME="${BS_HOME}" "${BS_REPO}/scripts/noesis/install-desktop-entry.sh" --dry-run)"
+assert_line_present "${bs_output}" "Exec=\"${TMP_ROOT}/repo${bs4}slash/scripts/noesis/launch.sh\" %F" "backslash-escape"
+assert_line_present "${bs_output}" "Icon=${TMP_ROOT}/repo${bs2}slash/resources/linux/code.png" "backslash-escape"
+
+SPECIAL_REPO="${TMP_ROOT}/repo with \"q\" and ${bs1} bs"
+mkdir -p -- "${SPECIAL_REPO}/scripts/noesis" "${SPECIAL_REPO}/resources/linux"
+cp -p -- "${INSTALL_SCRIPT}" "${SPECIAL_REPO}/scripts/noesis/install-desktop-entry.sh"
+cp -p -- "${LAUNCH_SCRIPT}" "${SPECIAL_REPO}/scripts/noesis/launch.sh"
+cp -- "${ICON_PATH}" "${SPECIAL_REPO}/resources/linux/code.png"
+
+special_output="$(HOME="${BS_HOME}" "${SPECIAL_REPO}/scripts/noesis/install-desktop-entry.sh" --dry-run)"
+assert_line_present "${special_output}" "Exec=\"${TMP_ROOT}/repo with ${bs2}\"q${bs2}\" and ${bs4} bs/scripts/noesis/launch.sh\" %F" "special-escape"
+assert_line_present "${special_output}" "Icon=${TMP_ROOT}/repo with \"q\" and ${bs2} bs/resources/linux/code.png" "special-escape"
+
 # 7. Verify launch.sh isolation, env handling, arg forwarding, and no --password-store
 #    using a stub scripts/code.sh in an isolated temporary checkout (no Electron).
 #    Preserve permissions on launch.sh with cp -p and invoke it directly.

@@ -57,6 +57,16 @@ refresh_desktop_database() {
 	fi
 }
 
+escape_desktop_string() {
+	local value="$1"
+	local bs='\'
+	local tab=$'\t'
+
+	value="${value//"${bs}"/"${bs}${bs}"}"
+	value="${value//"${tab}"/"${bs}t"}"
+	printf '%s' "${value}"
+}
+
 format_exec_path() {
 	local path="$1"
 	local reserved_re='[[:space:]"'\''`><~|&;*?#()$]'
@@ -71,15 +81,16 @@ format_exec_path() {
 		path="${path//"${dq}"/"${bs}${dq}"}"
 		path="${path//"${bt}"/"${bs}${bt}"}"
 		path="${path//"${ds}"/"${bs}${ds}"}"
-		printf '"%s"' "${path}"
-	else
-		printf '%s' "${path}"
+		path="\"${path}\""
 	fi
+	escape_desktop_string "${path}"
 }
 
 render_desktop_entry() {
 	local exec_path
+	local icon_value
 	exec_path="$(format_exec_path "${LAUNCH_SH}")"
+	icon_value="$(escape_desktop_string "${ICON_PATH}")"
 
 	cat <<EOF
 [Desktop Entry]
@@ -92,7 +103,7 @@ Type=Application
 Name=Noesis Dev
 Comment=AI writes code. Humans should still understand it.
 Exec=${exec_path} %F
-Icon=${ICON_PATH}
+Icon=${icon_value}
 Terminal=false
 Categories=Development;IDE;TextEditor;
 StartupWMClass=code-oss-dev
@@ -118,8 +129,8 @@ if (( UNINSTALL == 1 )); then
 	exit 0
 fi
 
-if [[ "${REPO_ROOT}" == *$'\n'* ]]; then
-	printf 'install-desktop-entry: repository path must not contain newlines\n' >&2
+if [[ "${REPO_ROOT}" == *$'\n'* || "${REPO_ROOT}" == *$'\r'* ]]; then
+	printf 'install-desktop-entry: repository path must not contain newlines or carriage returns\n' >&2
 	exit 1
 fi
 
