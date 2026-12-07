@@ -238,6 +238,33 @@ suite('Noesis explain through native language models', () => {
 		assert.deepStrictEqual(log.errors, ['[noesisExplain] provider failed: ModelRejectedError']);
 	});
 
+	test('a Copilot-shaped stream (text, then text with data:stateful_marker and data:usage; thinking) gives a valid plan; metadata is never logged', async () => {
+		acme.respond = async () => streamOf([
+			{ type: 'thinking', value: 'private reasoning' },
+			{ type: 'text', value: VALID_DRAFT.slice(0, 40) },
+			[
+				{ type: 'text', value: VALID_DRAFT.slice(40, 80) },
+				{ type: 'text', value: VALID_DRAFT.slice(80) },
+				{ type: 'data', mimeType: 'stateful_marker', data: VSBuffer.fromString('private-marker') },
+				{ type: 'data', mimeType: 'usage', data: VSBuffer.fromString('{"completion_tokens":5}') },
+			],
+		]);
+		consent.decision = 'once';
+		const { result } = await explain(request({ modelId: 'acme/alpha' }));
+		assert.ok(result.ok, JSON.stringify(!result.ok && result));
+		const validated = validateWalkthroughPlan(result.planText);
+		assert.ok(validated.plan, JSON.stringify(validated.issues));
+		assert.deepStrictEqual(validated.plan.steps.map(s => s.title), ['add', 'total']);
+		assert.ok(!result.planText.includes('private'));
+		assert.deepStrictEqual(log.errors, []);
+
+		// A tool call is still rejected.
+		acme.respond = async () => streamOf([{ type: 'text', value: VALID_DRAFT }, { type: 'tool_use', name: 'runInTerminal', toolCallId: 'c1', parameters: {} }]);
+		const rejected = await explain(request({ modelId: 'acme/alpha' }));
+		assert.ok(!rejected.result.ok);
+		assert.strictEqual(rejected.result.error.code, ExplainErrorCode.MalformedOutput);
+	});
+
 	test('an extension-provided model is remote: consent shows vendor, extension and model; declining sends nothing', async () => {
 		const { result } = await explain(request({ modelId: 'acme/alpha' }));
 		assert.ok(!result.ok);
