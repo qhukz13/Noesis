@@ -134,3 +134,42 @@ node test/noesis/e2e/walkthrough.e2e.mjs --out /tmp/noesis-e2e
 ```
 
 See the [handoff demo](HANDOFF.md#demo). Verification is limited to Void Linux X11; no screen-reader test yet.
+
+## Launch and desktop entry (Linux)
+
+Two scripts under `scripts/noesis/` launch the dev build with an isolated profile and manage a user-level Linux desktop entry:
+
+- **`scripts/noesis/launch.sh`**: changes into the checkout root and executes `./scripts/code.sh` via `/usr/bin/env -- ./scripts/code.sh` (so Bash's `exec` builtin does not expand the relative path to an absolute pathname containing spaces, which would break upstream `scripts/code.sh:9`'s unquoted `readlink -f $0`), always passing `--user-data-dir "${NOESIS_USER_DATA_DIR:-$HOME/.noesis-dev/user-data}"` and `--extensions-dir "${NOESIS_EXTENSIONS_DIR:-$HOME/.noesis-dev/extensions}"`, and forwarding any extra arguments. It clears inherited `VSCODE_APPDATA`, `VSCODE_PORTABLE`, and `VSCODE_EXTENSIONS` so they cannot override the isolated profile, and rejects conflicting `--user-data-dir` / `--extensions-dir` CLI arguments (use the `NOESIS_*` env vars instead). Optional environment variables:
+  - `NOESIS_NODE_BIN`: prepended to `PATH` when set (for example, `$HOME/.local/share/noesis-toolchain/node-v24.22.3-linux-x64/bin`).
+  - `NOESIS_SKIP_PRELAUNCH=1`: sets `VSCODE_SKIP_PRELAUNCH=1` to skip prelaunch checks when already built; otherwise `VSCODE_SKIP_PRELAUNCH` is unset.
+  - `NOESIS_USER_DATA_DIR` / `NOESIS_EXTENSIONS_DIR`: override the default isolated user-data and extensions directories.
+  - Credential policy: never passes `--password-store`.
+
+```bash
+# Launch from a terminal with an isolated profile
+NOESIS_SKIP_PRELAUNCH=1 \
+NOESIS_NODE_BIN="$HOME/.local/share/noesis-toolchain/node-v24.22.3-linux-x64/bin" \
+./scripts/noesis/launch.sh /path/to/folder
+```
+
+- **`scripts/noesis/install-desktop-entry.sh`**: writes only the user-level desktop entry `~/.local/share/applications/noesis-dev.desktop` (no `sudo`, no system directories, no `x-scheme-handler` / URL protocol registration). `Exec` points to `<checkout>/scripts/noesis/launch.sh %F` (verified executable before installing) and `Icon` points to `<checkout>/resources/linux/code.png`. Runs `update-desktop-database ~/.local/share/applications` if available. Refuses to overwrite or remove a file that does not carry its marker line (`# Managed-By: noesis-install-desktop-entry`).
+  - `--dry-run`: prints the generated `.desktop` file to stdout without writing anything.
+  - `--uninstall`: removes only `~/.local/share/applications/noesis-dev.desktop` (when managed by the script) and refreshes the desktop database if available.
+  - `StartupWMClass=code-oss-dev`: Electron dev builds read `package.json:2` (`"name": "code-oss-dev"`), and `src/mainImpl.ts:70-78` only calls `app.setDesktopName()` for Snaps or when `/usr/share/applications/com.visualstudio.CodeOSS.desktop` (`product.json:31`) exists. If a system Code - OSS desktop file is installed or your window manager reports a different class, inspect a running window with `xprop WM_CLASS`.
+  - When launched from a desktop menu, `launch.sh` inherits the desktop session's `PATH` (ensure Node 24 is on the session `PATH` or export `NOESIS_NODE_BIN` in the session environment).
+
+```bash
+./scripts/noesis/install-desktop-entry.sh --dry-run
+./scripts/noesis/install-desktop-entry.sh
+./scripts/noesis/install-desktop-entry.sh --uninstall
+```
+
+### Isolated profile and coexistence with VS Code
+
+Without explicit profile flags, a Code - OSS dev build defaults to `~/.config/code-oss-dev` (`src/vs/platform/environment/node/userDataPath.ts:47-49,99`) and `~/.vscode-oss-dev/extensions` (`src/vs/platform/product/common/product.ts:48`, `src/vs/platform/environment/common/environmentService.ts:153`), sharing state with any other Code - OSS dev checkout.
+
+- **Isolated by `launch.sh`**: user data at `~/.noesis-dev/user-data`, extensions at `~/.noesis-dev/extensions` (both overridable), and (when installed) the user-level desktop entry at `~/.local/share/applications/noesis-dev.desktop`.
+- **Code - OSS dev paths deferred to BR-01 Step B1**: `product.json`'s `dataFolderName` (`.vscode-oss`, `product.json:5`) and `sharedDataFolderName` (`.vscode-oss-shared`, `product.json:6`) are unchanged here, so the running dev app still reads/writes `~/.vscode-oss-dev/argv.json` (`src/mainImpl.ts:472-484`) and `~/.vscode-oss-shared` (`src/vs/platform/environment/common/environmentService.ts:168`). `launch.sh` intentionally does not add launcher workarounds for them (such as `VSCODE_PORTABLE` or `--shared-data-dir`); those Code - OSS dev paths are moved by the separate product-identity task (BR-01 audit Step B1).
+- **Coexistence with VS Code**: VS Code's own directories (`~/.vscode`, `~/.config/Code`, `~/.config/Code - Insiders`) are never read, written, migrated, copied, or deleted by either script or by the Noesis dev build.
+
+Self-test: `bash test/noesis/scripts/desktop-entry.test.sh`.
