@@ -5,9 +5,11 @@
 
 import assert from 'assert';
 import { spy } from 'sinon';
+import { DeferredPromise } from '../../../../../../base/common/async.js';
 import { CancellationToken } from '../../../../../../base/common/cancellation.js';
 import { Emitter, Event } from '../../../../../../base/common/event.js';
 import { DisposableStore } from '../../../../../../base/common/lifecycle.js';
+import { hasKey } from '../../../../../../base/common/types.js';
 import { URI } from '../../../../../../base/common/uri.js';
 import { upcastPartial } from '../../../../../../base/test/common/mock.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../../../base/test/common/utils.js';
@@ -17,6 +19,9 @@ import { Selection } from '../../../../../../editor/common/core/selection.js';
 import { EditorType } from '../../../../../../editor/common/editorCommon.js';
 import { createTextModel } from '../../../../../../editor/test/common/testTextModel.js';
 import { isIMenuItem, MenuId, MenuRegistry } from '../../../../../../platform/actions/common/actions.js';
+import { ICommandService } from '../../../../../../platform/commands/common/commands.js';
+import { ConfigurationTarget, IConfigurationService } from '../../../../../../platform/configuration/common/configuration.js';
+import { TestConfigurationService } from '../../../../../../platform/configuration/test/common/testConfigurationService.js';
 import { IDialogService } from '../../../../../../platform/dialogs/common/dialogs.js';
 import { TestInstantiationService } from '../../../../../../platform/instantiation/test/common/instantiationServiceMock.js';
 import { ILabelService } from '../../../../../../platform/label/common/label.js';
@@ -32,8 +37,8 @@ import { IPreferencesService } from '../../../../../services/preferences/common/
 import { TestQuickInputService } from '../../../../../test/browser/workbenchTestServices.js';
 import { IWalkthroughService } from '../../../../noesisWalkthrough/browser/walkthroughService.js';
 import { WalkthroughPlanIssueCode } from '../../../../noesisWalkthrough/common/walkthroughPlan.js';
-import { ExplainSelectionAction, RevokeExplainConsentAction, SetExplainApiKeyAction } from '../../../browser/ui/explainUi.contribution.js';
-import { EXPLAIN_API_KEY_SECRET, EXPLAIN_MAX_QUESTION_LENGTH, ExplainCommandIds, ExplainErrorCode, ExplainIssueCode, ExplainPhase, IExplainLanguageModel, IExplainProgress, IExplainRequest, IExplainResult } from '../../../common/explain.js';
+import { EXPLAIN_SELECT_MODEL_COMMAND_ID, ExplainSelectionAction, RevokeExplainConsentAction, SelectExplainModelAction, SetExplainApiKeyAction } from '../../../browser/ui/explainUi.contribution.js';
+import { EXPLAIN_API_KEY_SECRET, EXPLAIN_MAX_QUESTION_LENGTH, ExplainCommandIds, ExplainErrorCode, ExplainIssueCode, ExplainSettings, ExplainPhase, IExplainLanguageModel, IExplainProgress, IExplainRequest, IExplainResult } from '../../../common/explain.js';
 import { IExplainService } from '../../../common/explainService.js';
 
 class Notifications extends TestNotificationService {
@@ -65,7 +70,22 @@ class ExplainService implements IExplainService {
 		return this.result;
 	}
 	async revokeConsent(): Promise<void> { this.revoked++; }
-	async getLanguageModels(): Promise<readonly IExplainLanguageModel[]> { return []; }
+	models: readonly IExplainLanguageModel[] = [];
+	listed = 0;
+	async getLanguageModels(token: CancellationToken): Promise<readonly IExplainLanguageModel[]> {
+		assert.ok(token);
+		this.listed++;
+		return this.models;
+	}
+}
+
+/** Records every settings write with its target. */
+class Configuration extends TestConfigurationService {
+	readonly writes: { key: string; value: unknown; target: unknown }[] = [];
+	override updateValue(key: string, value: unknown, target?: unknown): Promise<void> {
+		this.writes.push({ key, value, target });
+		return super.updateValue(key, value);
+	}
 }
 
 /** Scripted native input events: hide models Escape; accept exercises validation. */
@@ -75,7 +95,9 @@ class QuickInputs extends TestQuickInputService {
 	replace = false;
 	oversizeFirst = false;
 	readonly boxes: IInputBox[] = [];
-	readonly pickers: { activeItems: readonly IQuickPickItem[] }[] = [];
+	readonly pickers: { title?: string; items: readonly IQuickPickItem[]; activeItems: readonly IQuickPickItem[] }[] = [];
+	/** Optional script per picker: return an item to accept it, `null` for Escape, `undefined` for the default behaviour. */
+	choose: ((title: string, items: readonly IQuickPickItem[]) => IQuickPickItem | null | undefined) | undefined;
 	constructor(private readonly store: Pick<DisposableStore, 'add'>) { super(); }
 	override createInputBox(): IInputBox {
 		const accept = this.store.add(new Emitter<void>());
@@ -110,6 +132,13 @@ class QuickInputs extends TestQuickInputService {
 			hide: () => hide.fire({ reason: QuickInputHideReason.Other }), dispose: () => { },
 			show: () => {
 				assert.ok(picker.ariaLabel);
+				const scripted = this.choose?.(picker.title ?? '', picker.items);
+				if (scripted === null) { hide.fire({ reason: QuickInputHideReason.Gesture }); return; }
+				if (scripted) {
+					picker.selectedItems = [scripted as T];
+					accept.fire({ inBackground: false });
+					return;
+				}
 				if (this.escapeDepth && picker.items.length === 3) { hide.fire({ reason: QuickInputHideReason.Gesture }); return; }
 				const selected = this.replace && picker.items.length === 2 ? picker.items[1] : picker.activeItems[0];
 				picker.selectedItems = [selected];
@@ -138,9 +167,15 @@ suite('Noesis Explain UI', () => {
 	let model: ReturnType<typeof createTextModel>;
 	let selection: Selection;
 	let logService: ILogService;
+	let configuration: Configuration;
+	let executed: string[];
 
 	setup(() => {
 		services = store.add(new TestInstantiationService());
+		configuration = new Configuration();
+		executed = [];
+		services.stub(IConfigurationService, configuration);
+		services.stub(ICommandService, upcastPartial<ICommandService>({ executeCommand: async (id: string) => { executed.push(id); return undefined; } }));
 		quick = new QuickInputs(store);
 		explain = new ExplainService();
 		notifications = new Notifications();
@@ -429,5 +464,196 @@ suite('Noesis Explain UI', () => {
 		await services.invokeFunction(accessor => new RevokeExplainConsentAction().run(accessor));
 		assert.strictEqual(explain.revoked, 1);
 		assert.strictEqual(notifications.entries[0].severity, Severity.Info);
+	});
+
+	suite('model selection', () => {
+		const lm = (id: string, modelName: string, remote = true): IExplainLanguageModel => ({ id, modelName, vendor: 'vendor-' + id, vendorDisplayName: 'Vendor ' + modelName, extensionId: 'publisher.ext-' + id, remote });
+		const models = [lm('a', 'Model A'), lm('b', 'Model B'), lm('noesis-fixture/explain', 'Fixture', false)];
+		const selectModel = () => services.invokeFunction(accessor => new SelectExplainModelAction().run(accessor));
+		const useLanguageModel = async (id?: string) => {
+			await configuration.setUserConfiguration(ExplainSettings.provider, 'languageModel');
+			if (id) { await configuration.setUserConfiguration(ExplainSettings.languageModelId, id); }
+		};
+
+		test('select model command is in the palette', () => {
+			assert.ok(MenuRegistry.getMenuItems(MenuId.CommandPalette).some(item => isIMenuItem(item) && item.command.id === EXPLAIN_SELECT_MODEL_COMMAND_ID));
+		});
+
+		test('lists models with vendor, extension and remote/local detail and marks the default', async () => {
+			explain.models = models;
+			await configuration.setUserConfiguration(ExplainSettings.languageModelId, 'b');
+			quick.choose = () => null;
+			await selectModel();
+			const picker = quick.pickers[0];
+			assert.deepStrictEqual(picker.items.map(item => [item.label, item.description, item.detail]), [
+				['Model A', 'Vendor Model A', 'publisher.ext-a · Remote: Noesis asks before sending code'],
+				['Model B', 'Vendor Model B — current default', 'publisher.ext-b · Remote: Noesis asks before sending code'],
+				['Fixture', 'Vendor Fixture', 'publisher.ext-noesis-fixture/explain · Local test model'],
+			]);
+			assert.strictEqual(picker.activeItems[0], picker.items[1]);
+		});
+
+		test('accepting writes the model and provider to USER settings only', async () => {
+			explain.models = models;
+			quick.choose = (_title, items) => items[2];
+			await selectModel();
+			assert.deepStrictEqual(configuration.writes, [
+				{ key: ExplainSettings.languageModelId, value: 'noesis-fixture/explain', target: ConfigurationTarget.USER },
+				{ key: ExplainSettings.provider, value: 'languageModel', target: ConfigurationTarget.USER },
+			]);
+			assert.strictEqual(notifications.entries[0].severity, Severity.Info);
+			assert.match(String(notifications.entries[0].message), /Fixture/);
+		});
+
+		test('model picker reads user settings despite workspace, folder and memory overrides', async () => {
+			explain.models = models;
+			const user = new TestConfigurationService({ [ExplainSettings.provider]: 'languageModel', [ExplainSettings.languageModelId]: 'a' });
+			await configuration.setUserConfiguration(ExplainSettings.provider, 'fixture');
+			await configuration.setUserConfiguration(ExplainSettings.languageModelId, 'b');
+			configuration.inspect = <T>(key: string) => {
+				const untrusted = configuration.getValue<T>(key);
+				return { ...user.inspect<T>(key), value: untrusted, workspaceValue: untrusted, workspaceFolderValue: untrusted, memoryValue: untrusted };
+			};
+			quick.choose = () => null;
+			await selectModel();
+			assert.strictEqual(quick.pickers[0].activeItems[0].label, 'Model A');
+			quick.choose = undefined;
+			await run();
+			assert.strictEqual(quick.pickers[2].activeItems[0].label, 'Use default model (Model A)');
+			await user.setUserConfiguration(ExplainSettings.provider, 'fixture');
+			await configuration.setUserConfiguration(ExplainSettings.provider, 'languageModel');
+			await run();
+			assert.strictEqual(quick.pickers.length, 4);
+			assert.strictEqual(explain.listed, 2);
+			assert.deepStrictEqual(configuration.writes, []);
+		});
+
+		test('Escape in the model command writes nothing', async () => {
+			explain.models = models;
+			quick.choose = () => null;
+			await selectModel();
+			assert.deepStrictEqual(configuration.writes, []);
+			assert.strictEqual(notifications.entries.length, 0);
+		});
+
+		test('empty model list explains where models come from', async () => {
+			await selectModel();
+			assert.strictEqual(quick.pickers.length, 0);
+			assert.deepStrictEqual(configuration.writes, []);
+			assert.strictEqual(notifications.entries.length, 1);
+			assert.strictEqual(notifications.entries[0].severity, Severity.Info);
+			const message = String(notifications.entries[0].message);
+			assert.match(message, /No native language models/);
+			assert.match(message, /VSIX/);
+			assert.match(message, /fixture and openaiCompatible/);
+		});
+
+		test('listing failure in the command is reported without writes', async () => {
+			const logged = spy(logService, 'error');
+			explain.getLanguageModels = async () => { throw new Error('boom'); };
+			try {
+				await selectModel();
+				assert.deepStrictEqual(configuration.writes, []);
+				assert.strictEqual(notifications.entries[0].severity, Severity.Error);
+			} finally { logged.restore(); }
+		});
+
+		for (const flow of ['command', 'explanation'] as const) {
+			test(`cancelling model loading in the ${flow} ignores late results`, async () => {
+				await useLanguageModel('a');
+				const started = new DeferredPromise<CancellationToken>();
+				const loaded = new DeferredPromise<readonly IExplainLanguageModel[]>();
+				explain.getLanguageModels = token => {
+					void started.complete(token);
+					return loaded.p;
+				};
+				const running = flow === 'command' ? selectModel() : run();
+				const token = await started.p;
+				cancel?.();
+				assert.strictEqual(token.isCancellationRequested, true);
+				await running;
+				await loaded.complete(models);
+				assert.strictEqual(quick.pickers.length, flow === 'command' ? 0 : 1);
+				assert.deepStrictEqual(explain.requests, []);
+				assert.deepStrictEqual(configuration.writes, []);
+				assert.deepStrictEqual(notifications.entries, []);
+			});
+		}
+
+		test('override step: default first and preselected; another model sets modelId for that request only', async () => {
+			explain.models = models;
+			await useLanguageModel('a');
+			quick.choose = (title, items) => title.includes('Model') ? items.find(item => item.label === 'Model B') : undefined;
+			await run();
+			const picker = quick.pickers[1];
+			assert.deepStrictEqual(picker.items.map(item => item.label), ['Use default model (Model A)', 'Model B', 'Fixture']);
+			assert.strictEqual(picker.activeItems[0], picker.items[0]);
+			assert.strictEqual(explain.requests[0].modelId, 'b');
+			assert.deepStrictEqual(configuration.writes, []);
+			quick.choose = undefined;
+			await run();
+			assert.ok(!hasKey(explain.requests[1], { modelId: true }));
+			assert.deepStrictEqual(configuration.writes, []);
+		});
+
+		test('override default label names an unset or unknown configured model', async () => {
+			explain.models = models;
+			await useLanguageModel();
+			await run();
+			assert.strictEqual(quick.pickers[1].items[0].label, 'Use default model (not set)');
+			await configuration.setUserConfiguration(ExplainSettings.languageModelId, 'removed');
+			await run();
+			assert.strictEqual(quick.pickers[3].items[0].label, 'Use default model (removed)');
+			assert.strictEqual(quick.pickers[3].items.length, 4);
+		});
+
+		test('override step is skipped for other providers and for a single model', async () => {
+			explain.models = models;
+			await configuration.setUserConfiguration(ExplainSettings.provider, 'fixture');
+			await run();
+			assert.strictEqual(quick.pickers.length, 1);
+			assert.strictEqual(explain.listed, 0);
+			explain.models = [models[0]];
+			await useLanguageModel('a');
+			await run();
+			assert.strictEqual(quick.pickers.length, 2);
+			assert.strictEqual(explain.listed, 1);
+			assert.ok(explain.requests.every(request => !hasKey(request, { modelId: true })));
+		});
+
+		test('Escape at the model step cancels the whole flow', async () => {
+			explain.models = models;
+			await useLanguageModel('a');
+			quick.choose = title => title.includes('Model') ? null : undefined;
+			await run();
+			assert.strictEqual(explain.requests.length, 0);
+			assert.strictEqual(notifications.entries.length, 0);
+			assert.deepStrictEqual(configuration.writes, []);
+		});
+
+		test('unknown model failure offers Select Model', async () => {
+			await useLanguageModel('removed');
+			explain.result = { ok: false, error: { code: ExplainErrorCode.NoProvider, message: 'The language model "removed" is not available.' }, issues: [] };
+			await run();
+			const notification = notifications.entries[0];
+			assert.strictEqual(notification.severity, Severity.Warning);
+			assert.strictEqual(notification.message, 'The language model "removed" is not available. Choose another model or check the Explain provider settings.');
+			assert.deepStrictEqual(notification.choices.map(choice => choice.label), ['Select Model', 'Open Settings']);
+			await notification.choices[0].run();
+			assert.deepStrictEqual(executed, [EXPLAIN_SELECT_MODEL_COMMAND_ID]);
+		});
+
+		test('native request failure keeps its honest message and offers Select Model', async () => {
+			await useLanguageModel('a');
+			explain.result = { ok: false, error: { code: ExplainErrorCode.RequestFailed, message: 'Provider diagnostic' }, issues: [] };
+			await run();
+			const notification = notifications.entries[0];
+			assert.strictEqual(notification.severity, Severity.Error);
+			assert.strictEqual(notification.message, 'The language model request failed. Try again or choose another model.');
+			assert.deepStrictEqual(notification.choices.map(choice => choice.label), ['Select Model', 'Open Settings']);
+			await notification.choices[0].run();
+			assert.deepStrictEqual(executed, [EXPLAIN_SELECT_MODEL_COMMAND_ID]);
+			assert.deepStrictEqual(opened, []);
+		});
 	});
 });
