@@ -6,7 +6,9 @@ Updated: 2026-12-07 · v0.2.1 released to main (`noesis-v0.2.1` → f3322811a02)
 
 Founder decisions of 2026-12-05, relayed by the orchestrator: release PRs into `main` are authorized after the full gate; the AI provider is GitHub Copilot. v0.2.1 was merged into `main` on 2026-12-07 (PR [#1](https://github.com/qhukz13/Noesis/pull/1), merge commit `f3322811a02`, tag `noesis-v0.2.1`, tree identical to gated `c34165715d4`). Full gate on `c34165715d4` (2026-12-07): `gulp compile` 0 errors; typecheck, oxlint and transpile passed; 267 Node and 136 Electron unit tests passed; Explain real-app e2e 6/6 (including the SEC-01 workspace-override attack scenario) and walkthrough real-app e2e 10/10 passed. Real model: manual founder runs with GitHub Copilot "Auto" (2026-12-06 local preview build, 2026-12-07 exact revision `c34165715d4`); no automated real-model test; the OpenAI-compatible adapter is still unverified against a real endpoint. See [STATUS](STATUS.md).
 
-**Next authorized task: NA-05.** An automated real-app e2e of the native `languageModel` path using a local fixture language-model vendor, covering **Noesis: Select Explain Model**, consent behaviour and cancellation. No network and no real provider. No product branding, `product.json` or Live Mode work is authorized by NA-05.
+**NA-05 is done** on `orch/integration` (`bd78a466d04`, 2026-12-07): native-path real-app e2e scenarios g–k all passed with a local test vendor (`noesis-e2e`, no network); not yet in `main` or any tag (goes to `main` in the next release PR). Not covered: `thinking` parts (unit tests only), GitHub Copilot (deliberately excluded); still no automated real-model test. See [STATUS](STATUS.md).
+
+**Next: no new feature task is authorized.** Candidates awaiting founder direction: product branding (direction undecided) and v0.3 Interactive understanding. Neither is authorized; do not start either without an explicit founder decision.
 
 ## Security rules
 

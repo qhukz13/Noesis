@@ -4,7 +4,10 @@
 
 ## Unreleased
 
-- **Planned:** NA-05, an automated real-app e2e of the native `languageModel` path with a local fixture language-model vendor (no network, no real provider).
+Integrated on `orch/integration`; not yet in `main` or any tag (goes to `main` in the next release PR).
+
+- **Native-path real-app e2e (NA-05, `orch/integration` `bd78a466d04`):** `test/noesis/e2e/native.e2e.mjs` plus the test extension `test/noesis/fixtures/native/lm-vendor-extension` (finalized `vscode.lm` API, vendor `noesis-e2e`, no network). Orchestrator run in the real built app (2026-12-07, on the task commit and on the merged integration tree): scenarios g–k all passed — g: in-process `noesis-fixture` vendor via **Noesis: Select Explain Model** writing user settings, no consent; h: extension vendor, consent dialog shown, Cancel → 0 provider requests; i: consent Send once → preview and all 3 steps while the provider streamed 4 text + 2 data parts (data dropped in the real app), exactly 1 request, system+user roles, no tools; j: cancelling a hanging request → no preview, no error, provider observed cancellation; k: workspace copies byte-identical.
+- **Not covered by NA-05:** `thinking` parts (not in the finalized extension API; unit tests only); GitHub Copilot is deliberately excluded (`VSCODE_SKIP_BUILTIN_EXTENSIONS`). Still no automated real-model test.
 
 ## v0.2.1 — Native AI & Extension Integration
 

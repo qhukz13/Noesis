@@ -34,8 +34,8 @@ Real app captures from the e2e harness at `ad941fc45ec`; the app retains its Cod
 
 ## Planned / not yet working
 
-- **NA-05 (next):** automated real-app e2e of the native language model path with a local fixture vendor.
-- **v0.3 — Interactive understanding (next):** follow-up questions, explanation branching and source-linked diagrams.
+- **NA-05 (done on `orch/integration`, not yet in `main`):** automated real-app e2e of the native language model path with a local test vendor passes; it goes to `main` in the next release PR. Still no automated real-model test.
+- **v0.3 — Interactive understanding:** follow-up questions, explanation branching and source-linked diagrams. Awaiting founder direction; not yet authorized.
 - Live Mode is not implemented. Product branding is a later small task.
 
 See the [roadmap](docs/noesis/planning/ROADMAP.md) and [current authorization](docs/noesis/development/CURRENT_TASK.md).
