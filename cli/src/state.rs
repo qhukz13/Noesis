@@ -170,19 +170,14 @@ impl LauncherPaths {
 			Some(d) => d,
 		};
 
-		let old_dir = home_dir.join(".vscode-cli");
+		// Noesis: never migrate another product's CLI data (founder decision 2026-12-07)
+		Self::migrate_for_home(home_dir)
+	}
+
+	fn migrate_for_home(home_dir: PathBuf) -> Result<LauncherPaths, AnyError> {
 		let mut new_dir = home_dir;
 		new_dir.push(DEFAULT_DATA_PARENT_DIR);
 		new_dir.push("cli");
-		if !old_dir.exists() || new_dir.exists() {
-			return Self::new_for_path(new_dir);
-		}
-
-		if let Err(e) = std::fs::rename(&old_dir, &new_dir) {
-			// no logger exists at this point in the lifecycle, so just log to stderr
-			eprintln!("Failed to migrate old CLI data directory, will create a new one ({e})");
-		}
-
 		Self::new_for_path(new_dir)
 	}
 
@@ -357,5 +352,28 @@ mod tests {
 		assert_eq!(paths.agent_host_root(), expected_agent_host);
 
 		std::env::remove_var("VSCODE_PORTABLE");
+	}
+
+	#[test]
+	fn test_launcher_paths_migrate_does_not_migrate_vscode_cli() {
+		for precreate_parent in [false, true] {
+			let temp = tempfile::tempdir().unwrap();
+			let old_dir = temp.path().join(".vscode-cli");
+			std::fs::create_dir_all(&old_dir).unwrap();
+			let marker = old_dir.join("marker");
+			std::fs::write(&marker, "untouched").unwrap();
+
+			if precreate_parent {
+				std::fs::create_dir_all(temp.path().join(DEFAULT_DATA_PARENT_DIR)).unwrap();
+			}
+
+			let paths = LauncherPaths::migrate_for_home(temp.path().to_path_buf()).unwrap();
+			let expected = temp.path().join(DEFAULT_DATA_PARENT_DIR).join("cli");
+			assert_eq!(paths.root(), expected.as_path());
+			assert!(expected.is_dir());
+			assert!(marker.exists());
+			assert_eq!(std::fs::read_to_string(&marker).unwrap(), "untouched");
+			assert!(!expected.join("marker").exists());
+		}
 	}
 }
