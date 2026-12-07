@@ -22,7 +22,7 @@ Status: Current personal-project priorities · Updated: 2026-12-07
 | NA-06 | Complete | Exclude session-bound (agent chat) models; honest `requestFailed` errors | Released in v0.2.1. |
 | NA-02c | Complete | Noesis: Select Explain Model (user settings), per-explanation model step, Select Model on native failures | Released in v0.2.1. |
 | NA-07 | Complete | Drop native `data`/`thinking` parts under caps; ADR-006 and SECURITY updated | Released in v0.2.1. |
-| NA-05 | P0 | Automated real-app e2e of the native `languageModel` path with a local fixture language-model vendor: Select Explain Model, consent, cancellation; no network, no real provider | Next authorized task. See [current task](../development/CURRENT_TASK.md). |
+| NA-05 | Complete | Automated real-app e2e of the native `languageModel` path with a local test vendor (`noesis-e2e`): Select Explain Model, consent, NA-07 parts, cancellation; no network, no real provider | On `orch/integration` `bd78a466d04` (2026-12-07), not yet in `main` or any tag. Scenarios g–k passed in the real built app. Not covered: `thinking` parts (unit tests only), GitHub Copilot (excluded); no automated real-model test. |
 | P4-001 | P1 | Incremental freshness and language-agnostic retrieval with optional symbol adapters | Working basic retrieval; no mandatory vector database. |
 | P5-001 | P1 | Local sessions, recovery, keyboard/accessibility and daily-use repairs | Working core flows. |
 | POST-002 | P1 | Source-linked diagrams and accessible text relationships | Validated source/navigation model; prioritize alongside core refinement. |

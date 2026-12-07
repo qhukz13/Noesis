@@ -30,7 +30,9 @@ Manual, by the founder (agents need no credentials or tokens; see [COPILOT](../r
 
 ## Next work
 
-**NA-05 (next authorized):** automated real-app e2e of the native `languageModel` path with a local fixture language-model vendor: Select Explain Model, consent behaviour and cancellation; no network, no real provider. See [CURRENT_TASK](CURRENT_TASK.md).
+**NA-05 done, on `orch/integration` only (`bd78a466d04`, 2026-12-07; not yet in `main` or any tag, goes to `main` in the next release PR):** `test/noesis/e2e/native.e2e.mjs` with the test extension `test/noesis/fixtures/native/lm-vendor-extension` (finalized `vscode.lm` API, vendor `noesis-e2e`, no network). Orchestrator run in the real built app, on the task commit and on the merged integration tree: scenarios g–k all passed — g: in-process `noesis-fixture` vendor via **Noesis: Select Explain Model** writing user settings, no consent; h: extension vendor, consent dialog shown, Cancel → 0 provider requests; i: consent Send once → preview and all 3 steps while the provider streamed 4 text + 2 data parts (data dropped in the real app), exactly 1 request, system+user roles, no tools; j: cancelling a hanging request → no preview, no error, provider observed cancellation; k: workspace copies byte-identical. Not covered: `thinking` parts (not in the finalized extension API; unit tests only); GitHub Copilot is deliberately excluded (`VSCODE_SKIP_BUILTIN_EXTENSIONS`); still no automated real-model test.
+
+**No new feature task is authorized.** Candidates awaiting founder direction: product branding (direction undecided) and v0.3 Interactive understanding. See [CURRENT_TASK](CURRENT_TASK.md).
 
 No second chat system, custom plugin system or marketplace. Live Mode is not implemented; product branding is a later small task. Manual VSIX exists, but no gallery is configured and Open VSX is not configured or tested. See [RELEASING](RELEASING.md) for release merges and cleanup.
 
