@@ -1008,7 +1008,7 @@ export function formatSummaryMarkdown(results) {
 	lines.push(`- **Electron / Node:** Electron ${env.electronVersion ?? 'unknown'} · Node ${env.nodeVersion ?? 'unknown'}`);
 	lines.push(`- **Hardware:** ${env.cpuModel ?? 'unknown'} (${env.cpuCores?.physical ?? '?'}C/${env.cpuCores?.logical ?? '?'}T) · ${fmtNum(env.ramTotalMiB ? env.ramTotalMiB / 1024 : null, 1, ' GiB')} RAM · governor: \`${env.cpuGovernor ?? 'unreadable'}\``);
 	lines.push(`- **OS / Display:** ${env.kernel ?? 'unknown'} · ${env.displayServer ?? 'unknown'}`);
-	lines.push(`- **Run config:** ${sum.completedRuns}/${sum.totalRuns} runs · extensions: ${cfg.extensionsEnabled ? 'enabled' : 'disabled (`--disable-extensions`)'} · settle: ${cfg.settleSeconds}s · idle: ${cfg.idleSeconds}s · workspace: ${cfg.workspaceMode ?? 'copy'} (\`${cfg.workspaceSource ?? ''}\`) · target seed file: \`${cfg.targetFile ?? 'n/a'}\``);
+	lines.push(`- **Run config:** ${sum.completedRuns}/${sum.totalRuns} runs · extensions: ${describeExtensionMode(cfg.extensionsEnabled, cfg.disableBuiltins)} · settle: ${cfg.settleSeconds}s · idle: ${cfg.idleSeconds}s · workspace: ${cfg.workspaceMode ?? 'copy'} (\`${cfg.workspaceSource ?? ''}\`) · target seed file: \`${cfg.targetFile ?? 'n/a'}\``);
 	lines.push(`- **Timestamp:** ${results.timestamp ?? ''}`);
 	lines.push('');
 
@@ -1023,7 +1023,7 @@ export function formatSummaryMarkdown(results) {
 
 	lines.push('## Startup (ms)');
 	lines.push('');
-	lines.push('Editor interactive = wall time from spawn until an isolated scratch buffer outside the workspace (seeded from target file, opened via `code.sh <workspace> <scratchFile>`) renders visible text in `.monaco-editor .view-lines` and a typed keystroke appears in `.monaco-editor .view-lines` (reverted immediately; workspace files are never typed into or modified).');
+	lines.push('Editor interactive = wall time from spawn until an isolated scratch buffer outside the workspace (seeded from target file, opened via `code.sh <workspace> <scratchFile>`) renders visible text in `.monaco-editor .view-lines`, accepts sentinel `§` at start of line 1 (`Ctrl+Home`), and reverts line 1 on undo (workspace files are never typed into or modified).');
 	lines.push('');
 	lines.push('| Metric | Median | Min | Max | n |');
 	lines.push('|---|---:|---:|---:|---:|');
@@ -1160,4 +1160,73 @@ export function verifyCdpEndpointOwnership({ cdpMainPid, cdpUserDataDir, expecte
 		}
 	}
 	return { mainPid: cdpMainPid, userDataDir: cdpUserDataDir ?? expectedUserDataDir };
+}
+
+/**
+ * Normalize repeatable --disable-builtin extension IDs (trimmed, deduplicated).
+ */
+export function normalizeDisableBuiltins(disableBuiltins = []) {
+	return [...new Set((disableBuiltins ?? []).map(id => String(id).trim()).filter(Boolean))];
+}
+
+/**
+ * Honest human-readable description of the extension mode.
+ * Upstream `--disable-extensions` only disables non-built-in user extensions
+ * (`src/vs/workbench/services/extensionManagement/browser/extensionEnablementService.ts:531`);
+ * built-in extensions remain enabled by default unless explicitly disabled via
+ * `--disable-builtin <id>`.
+ */
+export function describeExtensionMode(extensionsEnabled = false, disableBuiltins = []) {
+	const base = extensionsEnabled
+		? 'user extensions-dir enabled too (isolated dir is empty unless populated; built-in extensions enabled)'
+		: 'user extensions disabled, built-in extensions enabled';
+	const disabled = normalizeDisableBuiltins(disableBuiltins);
+	return disabled.length > 0 ? `${base}; disabled built-ins: ${disabled.join(', ')}` : base;
+}
+
+/**
+ * Pure helper building the argv array passed to `bash` for launching `./scripts/code.sh`.
+ */
+export function buildCodeLaunchArgs({
+	workspace,
+	scratchFile,
+	userDataDir,
+	extensionsDir,
+	port,
+	extensionsEnabled = false,
+	disableBuiltins = [],
+}) {
+	const args = [
+		'./scripts/code.sh',
+		workspace,
+		scratchFile,
+		`--user-data-dir=${userDataDir}`,
+		`--extensions-dir=${extensionsDir}`,
+		`--remote-debugging-port=${port}`,
+		'--skip-welcome',
+		'--skip-release-notes',
+		'--disable-workspace-trust',
+		'--new-window',
+		'--disable-telemetry',
+		'--disable-updates',
+	];
+	if (!extensionsEnabled) {
+		args.push('--disable-extensions');
+	}
+	for (const id of normalizeDisableBuiltins(disableBuiltins)) {
+		args.push(`--disable-extension=${id}`);
+	}
+	return args;
+}
+
+/**
+ * Pure check for the interactive sentinel probe: typing `sentinel` at the start
+ * of line 1 (`Ctrl+Home`) must prepend `sentinel` to the exact prior first line.
+ * Any unrelated viewport or text change must return false.
+ */
+export function verifySentinelInsertionAtLineStart(beforeFirstLine, afterFirstLine, sentinel = '§') {
+	if (typeof beforeFirstLine !== 'string' || typeof afterFirstLine !== 'string' || !sentinel) {
+		return false;
+	}
+	return afterFirstLine === sentinel + beforeFirstLine;
 }

@@ -38,14 +38,17 @@ import { parseArgs } from 'node:util';
 import {
 	aggregateRuns,
 	assertDebugPortAvailable,
+	buildCodeLaunchArgs,
 	classifyProcess,
 	computeIdleCpuSummary,
 	computeStartupTimers,
 	createPeakMemoryTracker,
+	describeExtensionMode,
 	finalizePeakMemory,
 	formatSummaryMarkdown,
 	isOtherHeavyProcess,
 	kbToMiB,
+	normalizeDisableBuiltins,
 	parseAuxvClkTck,
 	parseCpuInfoPhysicalCores,
 	parseMemInfoAvailableKb,
@@ -59,12 +62,14 @@ import {
 	summarizeProcessMemorySnapshot,
 	updatePeakMemoryTracker,
 	verifyCdpEndpointOwnership,
+	verifySentinelInsertionAtLineStart,
 } from './metrics.mjs';
 
 const DEFAULT_REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const QI = '.quick-input-widget';
 const QI_INPUT = QI + ' .quick-input-box input';
 const LOAD_WARN_THRESHOLD = 1.5;
+const INTERACTIVE_SENTINEL = '§';
 
 const USAGE = `Usage: node scripts/noesis/perf/bench.mjs [options]
 
@@ -72,11 +77,15 @@ Options:
   --repo <dir>                Built checkout to benchmark (default: this script's checkout)
   --workspace <dir>           Workspace directory to copy per run (default: test/noesis/fixtures/walkthrough-sample)
   --workspace-readonly <dir>  Existing workspace to open directly without copying (never written to)
-  --file <relpath>            Target file inside workspace for editor-interactive check (default: auto)
+  --file <relpath>            Target file inside workspace whose text seeds the scratch buffer (default: auto)
   --runs <N>                  Number of repeated isolated runs (default: 5)
   --settle-seconds <S>        Seconds to settle after editor-interactive before PSS snapshot (default: 20)
   --idle-seconds <S>          Seconds to sample idle process-tree CPU (default: 30)
-  --extensions                Keep built-in extensions enabled (default: passes --disable-extensions)
+  --extensions                Also enable the isolated user extensions-dir (empty unless populated;
+                              built-in extensions are already enabled by default because upstream
+                              --disable-extensions only disables non-built-in user extensions)
+  --disable-builtin <id>      Repeatable: pass --disable-extension=<id> to code.sh to attribute built-in cost
+                              (e.g. --disable-builtin GitHub.copilot-chat --disable-builtin vscode.git)
   --out <dir>                 Output directory OUTSIDE the repo(s) for results.json and summary.md
   --port <N>                  Fixed CDP remote debugging port (default: ephemeral free port per run)
   --keep-temp                 Keep temporary isolated profile/workspace directories
@@ -95,6 +104,7 @@ function parseCliArgs(argv) {
 			'settle-seconds': { type: 'string' },
 			'idle-seconds': { type: 'string' },
 			extensions: { type: 'boolean', default: false },
+			'disable-builtin': { type: 'string', multiple: true, default: [] },
 			out: { type: 'string' },
 			port: { type: 'string' },
 			'keep-temp': { type: 'boolean', default: false },
@@ -732,6 +742,12 @@ async function editorProbe(page) {
 		const editor = group ? [...group.querySelectorAll('.editor-container .monaco-editor')].find(visible) : null;
 		const viewLines = editor ? editor.querySelector('.view-lines') : null;
 		const viewText = viewLines ? (viewLines.innerText || viewLines.textContent || '') : '';
+		const viewLineEls = viewLines
+			? [...viewLines.querySelectorAll('.view-line')]
+				.filter(el => el.isConnected && el.getClientRects().length)
+				.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
+			: [];
+		const firstLineText = viewLineEls.length > 0 ? (viewLineEls[0].textContent ?? '') : '';
 		const focusedInEditor = !!editor && editor.contains(document.activeElement);
 		const selEl = document.querySelector('#status\\.editor\\.selection');
 		const selectionText = selEl ? norm(selEl.innerText || selEl.textContent) : '';
@@ -741,6 +757,7 @@ async function editorProbe(page) {
 			hasVisibleEditor: !!editor,
 			viewTextLen: viewText.trim().length,
 			viewText: viewText.slice(0, 8192),
+			firstLineText,
 			focusedInEditor,
 			selectionText,
 		};
@@ -861,12 +878,13 @@ async function measureEditorInteractive(page, absTargetFile, spawnStartMs, progr
 		progress.editorTextVisibleMs = editorTextVisibleMs;
 	}
 
-	// 2. Focus Monaco's edit context (.native-edit-context or textarea.inputarea) inside the DOM
-	//    and type a visible character, verifying it appears in `.monaco-editor .view-lines`
-	//    without relying on OS window focus.
+	// 2. Focus Monaco's edit context (.native-edit-context or textarea.inputarea) inside the DOM,
+	//    place the cursor at line 1 col 1 (Ctrl+Home), type sentinel '§', and require that the
+	//    first rendered line in `.view-lines` is exactly '§' + prior line 1 (unrelated viewport
+	//    changes do not count).
 	const keyDeadline = Date.now() + 15_000;
 	let accepted = false;
-	let beforeViewText = '';
+	let beforeFirstLine = '';
 	let attempt = 0;
 	while (Date.now() < keyDeadline && !accepted) {
 		attempt++;
@@ -880,15 +898,27 @@ async function measureEditorInteractive(page, absTargetFile, spawnStartMs, progr
 			await delay(100);
 			continue;
 		}
+		await page.keyboard.press('Control+Home');
+		const homeDeadline = Math.min(keyDeadline, Date.now() + 500);
+		while (Date.now() < homeDeadline) {
+			const homeProbe = await editorProbe(page);
+			if (!homeProbe.selectionText || /\bLn\s+1,\s*Col\s+1\b/.test(homeProbe.selectionText)) {
+				break;
+			}
+			await delay(25);
+		}
 		const before = await editorProbe(page);
 		assert.equal(before.activeTab, targetBasename, `Refusing to type into non-scratch tab: ${before.activeTab}`);
-		beforeViewText = before.viewText;
-		await page.keyboard.type('x');
+		beforeFirstLine = before.firstLineText;
+		await page.keyboard.type(INTERACTIVE_SENTINEL);
 
 		const reflectDeadline = Math.min(keyDeadline, Date.now() + 2000);
 		while (Date.now() < reflectDeadline) {
 			const after = await editorProbe(page);
-			if (after.viewText !== before.viewText) {
+			if (
+				after.activeTab === targetBasename &&
+				verifySentinelInsertionAtLineStart(beforeFirstLine, after.firstLineText, INTERACTIVE_SENTINEL)
+			) {
 				accepted = true;
 				break;
 			}
@@ -908,23 +938,42 @@ async function measureEditorInteractive(page, absTargetFile, spawnStartMs, progr
 				activeElement: ae ? `${ae.tagName.toLowerCase()}.${[...ae.classList].join('.')}` : null,
 			};
 		}).catch(() => null);
-		throw new Error(`Typed keystroke did not appear in .monaco-editor .view-lines DOM (attempts=${attempt}, diag=${JSON.stringify(diag)})`);
+		throw new Error(`Sentinel '${INTERACTIVE_SENTINEL}' did not appear at start of line 1 in .monaco-editor .view-lines (attempts=${attempt}, diag=${JSON.stringify(diag)})`);
 	}
 	const editorInteractiveMs = Math.round(performance.now() - spawnStartMs);
 	if (progress) {
 		progress.editorInteractiveMs = editorInteractiveMs;
 	}
 
-	// 3. Revert the test keystroke immediately so the buffer is clean during settle/idle
-	//    (files.autoSave=off and files.hotExit=off ensure nothing is ever written to disk).
+	// 3. Undo and verify line 1 returns to its exact original text so the scratch buffer is clean
+	//    during settle/idle.
 	await focusActiveEditorDom(page).catch(() => { });
 	await page.keyboard.press('Control+z').catch(() => { });
-	await delay(150);
-	const afterUndo = await editorProbe(page).catch(() => null);
-	if (afterUndo && afterUndo.viewText !== beforeViewText) {
-		await page.keyboard.press('Backspace').catch(() => { });
-		await delay(100);
+	let reverted = false;
+	const undoDeadline = Date.now() + 2000;
+	while (Date.now() < undoDeadline) {
+		const afterUndo = await editorProbe(page).catch(() => null);
+		if (afterUndo && afterUndo.firstLineText === beforeFirstLine) {
+			reverted = true;
+			break;
+		}
+		await delay(25);
 	}
+	if (!reverted) {
+		await focusActiveEditorDom(page).catch(() => { });
+		await page.keyboard.press('Control+Home').catch(() => { });
+		await page.keyboard.press('Delete').catch(() => { });
+		const delDeadline = Date.now() + 1000;
+		while (Date.now() < delDeadline) {
+			const afterDel = await editorProbe(page).catch(() => null);
+			if (afterDel && afterDel.firstLineText === beforeFirstLine) {
+				reverted = true;
+				break;
+			}
+			await delay(25);
+		}
+	}
+	assert(reverted, `Line 1 did not revert to original text after undo (expected=${JSON.stringify(beforeFirstLine)})`);
 
 	return { editorTextVisibleMs, editorInteractiveMs };
 }
@@ -1032,13 +1081,16 @@ async function main() {
 		fs.appendFileSync(logFile, 'WARNING: ' + msg + '\n');
 	};
 
+	const disableBuiltins = normalizeDisableBuiltins(opts['disable-builtin']);
+	const extensionsMode = describeExtensionMode(Boolean(opts.extensions), disableBuiltins);
+
 	const clkTck = readClkTck();
 	const environment = collectEnvironment(repoDir, clkTck);
 	const { chromium, source: playwrightSource } = await loadChromium(repoDir, DEFAULT_REPO);
 	log(`playwright: ${playwrightSource}`);
 	log(`repo: ${repoDir} (rev ${environment.gitRevision ?? 'unknown'}${environment.gitDirty ? ' DIRTY' : ''}, DEV build)`);
 	log(`workspace (${workspaceMode}): ${workspaceSource} · target file: ${targetRelFile}`);
-	log(`config: runs=${runs}, settle=${settleSeconds}s, idle=${idleSeconds}s, extensions=${opts.extensions ? 'enabled' : 'disabled'}`);
+	log(`config: runs=${runs}, settle=${settleSeconds}s, idle=${idleSeconds}s, extensions=${extensionsMode}`);
 
 	const globalWarnings = [];
 	if (environment.gitDirty) {
@@ -1226,23 +1278,15 @@ async function main() {
 			try {
 				const port = fixedPort ?? await freePort();
 				await assertDebugPortAvailable(port, probeDebugPortOccupied);
-				const launchArgs = [
-					'./scripts/code.sh',
-					runWorkspace,
+				const launchArgs = buildCodeLaunchArgs({
+					workspace: runWorkspace,
 					scratchFile,
-					`--user-data-dir=${userDataDir}`,
-					`--extensions-dir=${extensionsDir}`,
-					`--remote-debugging-port=${port}`,
-					'--skip-welcome',
-					'--skip-release-notes',
-					'--disable-workspace-trust',
-					'--new-window',
-					'--disable-telemetry',
-					'--disable-updates',
-				];
-				if (!opts.extensions) {
-					launchArgs.push('--disable-extensions');
-				}
+					userDataDir,
+					extensionsDir,
+					port,
+					extensionsEnabled: Boolean(opts.extensions),
+					disableBuiltins,
+				});
 
 				const childEnv = {};
 				for (const [k, v] of Object.entries(process.env)) {
@@ -1588,6 +1632,8 @@ async function main() {
 			settleSeconds,
 			idleSeconds,
 			extensionsEnabled: Boolean(opts.extensions),
+			extensionsMode,
+			disableBuiltins,
 			loadWarnThreshold: LOAD_WARN_THRESHOLD,
 		},
 		environment,

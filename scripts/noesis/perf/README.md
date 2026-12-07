@@ -54,7 +54,7 @@ PATH="$HOME/.local/share/noesis-toolchain/node-v24.22.3-linux-x64/bin:$PATH" \
 cat "$out/summary.md"
 ```
 
-### 3. Standard 5-run baseline (extensions disabled by default)
+### 3. Standard 5-run baseline (user extensions disabled, built-in extensions enabled)
 
 ```bash
 out="/tmp/noesis-perf-$(date +%Y%m%d-%H%M%S)"
@@ -68,7 +68,12 @@ PATH="$HOME/.local/share/noesis-toolchain/node-v24.22.3-linux-x64/bin:$PATH" \
     --out "$out"
 ```
 
-Add `--extensions` to keep built-in extensions enabled, or `--workspace-readonly /path/to/large-repo` (optionally with `--file path/to/file.ts`) to open an existing repository directly without copying or modifying it.
+Extension modes (matching upstream `extensionEnablementService.ts:531`, where `--disable-extensions` only disables non-built-in user extensions):
+- **Default:** user extensions disabled (`--disable-extensions`), **built-in extensions enabled** (for realistic A/B baselines).
+- **`--extensions`:** enables the isolated user `--extensions-dir` too (the per-run isolated directory is empty unless populated, so in practice the two modes are identical unless extensions are installed into it).
+- **`--disable-builtin <id>` (repeatable):** passes `--disable-extension=<id>` to `code.sh` to attribute built-in extension cost, e.g. `--disable-builtin GitHub.copilot-chat --disable-builtin vscode.git`.
+
+Add `--workspace-readonly /path/to/large-repo` (optionally with `--file path/to/file.ts`) to open an existing repository directly without copying or modifying it.
 
 ## Comparing two checkouts (A vs B)
 
@@ -91,13 +96,13 @@ node scripts/noesis/perf/bench.mjs \
   --out /tmp/perf-B-noesis
 ```
 
-Repeat with `--extensions` (on both A and B) if measuring extension-host impact.
+Repeat with identical `--disable-builtin <id>` flags on both A and B to attribute individual built-in extension costs.
 
 ## What is measured
 
 - **Isolation:** every run uses a fresh temporary `VSCODE_PORTABLE` + `--user-data-dir` + `--extensions-dir`, telemetry/updates/experiments/welcome/trust/chat/autosave off, and a fresh workspace copy (unless `--workspace-readonly`). Never touches `~/.noesis-dev` or any real user profile.
 - **Startup:**
-  - Wall time from `spawn` to CDP ready, first workbench window, workbench ready (`.monaco-workbench .part.editor` visible + `code/didStartWorkbench` mark), editor text visible, and **editor interactive** (an isolated scratch buffer outside the workspace, seeded from the target file and opened at launch via `code.sh <workspace> <scratchFile>`, renders non-empty text in `.monaco-editor .view-lines` and a typed keystroke appears in `.monaco-editor .view-lines`, immediately reverted; workspace files are never typed into or modified even if workspace/language settings enable `files.autoSave`, and `--workspace-readonly` verifies SHA-256 integrity of the target file and `.vscode/settings.json`). If the interactive check fails, `editorInteractiveMs` is recorded as `null` with the error while memory and idle CPU collection still finish.
+  - Wall time from `spawn` to CDP ready, first workbench window, workbench ready (`.monaco-workbench .part.editor` visible + `code/didStartWorkbench` mark), editor text visible, and **editor interactive** (an isolated scratch buffer outside the workspace, seeded from the target file and opened at launch via `code.sh <workspace> <scratchFile>`, renders non-empty text in `.monaco-editor .view-lines`, accepts sentinel `§` at start of line 1 after `Ctrl+Home`, and reverts line 1 to its exact original text on undo; workspace files are never typed into or modified even if workspace/language settings enable `files.autoSave`, and `--workspace-readonly` verifies SHA-256 integrity of the target file and `.vscode/settings.json`). If the interactive check fails, `editorInteractiveMs` is recorded as `null` with the error while memory and idle CPU collection still finish.
   - Upstream `IStartupMetrics` breakdown computed from `window.vscode.context.configuration().perfMarks` (main process, `src/vs/platform/windows/electron-main/windowImpl.ts:1468-1469`) and `MonacoPerformanceMarks.getMarks()` (renderer, `src/vs/base/common/performance.ts:75-131`), matching `src/vs/workbench/services/timer/browser/timerService.ts:685-741`.
   - Why `--prof-append-timers` is not passed on combined runs: `NativeStartupTimings._appendStartupTimes` (`src/vs/workbench/contrib/performance/electron-browser/startupTimings.ts:71-145`) waits `timeout(15000)` (line 82) and calls `this._nativeHostService.exit(exitCode)` in `finally` (line 143), terminating the app before settle/idle sampling can complete.
 - **Memory (headline = PSS):** after `--settle-seconds`, reads `/proc/<pid>/smaps_rollup` `Pss` across the full launched process tree (process group + descendants), classified into `main`, `renderer`, `gpu`, `utility-network`, `shared-process`, `extension-host`, `pty-host`, `file-watcher`, `agent-host`, `language-server`, and `other` (handling Chromium's space-separated `setproctitle` cmdline and using `/proc/<pid>/environ` only for Electron `NodeService` / `bootstrap-fork` utility processes). If `smaps_rollup` `Pss` is unreadable for any process, per-process fallback RSS is stored separately (`fallbackRssKb` / `fallbackProcessRss`), the incomplete tree/class PSS total is marked `null` (unavailable) and excluded from PSS aggregates, and RSS is never summed as a headline.

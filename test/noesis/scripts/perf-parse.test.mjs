@@ -11,10 +11,12 @@ import {
 	PROCESS_CLASSES,
 	aggregateRuns,
 	assertDebugPortAvailable,
+	buildCodeLaunchArgs,
 	classifyProcess,
 	computeIdleCpuSummary,
 	computeStartupTimers,
 	createPeakMemoryTracker,
+	describeExtensionMode,
 	finalizePeakMemory,
 	formatSummaryMarkdown,
 	isOtherHeavyProcess,
@@ -32,6 +34,7 @@ import {
 	summarizeProcessMemorySnapshot,
 	updatePeakMemoryTracker,
 	verifyCdpEndpointOwnership,
+	verifySentinelInsertionAtLineStart,
 } from '../../../scripts/noesis/perf/metrics.mjs';
 import { createIsolatedScratchFile } from '../../../scripts/noesis/perf/bench.mjs';
 
@@ -882,5 +885,59 @@ describe('mid-idle termination failure exclusion', () => {
 		assert.match(md, /2\/3 runs/);
 		assert.match(md, /FAIL: Error: App exited unexpectedly during idle/);
 		assert.doesNotMatch(md, /Total.*RSS/i);
+	});
+});
+
+describe('extension mode launch args and descriptions', () => {
+	test('buildCodeLaunchArgs handles default, --extensions, and repeatable --disable-builtin', () => {
+		const base = {
+			workspace: '/tmp/ws',
+			scratchFile: '/tmp/run/scratch/noesis-perf-scratch.txt',
+			userDataDir: '/tmp/run/portable/user-data',
+			extensionsDir: '/tmp/run/portable/extensions',
+			port: 9223,
+		};
+
+		const defaultArgs = buildCodeLaunchArgs({ ...base, extensionsEnabled: false, disableBuiltins: [] });
+		assert.ok(defaultArgs.includes('--disable-extensions'));
+		assert.equal(defaultArgs.some(a => a.startsWith('--disable-extension=')), false);
+		assert.equal(
+			describeExtensionMode(false, []),
+			'user extensions disabled, built-in extensions enabled'
+		);
+
+		const extArgs = buildCodeLaunchArgs({ ...base, extensionsEnabled: true, disableBuiltins: [] });
+		assert.equal(extArgs.includes('--disable-extensions'), false);
+		assert.match(describeExtensionMode(true, []), /user extensions-dir enabled too/);
+		assert.match(describeExtensionMode(true, []), /isolated dir is empty/);
+
+		const attrArgs = buildCodeLaunchArgs({
+			...base,
+			extensionsEnabled: false,
+			disableBuiltins: ['GitHub.copilot-chat', 'vscode.git', '  GitHub.copilot-chat  ', ''],
+		});
+		assert.ok(attrArgs.includes('--disable-extensions'));
+		assert.deepEqual(
+			attrArgs.filter(a => a.startsWith('--disable-extension=')),
+			['--disable-extension=GitHub.copilot-chat', '--disable-extension=vscode.git']
+		);
+		const attrDesc = describeExtensionMode(false, ['GitHub.copilot-chat', 'vscode.git']);
+		assert.match(attrDesc, /user extensions disabled, built-in extensions enabled/);
+		assert.match(attrDesc, /disabled built-ins: GitHub\.copilot-chat, vscode\.git/);
+	});
+});
+
+describe('verifySentinelInsertionAtLineStart', () => {
+	test('accepts sentinel inserted at start of line 1 and rejects unrelated viewport changes', () => {
+		const before = '//\u00a0Copyright\u00a0(c)\u00a0Microsoft\u00a0Corporation.';
+		assert.equal(verifySentinelInsertionAtLineStart(before, '§' + before, '§'), true);
+		assert.equal(verifySentinelInsertionAtLineStart('', '§', '§'), true);
+
+		// Unrelated changes or wrong position/character must fail.
+		assert.equal(verifySentinelInsertionAtLineStart(before, before, '§'), false);
+		assert.equal(verifySentinelInsertionAtLineStart(before, before + '§', '§'), false);
+		assert.equal(verifySentinelInsertionAtLineStart(before, 'x' + before, '§'), false);
+		assert.equal(verifySentinelInsertionAtLineStart(before, '//\u00a0Different\u00a0line', '§'), false);
+		assert.equal(verifySentinelInsertionAtLineStart(before, '§//\u00a0Different\u00a0line', '§'), false);
 	});
 });
