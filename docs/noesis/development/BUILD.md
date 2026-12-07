@@ -139,10 +139,10 @@ See the [handoff demo](HANDOFF.md#demo). Verification is limited to Void Linux X
 
 Two scripts under `scripts/noesis/` launch the dev build with an isolated profile and manage a user-level Linux desktop entry:
 
-- **`scripts/noesis/launch.sh`**: launches `scripts/code.sh` from the checkout it lives in, always passing `--user-data-dir "${NOESIS_USER_DATA_DIR:-$HOME/.noesis-dev/user-data}"`, `--extensions-dir "${NOESIS_EXTENSIONS_DIR:-$HOME/.noesis-dev/extensions}"`, and `--shared-data-dir "${NOESIS_SHARED_DATA_DIR:-<portable-dir>/shared-data}"`, and forwarding any extra arguments. It also creates the portable profile root (`~/.noesis-dev` by default, or the parent of `NOESIS_USER_DATA_DIR` when its basename is `user-data`) and exports `VSCODE_PORTABLE` (with `VSCODE_AGENT_PLUGINS` unset) so upstream portable mode (`src/bootstrap-node.ts:226-247`) redirects `argv.json`, `agent-plugins`, and `policy.json` into Noesis-owned directories as well. Optional environment variables:
+- **`scripts/noesis/launch.sh`**: launches `scripts/code.sh` from the checkout it lives in, always passing `--user-data-dir "${NOESIS_USER_DATA_DIR:-$HOME/.noesis-dev/user-data}"` and `--extensions-dir "${NOESIS_EXTENSIONS_DIR:-$HOME/.noesis-dev/extensions}"`, and forwarding any extra arguments. Optional environment variables:
   - `NOESIS_NODE_BIN`: prepended to `PATH` when set (for example, `$HOME/.local/share/noesis-toolchain/node-v24.22.3-linux-x64/bin`).
   - `NOESIS_SKIP_PRELAUNCH=1`: sets `VSCODE_SKIP_PRELAUNCH=1` to skip prelaunch checks when already built; otherwise `VSCODE_SKIP_PRELAUNCH` is unset.
-  - `NOESIS_USER_DATA_DIR` / `NOESIS_EXTENSIONS_DIR` / `NOESIS_SHARED_DATA_DIR`: override the default isolated profile directories (use a `<dir>/user-data` suffix for `NOESIS_USER_DATA_DIR` when you want `VSCODE_PORTABLE` to resolve `userDataPath` directly to that path).
+  - `NOESIS_USER_DATA_DIR` / `NOESIS_EXTENSIONS_DIR`: override the default isolated user-data and extensions directories.
   - Credential policy: never passes `--password-store`.
 
 ```bash
@@ -166,9 +166,10 @@ NOESIS_NODE_BIN="$HOME/.local/share/noesis-toolchain/node-v24.22.3-linux-x64/bin
 
 ### Isolated profile and coexistence with VS Code
 
-Without explicit isolation, a Code - OSS dev build defaults to `~/.config/code-oss-dev` (`src/vs/platform/environment/node/userDataPath.ts:47-49,99`), `~/.vscode-oss-dev/extensions` (`src/vs/platform/product/common/product.ts:48`, `src/vs/platform/environment/common/environmentService.ts:153`), `~/.vscode-oss-dev/argv.json` (`src/mainImpl.ts:472-484`), `~/.vscode-oss-dev/agent-plugins` (`src/vs/platform/userDataProfile/electron-main/userDataProfile.ts:46,90`), and `~/.vscode-oss-shared` (`product.json:6`, `src/vs/platform/environment/common/environmentService.ts:168`).
+Without explicit profile flags, a Code - OSS dev build defaults to `~/.config/code-oss-dev` (`src/vs/platform/environment/node/userDataPath.ts:47-49,99`) and `~/.vscode-oss-dev/extensions` (`src/vs/platform/product/common/product.ts:48`, `src/vs/platform/environment/common/environmentService.ts:153`), sharing state with any other Code - OSS dev checkout.
 
-- **Noesis dev directories**: `~/.noesis-dev/user-data`, `~/.noesis-dev/extensions`, `~/.noesis-dev/shared-data`, `~/.noesis-dev/argv.json`, `~/.noesis-dev/agent-plugins`, and (if installed) `~/.local/share/applications/noesis-dev.desktop`.
-- **Full isolation & VS Code coexistence**: setting `VSCODE_PORTABLE` alongside `--user-data-dir`, `--extensions-dir`, and `--shared-data-dir` keeps all startup config, shared storage, extensions, and user data inside `~/.noesis-dev`. Neither the scripts nor dev startup touch `~/.vscode*` or `~/.config/Code*`, and the scripts never migrate, copy, or delete user data.
+- **Isolated by `launch.sh`**: user data at `~/.noesis-dev/user-data`, extensions at `~/.noesis-dev/extensions` (both overridable), and (when installed) the user-level desktop entry at `~/.local/share/applications/noesis-dev.desktop`.
+- **Code - OSS dev paths still used until BR-01 Step B1**: `product.json`'s `dataFolderName` (`.vscode-oss`, `product.json:5`) and `sharedDataFolderName` (`.vscode-oss-shared`, `product.json:6`) are unchanged in this task, so the running dev app still reads/writes `~/.vscode-oss-dev/argv.json` (`src/mainImpl.ts:472-484`) and `~/.vscode-oss-shared` (`src/vs/platform/environment/common/environmentService.ts:168`). Those are Code - OSS dev directories and will be changed in the separate BR-01 Step B1 product-identity task.
+- **Coexistence with VS Code**: official VS Code's directories (`~/.vscode`, `~/.config/Code`, etc.) are never read, written, migrated, copied, or deleted by either script or by the Noesis dev build.
 
 Self-test: `bash test/noesis/scripts/desktop-entry.test.sh`.

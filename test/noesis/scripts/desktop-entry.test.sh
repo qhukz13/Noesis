@@ -47,15 +47,6 @@ assert_not_present() {
 	fi
 }
 
-assert_no_forbidden_profile_refs() {
-	local output="$1"
-	local label="$2"
-	local profile_lines
-	profile_lines="$(grep -E '^(VSCODE_PORTABLE|VSCODE_AGENT_PLUGINS|ARG)=' <<< "${output}")"
-	assert_not_present "${profile_lines}" ".vscode" "${label}"
-	assert_not_present "${profile_lines}" ".config" "${label}"
-}
-
 # 0. Both scripts must have executable permissions so desktop Exec and ./scripts/noesis/... work
 if [[ ! -x "${LAUNCH_SCRIPT}" ]]; then
 	fail "${LAUNCH_SCRIPT} must be executable"
@@ -143,15 +134,19 @@ cp -p -- "${LAUNCH_SCRIPT}" "${NONEXEC_REPO}/scripts/noesis/launch.sh"
 cp -- "${ICON_PATH}" "${NONEXEC_REPO}/resources/linux/code.png"
 chmod -x -- "${NONEXEC_REPO}/scripts/noesis/launch.sh"
 
-if HOME="${NONEXEC_HOME}" "${NONEXEC_REPO}/scripts/noesis/install-desktop-entry.sh" >/dev/null 2>&1; then
+nonexec_err=""
+if nonexec_err="$(HOME="${NONEXEC_HOME}" "${NONEXEC_REPO}/scripts/noesis/install-desktop-entry.sh" 2>&1)"; then
 	fail "install must fail when launch.sh is not executable"
+fi
+if ! grep -Fq -- "not executable" <<< "${nonexec_err}"; then
+	fail "install failure message for non-executable launch.sh must be clear (got: ${nonexec_err})"
 fi
 if [[ -e "${NONEXEC_HOME}/.local/share/applications/noesis-dev.desktop" ]]; then
 	fail "install created desktop file despite non-executable launch.sh"
 fi
 
-# 7. Verify launch.sh isolation, portable/shared-data redirection, env handling,
-#    arg forwarding, and no --password-store using a stub scripts/code.sh (no Electron).
+# 7. Verify launch.sh isolation, env handling, arg forwarding, and no --password-store
+#    using a stub scripts/code.sh in an isolated temporary checkout (no Electron).
 #    Preserve permissions on launch.sh with cp -p and invoke it directly.
 FAKE_REPO="${TMP_ROOT}/fake-repo"
 mkdir -p -- "${FAKE_REPO}/scripts/noesis"
@@ -163,85 +158,54 @@ printf 'PWD=%s\n' "$(pwd -P)"
 printf 'PATH=%s\n' "${PATH}"
 printf 'VSCODE_SKIP_PRELAUNCH=%s\n' "${VSCODE_SKIP_PRELAUNCH-<unset>}"
 printf 'VSCODE_PORTABLE=%s\n' "${VSCODE_PORTABLE-<unset>}"
-if [[ -n "${VSCODE_PORTABLE:-}" && -d "${VSCODE_PORTABLE}" ]]; then
-	printf 'VSCODE_PORTABLE_EXISTS=yes\n'
-else
-	printf 'VSCODE_PORTABLE_EXISTS=no\n'
-fi
-printf 'VSCODE_AGENT_PLUGINS=%s\n' "${VSCODE_AGENT_PLUGINS-<unset>}"
 for arg in "$@"; do
 	printf 'ARG=%s\n' "${arg}"
 done
 EOF
 chmod +x -- "${FAKE_REPO}/scripts/code.sh"
 
-# Default launch: isolated user-data, extensions, shared-data, and VSCODE_PORTABLE
-# (for argv.json, agent-plugins, policy.json); caller's VSCODE_* overrides cleared/replaced
+# Default launch: isolated user-data and extensions, VSCODE_SKIP_PRELAUNCH cleared unless NOESIS_SKIP_PRELAUNCH=1
 launch_default="$(
 	HOME="${TEST_HOME}" \
 	VSCODE_SKIP_PRELAUNCH=1 \
-	VSCODE_PORTABLE="${TEST_HOME}/.vscode-oss-dev" \
-	VSCODE_AGENT_PLUGINS="${TEST_HOME}/.vscode-oss-dev/agent-plugins" \
 	NOESIS_SKIP_PRELAUNCH= \
 	NOESIS_USER_DATA_DIR= \
 	NOESIS_EXTENSIONS_DIR= \
-	NOESIS_SHARED_DATA_DIR= \
 	NOESIS_NODE_BIN= \
+	env -u VSCODE_PORTABLE \
 	"${FAKE_REPO}/scripts/noesis/launch.sh" --new-window "/tmp/my workspace"
 )"
 assert_line_present "${launch_default}" "PWD=${FAKE_REPO}" "launch-default"
 assert_line_present "${launch_default}" "VSCODE_SKIP_PRELAUNCH=<unset>" "launch-default"
-assert_line_present "${launch_default}" "VSCODE_PORTABLE=${TEST_HOME}/.noesis-dev" "launch-default"
-assert_line_present "${launch_default}" "VSCODE_PORTABLE_EXISTS=yes" "launch-default"
-assert_line_present "${launch_default}" "VSCODE_AGENT_PLUGINS=<unset>" "launch-default"
+assert_line_present "${launch_default}" "VSCODE_PORTABLE=<unset>" "launch-default"
 assert_line_present "${launch_default}" "ARG=--user-data-dir" "launch-default"
 assert_line_present "${launch_default}" "ARG=${TEST_HOME}/.noesis-dev/user-data" "launch-default"
 assert_line_present "${launch_default}" "ARG=--extensions-dir" "launch-default"
 assert_line_present "${launch_default}" "ARG=${TEST_HOME}/.noesis-dev/extensions" "launch-default"
-assert_line_present "${launch_default}" "ARG=--shared-data-dir" "launch-default"
-assert_line_present "${launch_default}" "ARG=${TEST_HOME}/.noesis-dev/shared-data" "launch-default"
 assert_line_present "${launch_default}" "ARG=--new-window" "launch-default"
 assert_line_present "${launch_default}" "ARG=/tmp/my workspace" "launch-default"
 assert_not_present "${launch_default}" "--password-store" "launch-default"
-assert_no_forbidden_profile_refs "${launch_default}" "launch-default"
 
-# Custom overrides with .../user-data basename: VSCODE_PORTABLE derives parent dir
+# Custom overrides: custom dirs, NOESIS_NODE_BIN prepended, NOESIS_SKIP_PRELAUNCH=1
 CUSTOM_NODE_BIN="${TMP_ROOT}/custom-node/bin"
 launch_custom="$(
 	HOME="${TEST_HOME}" \
 	NOESIS_SKIP_PRELAUNCH=1 \
-	NOESIS_USER_DATA_DIR="${TMP_ROOT}/custom/user-data" \
-	NOESIS_EXTENSIONS_DIR="${TMP_ROOT}/custom/ext" \
-	NOESIS_SHARED_DATA_DIR="${TMP_ROOT}/custom/shared" \
+	NOESIS_USER_DATA_DIR="${TMP_ROOT}/ud" \
+	NOESIS_EXTENSIONS_DIR="${TMP_ROOT}/ext" \
 	NOESIS_NODE_BIN="${CUSTOM_NODE_BIN}" \
+	env -u VSCODE_PORTABLE \
 	"${FAKE_REPO}/scripts/noesis/launch.sh" /some/folder
 )"
 assert_line_present "${launch_custom}" "VSCODE_SKIP_PRELAUNCH=1" "launch-custom"
-assert_line_present "${launch_custom}" "VSCODE_PORTABLE=${TMP_ROOT}/custom" "launch-custom"
-assert_line_present "${launch_custom}" "VSCODE_PORTABLE_EXISTS=yes" "launch-custom"
-assert_line_present "${launch_custom}" "ARG=${TMP_ROOT}/custom/user-data" "launch-custom"
-assert_line_present "${launch_custom}" "ARG=${TMP_ROOT}/custom/ext" "launch-custom"
-assert_line_present "${launch_custom}" "ARG=--shared-data-dir" "launch-custom"
-assert_line_present "${launch_custom}" "ARG=${TMP_ROOT}/custom/shared" "launch-custom"
+assert_line_present "${launch_custom}" "VSCODE_PORTABLE=<unset>" "launch-custom"
+assert_line_present "${launch_custom}" "ARG=${TMP_ROOT}/ud" "launch-custom"
+assert_line_present "${launch_custom}" "ARG=${TMP_ROOT}/ext" "launch-custom"
 assert_line_present "${launch_custom}" "ARG=/some/folder" "launch-custom"
 if ! grep -Fq -- "PATH=${CUSTOM_NODE_BIN}:" <<< "${launch_custom}"; then
 	fail "launch-custom: expected NOESIS_NODE_BIN prepended to PATH"
 fi
 assert_not_present "${launch_custom}" "--password-store" "launch-custom"
-assert_no_forbidden_profile_refs "${launch_custom}" "launch-custom"
-
-# Custom override with arbitrary basename: VSCODE_PORTABLE and shared-data stay inside it
-launch_custom_flat="$(
-	HOME="${TEST_HOME}" \
-	NOESIS_USER_DATA_DIR="${TMP_ROOT}/flat-ud" \
-	NOESIS_EXTENSIONS_DIR="${TMP_ROOT}/flat-ext" \
-	NOESIS_SHARED_DATA_DIR= \
-	"${FAKE_REPO}/scripts/noesis/launch.sh"
-)"
-assert_line_present "${launch_custom_flat}" "VSCODE_PORTABLE=${TMP_ROOT}/flat-ud" "launch-custom-flat"
-assert_line_present "${launch_custom_flat}" "VSCODE_PORTABLE_EXISTS=yes" "launch-custom-flat"
-assert_line_present "${launch_custom_flat}" "ARG=${TMP_ROOT}/flat-ud/shared-data" "launch-custom-flat"
-assert_no_forbidden_profile_refs "${launch_custom_flat}" "launch-custom-flat"
 
 # Ensure no ~/.vscode* or ~/.config* paths were created in TEST_HOME
 shopt -s nullglob
