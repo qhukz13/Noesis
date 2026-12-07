@@ -1,0 +1,24 @@
+{
+	"name": "lm-vendor-extension",
+	"publisher": "noesis-e2e",
+	"displayName": "Noesis E2E Language Model Vendor",
+	"description": "Test-only language model provider for the Noesis native Explain e2e (test/noesis/e2e/native.e2e.mjs). No network, no dependencies.",
+	"version": "0.0.1",
+	"private": true,
+	"license": "MIT",
+	"engines": {
+		"vscode": "^1.100.0"
+	},
+	"main": "./extension.js",
+	"activationEvents": [
+		"onLanguageModelChatProvider:noesis-e2e"
+	],
+	"contributes": {
+		"languageModelChatProviders": [
+			{
+				"vendor": "noesis-e2e",
+				"displayName": "Noesis E2E Vendor"
+			}
+		]
+	}
+}

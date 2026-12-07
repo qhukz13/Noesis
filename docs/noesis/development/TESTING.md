@@ -31,8 +31,23 @@ node node_modules/mocha/bin/mocha.js test/unit/node/index.ts --delay --ui=tdd --
 VSCODE_SKIP_PRELAUNCH=1 ./scripts/test.sh --runGlob '**/{noesisExplain,noesisWalkthrough}/test/browser/**/*.test.js'
 node --test test/noesis/fixtures.test.mjs
 node test/noesis/e2e/explain.e2e.mjs --out /tmp/noesis-explain-e2e
+node test/noesis/e2e/native.e2e.mjs --out /tmp/noesis-native-e2e
 node test/noesis/e2e/walkthrough.e2e.mjs --out /tmp/noesis-e2e
 ```
+
+## Native `languageModel` real-app e2e (NA-05, v0.2.1)
+
+`test/noesis/e2e/native.e2e.mjs` runs the native Explain path in the real built app, UI only, with no network, credentials or real provider; GitHub Copilot is removed from the builtin scan (`VSCODE_SKIP_BUILTIN_EXTENSIONS=GitHub.copilot-chat`) and never used. Before NA-05 this path had unit tests and one manual founder run with Copilot only.
+
+```bash
+node test/noesis/e2e/native.e2e.mjs --repo /path/to/built/checkout --out /tmp/noesis-native-e2e
+```
+
+- **g:** the in-process `noesis-fixture` vendor; **Noesis: Select Explain Model** writes `noesis.explain.provider` and `noesis.explain.languageModel.id` to USER settings; Explain gives the expected preview and steps with no consent prompt.
+- **h–j:** a plain-JS test extension (`test/noesis/fixtures/native/lm-vendor-extension`, finalized `vscode.lm` API only) loaded with `--extensionDevelopmentPath` next to `--disable-extensions`. It streams the Explain draft as text parts plus two `data` parts and records counts, roles and flags (no content). h: the consent dialog names vendor, extension and model; Cancel sends 0 requests. i: Send once gives the expected walkthrough despite the `data` parts; exactly 1 request, system and user text messages, no tools. j: a hanging model; cancelling the progress notification gives no preview and no error, and the provider observes the cancellation.
+- **k:** all four workspace copies are byte-identical to the sample after every app has exited.
+
+Not covered: thinking parts (`LanguageModelThinkingPart` is proposed API, so the finalized-API test extension cannot send one; unit tests only), real model quality or a real provider, remembered consent, timeouts, size limits and tool-call rejection (unit tests), and a whole-app network trace. Details: [e2e README](../../../test/noesis/e2e/README.md#native-languagemodel-end-to-end-verification-na-05). The harness is run by the orchestrator's runtime validation against the built checkout; results are reported there, not here.
 
 ## v0.1 verified results
 
