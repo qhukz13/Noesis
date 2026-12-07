@@ -16,6 +16,8 @@ export const PROCESS_CLASSES = Object.freeze([
 	'extension-host',
 	'pty-host',
 	'file-watcher',
+	'agent-host',
+	'language-server',
 	'other',
 ]);
 
@@ -264,24 +266,47 @@ function baseName(p) {
 
 /**
  * Classify a Code - OSS / Noesis Electron process into one of PROCESS_CLASSES
- * using its cmdline args (or space-joined cmdline string), optional /proc/<pid>/environ
- * map (Electron 43 utilityProcess.fork passes VSCODE_CRASH_REPORTER_PROCESS_TYPE and
- * VSCODE_ESM_ENTRYPOINT via env; see src/vs/platform/utilityProcess/electron-main/utilityProcess.ts:281-285),
+ * using its cmdline args (handling Chromium's setproctitle single-string space-separated
+ * /proc/<pid>/cmdline), optional /proc/<pid>/environ map (used ONLY for Electron
+ * `--type=utility --utility-sub-type=node.mojom.NodeService` or `bootstrap-fork`
+ * processes so inherited env on extension-host children cannot misclassify them),
  * and optional /proc/<pid>/stat comm.
  */
 export function classifyProcess(cmdline, environ = null, comm = '') {
-	const args = Array.isArray(cmdline)
-		? cmdline.filter(Boolean)
-		: (typeof cmdline === 'string' && cmdline.trim() ? cmdline.trim().split(/\s+/) : []);
+	let rawParts;
+	if (Array.isArray(cmdline)) {
+		rawParts = cmdline.filter(Boolean).map(String);
+	} else if (typeof cmdline === 'string' && cmdline.trim()) {
+		rawParts = [cmdline.trim()];
+	} else {
+		rawParts = [];
+	}
+	// Chromium rewrites child argv (setproctitle) into a single NUL-free string
+	// separated by spaces; split single space-containing entries (or tokens with " --")
+	// so --type= and other flags are parsed reliably.
+	let args;
+	if (rawParts.length === 1 && /\s/.test(rawParts[0])) {
+		args = rawParts[0].trim().split(/\s+/);
+	} else {
+		args = rawParts.flatMap(tok => (tok.includes(' --') ? tok.trim().split(/\s+/) : [tok]));
+	}
 	const joined = args.join(' ');
 	const exe = baseName(args[0] || '').toLowerCase();
 	const commLower = String(comm || '').toLowerCase();
 
-	const envType = String(environ?.VSCODE_CRASH_REPORTER_PROCESS_TYPE || '').trim();
-	const envEntry = String(environ?.VSCODE_ESM_ENTRYPOINT || '').trim();
 	const typeFlag = getFlagValue(args, '--type');
 	const utilitySubType = getFlagValue(args, '--utility-sub-type');
 	const serviceName = getFlagValue(args, '--service-name') || '';
+
+	const isNodeUtilityService =
+		(typeFlag === 'utility' && utilitySubType === 'node.mojom.NodeService') ||
+		joined.includes('bootstrap-fork');
+
+	// Only consult VSCODE_* env vars on Electron NodeService / bootstrap-fork utility
+	// processes; children spawned by the extension host (e.g. language servers) inherit
+	// VSCODE_ESM_ENTRYPOINT and VSCODE_CRASH_REPORTER_PROCESS_TYPE from their parent.
+	const envType = isNodeUtilityService ? String(environ?.VSCODE_CRASH_REPORTER_PROCESS_TYPE || '').trim() : '';
+	const envEntry = isNodeUtilityService ? String(environ?.VSCODE_ESM_ENTRYPOINT || '').trim() : '';
 
 	// 1. VS Code specialized Node/utility services (checked before generic --type=utility
 	//    because Electron utilityProcess.fork runs them with --type=utility).
@@ -338,6 +363,20 @@ export function classifyProcess(cmdline, environ = null, comm = '') {
 		return 'file-watcher';
 	}
 
+	if (
+		envType === 'agentHost' ||
+		envType === 'agent-host' ||
+		envEntry.includes('agentHostMain') ||
+		envEntry.includes('agentHostServerMain') ||
+		typeFlag === 'agentHost' ||
+		typeFlag === 'agent-host' ||
+		serviceName.startsWith('agentHost') ||
+		serviceName.startsWith('agent-host') ||
+		/(?:^|[\s/])agentHost(?:Server)?Main\b/i.test(joined)
+	) {
+		return 'agent-host';
+	}
+
 	// 2. Chromium process types from --type=...
 	if (typeFlag === 'renderer') {
 		return 'renderer';
@@ -346,8 +385,7 @@ export function classifyProcess(cmdline, environ = null, comm = '') {
 		return 'gpu';
 	}
 	if (typeFlag === 'utility') {
-		// Electron utilityProcess.fork (NodeService) for other VS Code workers (e.g. agentHost)
-		// without one of the four dedicated classes above goes to 'other'.
+		// Electron utilityProcess.fork (NodeService) without a recognized VS Code role goes to 'other'.
 		if (utilitySubType === 'node.mojom.NodeService' || joined.includes('bootstrap-fork')) {
 			return 'other';
 		}
@@ -357,7 +395,17 @@ export function classifyProcess(cmdline, environ = null, comm = '') {
 		return 'other';
 	}
 
-	// 3. Explicit non-main helpers (crashpad, wrapper shells, ripgrep, etc.)
+	// 3. Language server child processes (plain node/electron children spawned by extension host)
+	if (
+		args.includes('--node-ipc') ||
+		getFlagValue(args, '--clientProcessId') !== null ||
+		/\/server\/out\/node\/[^\s]*Main\b/i.test(joined) ||
+		/\btsserver(\.js)?\b/i.test(joined)
+	) {
+		return 'language-server';
+	}
+
+	// 4. Explicit non-main helpers (crashpad, wrapper shells, ripgrep, ELECTRON_RUN_AS_NODE children, etc.)
 	if (
 		exe.includes('crashpad') ||
 		commLower.includes('crashpad') ||
@@ -365,12 +413,13 @@ export function classifyProcess(cmdline, environ = null, comm = '') {
 		exe === 'sh' ||
 		exe === 'dash' ||
 		exe === 'zsh' ||
-		exe === 'rg'
+		exe === 'rg' ||
+		environ?.ELECTRON_RUN_AS_NODE === '1'
 	) {
 		return 'other';
 	}
 
-	// 4. Electron main process (no --type= or --type=browser, and executable is Electron / Code - OSS / Noesis)
+	// 5. Electron main process (no --type= or --type=browser, and executable is Electron / Code - OSS / Noesis)
 	if (!typeFlag || typeFlag === 'browser') {
 		const isElectronExe =
 			exe === 'code-oss' ||
@@ -379,7 +428,7 @@ export function classifyProcess(cmdline, environ = null, comm = '') {
 			exe === 'code' ||
 			exe === 'code-insiders' ||
 			(args[0] && args[0].includes('/.build/electron/'));
-		if (isElectronExe && !joined.includes('bootstrap-fork')) {
+		if (isElectronExe && !joined.includes('bootstrap-fork') && !args.includes('--nolazy')) {
 			return 'main';
 		}
 	}

@@ -278,8 +278,60 @@ describe('classifyProcess', () => {
 				VSCODE_CRASH_REPORTER_PROCESS_TYPE: 'agentHost',
 				VSCODE_ESM_ENTRYPOINT: 'vs/platform/agentHost/node/agentHostMain',
 			}),
+			'agent-host'
+		);
+		assert.equal(
+			classifyProcess(nodeServiceCmdline, {
+				VSCODE_CRASH_REPORTER_PROCESS_TYPE: 'unknownWorker',
+				VSCODE_ESM_ENTRYPOINT: 'vs/platform/unknown/node/workerMain',
+			}),
 			'other'
 		);
+	});
+
+	test('classifies real Chromium setproctitle single-string (no NULs) cmdlines and language-server children with inherited environ', () => {
+		// Simulate parseNullSeparatedStrings on a real Linux /proc/<pid>/cmdline rewritten by Chromium (1-element array)
+		// as well as passing the single string directly.
+		const asProcCmdline = s => parseNullSeparatedStrings(Buffer.from(s + '\0'));
+
+		const rendererLine = '/x/.build/electron/code-oss --type=renderer --enable-crash-reporter=1234,no_channel';
+		assert.equal(classifyProcess(rendererLine), 'renderer');
+		assert.equal(classifyProcess(asProcCmdline(rendererLine)), 'renderer');
+
+		const zygoteLine = '/x/.build/electron/code-oss --type=zygote';
+		assert.equal(classifyProcess(zygoteLine), 'other');
+		assert.equal(classifyProcess(asProcCmdline(zygoteLine)), 'other');
+
+		const gpuLine = '/x/.build/electron/code-oss --type=gpu-process --ozone-platform=x11';
+		assert.equal(classifyProcess(gpuLine), 'gpu');
+		assert.equal(classifyProcess(asProcCmdline(gpuLine)), 'gpu');
+
+		const networkLine = '/x/.build/electron/code-oss --type=utility --utility-sub-type=network.mojom.NetworkService --lang=en-US';
+		assert.equal(classifyProcess(networkLine), 'utility-network');
+		assert.equal(classifyProcess(asProcCmdline(networkLine)), 'utility-network');
+
+		const extHostLine = '/x/.build/electron/code-oss --type=utility --utility-sub-type=node.mojom.NodeService --lang=en-US --service-sandbox-type=none --nolazy --inspect=5879';
+		const extHostEnv = {
+			VSCODE_CRASH_REPORTER_PROCESS_TYPE: 'extensionHost',
+			VSCODE_ESM_ENTRYPOINT: 'vs/workbench/api/node/extensionHostProcess',
+		};
+		assert.equal(classifyProcess(extHostLine, extHostEnv), 'extension-host');
+		assert.equal(classifyProcess(asProcCmdline(extHostLine), extHostEnv), 'extension-host');
+
+		const agentHostEnv = {
+			VSCODE_CRASH_REPORTER_PROCESS_TYPE: 'agentHost',
+			VSCODE_ESM_ENTRYPOINT: 'vs/platform/agentHost/node/agentHostMain',
+		};
+		assert.equal(classifyProcess(asProcCmdline(extHostLine), agentHostEnv), 'agent-host');
+
+		// Language server child spawned by extension host inherits its VSCODE_ESM_ENTRYPOINT
+		// and VSCODE_CRASH_REPORTER_PROCESS_TYPE — must NOT be classified as extension-host or main.
+		const langServerLine = '/x/.build/electron/code-oss --nolazy --inspect=6778 /x/extensions/json-language-features/server/out/node/jsonServerMain --node-ipc --clientProcessId=12349';
+		const langServerClass = classifyProcess(asProcCmdline(langServerLine), extHostEnv);
+		assert.notEqual(langServerClass, 'extension-host');
+		assert.notEqual(langServerClass, 'main');
+		assert.equal(langServerClass, 'language-server');
+		assert.equal(classifyProcess(langServerLine, extHostEnv), 'language-server');
 	});
 });
 
