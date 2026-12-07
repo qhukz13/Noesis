@@ -1063,3 +1063,52 @@ export function formatSummaryMarkdown(results) {
 	lines.push('');
 	return lines.join('\n');
 }
+
+/**
+ * Pure pre-launch port-availability guard with an injectable async probe.
+ * Probe must return `{ inUse: boolean, reason?: string }`.
+ */
+export async function assertDebugPortAvailable(port, probe) {
+	if (!Number.isInteger(port) || port <= 0 || port > 65535) {
+		throw new Error(`Invalid debugging port: ${port}`);
+	}
+	const result = await probe(port);
+	if (result?.inUse) {
+		throw new Error(
+			`Debugging port ${port} is already in use (${result.reason ?? 'port occupied'}); refusing to launch against an existing listener.`
+		);
+	}
+	return true;
+}
+
+/**
+ * Verify that the connected CDP endpoint belongs to the Electron instance we
+ * launched (its mainPid is in our launched process tree, its userDataDir matches
+ * our unique isolated profile, and our --user-data-dir appears in the tree cmdline).
+ */
+export function verifyCdpEndpointOwnership({ cdpMainPid, cdpUserDataDir, expectedUserDataDir, treeProcesses }) {
+	const procs = Array.isArray(treeProcesses) ? treeProcesses : [];
+	const treePids = new Set(procs.map(p => p.pid).filter(Number.isInteger));
+	if (!Number.isInteger(cdpMainPid) || !treePids.has(cdpMainPid)) {
+		throw new Error(
+			`CDP endpoint main process (pid=${cdpMainPid ?? 'unknown'}) is not in the launched process tree [${[...treePids].join(', ')}]`
+		);
+	}
+	const norm = p => String(p ?? '').replace(/\/+$/, '');
+	const expectedNorm = norm(expectedUserDataDir);
+	if (cdpUserDataDir && expectedNorm && norm(cdpUserDataDir) !== expectedNorm) {
+		throw new Error(
+			`CDP endpoint userDataDir (${cdpUserDataDir}) does not match launched isolated profile (${expectedUserDataDir})`
+		);
+	}
+	if (expectedNorm) {
+		const hasMatchingUserDataArg = procs.some(p => typeof p.cmdline === 'string' && p.cmdline.includes(expectedNorm));
+		if (!hasMatchingUserDataArg) {
+			const mainProc = procs.find(p => p.pid === cdpMainPid);
+			throw new Error(
+				`Launched process tree for CDP main pid=${cdpMainPid} does not include expected --user-data-dir (${expectedUserDataDir}); main cmdline: ${mainProc?.cmdline ?? ''}`
+			);
+		}
+	}
+	return { mainPid: cdpMainPid, userDataDir: cdpUserDataDir ?? expectedUserDataDir };
+}

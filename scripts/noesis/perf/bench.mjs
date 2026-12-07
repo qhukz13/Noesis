@@ -37,6 +37,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import {
 	aggregateRuns,
+	assertDebugPortAvailable,
 	classifyProcess,
 	computeIdleCpuSummary,
 	computeStartupTimers,
@@ -57,6 +58,7 @@ import {
 	selectProcessTreePids,
 	summarizeProcessMemorySnapshot,
 	updatePeakMemoryTracker,
+	verifyCdpEndpointOwnership,
 } from './metrics.mjs';
 
 const DEFAULT_REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -135,6 +137,27 @@ function freePort() {
 			srv.close(() => resolve(port));
 		});
 	});
+}
+
+async function probeDebugPortOccupied(port) {
+	const bindError = await new Promise(resolve => {
+		const srv = net.createServer();
+		srv.unref();
+		srv.once('error', err => resolve(err));
+		srv.listen(port, '127.0.0.1', () => {
+			srv.close(() => resolve(null));
+		});
+	});
+	if (bindError) {
+		return { inUse: true, reason: bindError.code || bindError.message };
+	}
+	try {
+		const res = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(1000) });
+		if (res.ok) {
+			return { inUse: true, reason: 'existing CDP endpoint responded at /json/version' };
+		}
+	} catch { /* expected when port is free */ }
+	return { inUse: false };
 }
 
 function readTail(file, bytes = 4000) {
@@ -468,7 +491,7 @@ function sampleProcessTree(rootPid, rootPgid) {
 			swapPssKb,
 			source,
 			pssFallbackUsed,
-			cmdline: cmdline.join(' ').slice(0, 400),
+			cmdline: cmdline.join(' ').slice(0, 2000),
 		});
 	}
 
@@ -1121,14 +1144,58 @@ async function main() {
 			let currentPhase = 'startup';
 			const peakTracker = createPeakMemoryTracker();
 			let idleCpuSnapshots = null;
+			let cdpDisconnected = false;
+			let samplerFailureReason = null;
+
+			const checkAppAlive = phaseLabel => {
+				if (samplerFailureReason) {
+					throw new Error(samplerFailureReason);
+				}
+				if (activeApp?.exitInfo) {
+					throw new Error(`App exited unexpectedly during ${phaseLabel} (${JSON.stringify(activeApp.exitInfo)})`);
+				}
+				if (activeApp?.pgid && !processGroupAlive(activeApp.pgid)) {
+					throw new Error(`App process group ${activeApp.pgid} disappeared during ${phaseLabel}`);
+				}
+				if (cdpDisconnected || (activeBrowser && !activeBrowser.isConnected())) {
+					throw new Error(`CDP connection dropped during ${phaseLabel}`);
+				}
+			};
+
+			const waitWhileAlive = async (totalMs, phaseLabel) => {
+				const endAt = performance.now() + totalMs;
+				while (true) {
+					checkAppAlive(phaseLabel);
+					const remaining = endAt - performance.now();
+					if (remaining <= 0) {
+						break;
+					}
+					await delay(Math.min(250, remaining));
+				}
+				checkAppAlive(phaseLabel);
+			};
 
 			const recordTreeSample = (spawnStartMs, captureIdleSnapshot = false) => {
 				if (!activeApp?.pid) {
 					return null;
 				}
+				if (currentPhase === 'settle' || currentPhase === 'idle') {
+					if (activeApp.exitInfo) {
+						samplerFailureReason ??= `App exited unexpectedly during ${currentPhase} sampling (${JSON.stringify(activeApp.exitInfo)})`;
+						return null;
+					}
+					if (cdpDisconnected || (activeBrowser && !activeBrowser.isConnected())) {
+						samplerFailureReason ??= `CDP connection dropped during ${currentPhase} sampling`;
+						return null;
+					}
+				}
 				const snap = sampleProcessTree(activeApp.pid, activeApp.pgid);
 				for (const p of snap.processes) {
 					activeSeenPids.add(p.pid);
+				}
+				if (snap.processCount === 0 && (currentPhase === 'settle' || currentPhase === 'idle')) {
+					samplerFailureReason ??= `App process tree disappeared during ${currentPhase} sampling`;
+					return snap;
 				}
 				if (snap.processCount > 0) {
 					updatePeakMemoryTracker(peakTracker, snap, Math.round(performance.now() - spawnStartMs), currentPhase);
@@ -1158,6 +1225,7 @@ async function main() {
 
 			try {
 				const port = fixedPort ?? await freePort();
+				await assertDebugPortAvailable(port, probeDebugPortOccupied);
 				const launchArgs = [
 					'./scripts/code.sh',
 					runWorkspace,
@@ -1260,6 +1328,9 @@ async function main() {
 				const cdpReadyMs = Math.round(performance.now() - spawnStartMs);
 
 				activeBrowser = await chromium.connectOverCDP(endpoint, { timeout: 30_000 });
+				activeBrowser.on('disconnected', () => {
+					cdpDisconnected = true;
+				});
 
 				// Wait for first workbench window.
 				let page = null;
@@ -1267,6 +1338,9 @@ async function main() {
 				while (true) {
 					if (activeApp.exitInfo) {
 						throw new Error(`App exited before workbench window appeared. Log tail:\n${readTail(launchLogPath)}`);
+					}
+					if (cdpDisconnected || !activeBrowser.isConnected()) {
+						throw new Error(`CDP connection dropped before workbench window appeared. Log tail:\n${readTail(launchLogPath)}`);
 					}
 					const pages = activeBrowser.contexts().flatMap(c => c.pages());
 					page = pages.find(p => /workbench(-dev)?\.(html|esm\.html)/.test(p.url())) ??
@@ -1284,6 +1358,23 @@ async function main() {
 
 				// Wait for workbench ready: editor part visible AND upstream code/didStartWorkbench mark emitted.
 				await page.waitForSelector('.monaco-workbench .part.editor', { timeout: 90_000 });
+
+				// Verify the connected CDP endpoint belongs to our launched Electron instance.
+				const cdpIdentity = await page.evaluate(async () => {
+					const ctx = window.vscode?.context;
+					const cfg = ctx?.configuration?.() ?? (ctx?.resolveConfiguration ? await ctx.resolveConfiguration() : null);
+					return {
+						mainPid: typeof cfg?.mainPid === 'number' ? cfg.mainPid : null,
+						userDataDir: typeof cfg?.userDataDir === 'string' ? cfg.userDataDir : null,
+					};
+				});
+				const ownershipSnap = sampleProcessTree(activeApp.pid, activeApp.pgid);
+				verifyCdpEndpointOwnership({
+					cdpMainPid: cdpIdentity.mainPid,
+					cdpUserDataDir: cdpIdentity.userDataDir,
+					expectedUserDataDir: userDataDir,
+					treeProcesses: ownershipSnap.processes,
+				});
 				const wbMarkDeadline = Date.now() + 60_000;
 				let hasDidStartWorkbench = false;
 				while (Date.now() < wbMarkDeadline) {
@@ -1329,18 +1420,17 @@ async function main() {
 					`text=${editorTextVisibleMs ?? 'n/a'}ms, interactive=${editorInteractiveMs ?? 'n/a'}ms`
 				);
 
-				// Settle period (peak memory sampler continues at 1 s cadence).
+				// Settle period (peak memory sampler continues at 1 s cadence; aborts if app exits or CDP drops).
 				currentPhase = 'settle';
 				if (settleSeconds > 0) {
 					log(`settling for ${settleSeconds}s...`);
-					await delay(settleSeconds * 1000);
+					await waitWhileAlive(settleSeconds * 1000, 'settle');
 				}
+				checkAppAlive('settle');
 
 				// Refresh performance marks once after settle (captures late marks such as
 				// code/didLoadExtensions or Restored/Eventually contributions) BEFORE idle CPU begins.
-				try {
-					perfSnap = await readRendererPerfSnapshot(page);
-				} catch { /* keep earlier snapshot */ }
+				perfSnap = await readRendererPerfSnapshot(page);
 				const timers = computeStartupTimers(perfSnap.mainMarks, perfSnap.rendererMarks);
 				runRecord.startup = {
 					wall: {
@@ -1360,7 +1450,9 @@ async function main() {
 				};
 
 				// Detailed settled process-tree memory snapshot (PSS primary; incomplete PSS marked null).
+				checkAppAlive('settled-memory');
 				const settledSnap = recordTreeSample(spawnStartMs, false);
+				checkAppAlive('settled-memory');
 				assert(settledSnap && settledSnap.processCount > 0, 'Process tree disappeared before settled memory snapshot');
 				runRecord.memoryAtSettle = {
 					atMs: Math.round(performance.now() - spawnStartMs),
@@ -1406,16 +1498,20 @@ async function main() {
 						: `settled memory: unavailable (incomplete PSS; ${settledSnap.fallbackPids.length} process(es) fell back to per-process RSS)`
 				);
 
-				// Idle CPU window (zero CDP calls during this window; unified 1s sampler captures both ticks and peak PSS).
+				// Idle CPU window (zero CDP calls during this window; unified 1s sampler captures both ticks and peak PSS;
+				// aborts and marks the run failed if the app exits or CDP drops).
 				log(`sampling idle CPU for ${idleSeconds}s...`);
 				idleCpuSnapshots = [];
 				currentPhase = 'idle';
 				const idleStartMs = performance.now();
 				recordTreeSample(spawnStartMs, true); // baseline snapshot T0
-				await delay(idleSeconds * 1000);
+				await waitWhileAlive(idleSeconds * 1000, 'idle');
 				await stopSampler();
+				checkAppAlive('idle');
 				const idleElapsedSeconds = (performance.now() - idleStartMs) / 1000;
-				recordTreeSample(spawnStartMs, true); // final snapshot T_end
+				const finalIdleSnap = recordTreeSample(spawnStartMs, true); // final snapshot T_end
+				checkAppAlive('idle');
+				assert(finalIdleSnap && finalIdleSnap.processCount > 0, 'Process tree disappeared before idle CPU window finished');
 				runRecord.idleCpu = computeIdleCpuSummary(idleCpuSnapshots, idleElapsedSeconds, clkTck);
 				const peakMemory = finalizePeakMemory(peakTracker);
 				runRecord.peakMemory = peakMemory;

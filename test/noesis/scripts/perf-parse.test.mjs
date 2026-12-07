@@ -10,6 +10,7 @@ import { describe, test } from 'node:test';
 import {
 	PROCESS_CLASSES,
 	aggregateRuns,
+	assertDebugPortAvailable,
 	classifyProcess,
 	computeIdleCpuSummary,
 	computeStartupTimers,
@@ -30,6 +31,7 @@ import {
 	summarizeNumbers,
 	summarizeProcessMemorySnapshot,
 	updatePeakMemoryTracker,
+	verifyCdpEndpointOwnership,
 } from '../../../scripts/noesis/perf/metrics.mjs';
 import { createIsolatedScratchFile } from '../../../scripts/noesis/perf/bench.mjs';
 
@@ -710,5 +712,123 @@ describe('isolated scratch buffer protects autosave-enabled readonly workspaces'
 		} finally {
 			fs.rmSync(tmp, { recursive: true, force: true });
 		}
+	});
+});
+
+describe('debugging port guard and CDP ownership verification', () => {
+	test('assertDebugPortAvailable rejects occupied port and allows free port', async () => {
+		await assert.rejects(
+			() => assertDebugPortAvailable(9222, async () => ({ inUse: true, reason: 'EADDRINUSE' })),
+			/Debugging port 9222 is already in use \(EADDRINUSE\)/
+		);
+		await assert.rejects(
+			() => assertDebugPortAvailable(9222, async () => ({ inUse: true, reason: 'existing CDP endpoint responded at /json/version' })),
+			/Debugging port 9222 is already in use/
+		);
+		assert.equal(await assertDebugPortAvailable(9223, async () => ({ inUse: false })), true);
+	});
+
+	test('verifyCdpEndpointOwnership accepts launched main process and rejects foreign endpoints', () => {
+		const expectedUserDataDir = '/tmp/noesis-perf-tmp-abc/run-1/portable/user-data';
+		const treeProcesses = [
+			{ pid: 4000, cmdline: `/repo/.build/electron/code-oss . --user-data-dir=${expectedUserDataDir} --remote-debugging-port=9223` },
+			{ pid: 4005, cmdline: '/repo/.build/electron/code-oss --type=renderer' },
+		];
+
+		const verified = verifyCdpEndpointOwnership({
+			cdpMainPid: 4000,
+			cdpUserDataDir: expectedUserDataDir,
+			expectedUserDataDir,
+			treeProcesses,
+		});
+		assert.deepEqual(verified, { mainPid: 4000, userDataDir: expectedUserDataDir });
+
+		assert.throws(
+			() => verifyCdpEndpointOwnership({
+				cdpMainPid: 9999,
+				cdpUserDataDir: expectedUserDataDir,
+				expectedUserDataDir,
+				treeProcesses,
+			}),
+			/not in the launched process tree/
+		);
+
+		assert.throws(
+			() => verifyCdpEndpointOwnership({
+				cdpMainPid: 4000,
+				cdpUserDataDir: '/home/user/.config/Code',
+				expectedUserDataDir,
+				treeProcesses,
+			}),
+			/does not match launched isolated profile/
+		);
+	});
+});
+
+describe('mid-idle termination failure exclusion', () => {
+	test('excludes a run terminated midway through idle sampling from all successful aggregates', () => {
+		const mkHealthyRun = (runIndex, wbMs, pssMiB, peakMiB, cpuSec, cpuPct) => {
+			const snap = summarizeProcessMemorySnapshot([
+				{ pid: runIndex * 100 + 1, comm: 'code-oss', class: 'main', pssKb: 61440, rssKb: 80000, fallbackRssKb: null, pssFallbackUsed: false },
+				{ pid: runIndex * 100 + 2, comm: 'code-oss', class: 'renderer', pssKb: (pssMiB - 60) * 1024, rssKb: 250000, fallbackRssKb: null, pssFallbackUsed: false },
+			]);
+			const tracker = createPeakMemoryTracker();
+			updatePeakMemoryTracker(tracker, summarizeProcessMemorySnapshot([
+				{ pid: runIndex * 100 + 1, comm: 'code-oss', class: 'main', pssKb: peakMiB * 1024, rssKb: peakMiB * 1024, fallbackRssKb: null, pssFallbackUsed: false },
+			]), 2000, 'settle');
+			return {
+				runIndex,
+				loadAvgBefore: [0.3, 0.2, 0.2],
+				highLoadWarning: false,
+				otherHeavyProcesses: [],
+				error: null,
+				startup: { wall: { workbenchReadyMs: wbMs, editorInteractiveMs: wbMs + 300 }, timers: { ellapsed: wbMs - 100 } },
+				memoryAtSettle: snap,
+				peakMemory: finalizePeakMemory(tracker),
+				idleCpu: {
+					totalCpuSeconds: cpuSec,
+					totalAvgPctOfOneCore: cpuPct,
+					byClass: { main: { cpuSeconds: cpuSec, avgPctOfOneCore: cpuPct } },
+				},
+			};
+		};
+
+		// Synthetic run that captured startup + settled PSS, then crashed midway through idle.
+		const crashedMidIdle = {
+			...mkHealthyRun(2, 9999, 999, 1200, 0.0, 0.0),
+			error: 'Error: App exited unexpectedly during idle ({"code":137,"signal":"SIGKILL"})',
+		};
+
+		const runs = [
+			mkHealthyRun(1, 3000, 200, 240, 0.30, 1.0),
+			crashedMidIdle,
+			mkHealthyRun(3, 3200, 220, 260, 0.60, 2.0),
+		];
+
+		const summary = aggregateRuns(runs);
+		assert.equal(summary.totalRuns, 3);
+		assert.equal(summary.completedRuns, 2);
+		assert.equal(summary.startupWall.workbenchReadyMs.count, 2);
+		assert.equal(summary.startupWall.workbenchReadyMs.median, 3100);
+		assert.equal(summary.memoryAtSettle.totalPssMiB.count, 2);
+		assert.equal(summary.memoryAtSettle.totalPssMiB.median, 210);
+		assert.equal(summary.peakMemory.peakPssMiB.count, 2);
+		assert.equal(summary.peakMemory.peakPssMiB.median, 250);
+		assert.equal(summary.idleCpu.totalCpuSeconds.count, 2);
+		assert.equal(summary.idleCpu.totalCpuSeconds.median, 0.45);
+		assert.equal(summary.idleCpu.totalAvgPctOfOneCore.count, 2);
+		assert.equal(summary.idleCpu.totalAvgPctOfOneCore.median, 1.5);
+
+		const md = formatSummaryMarkdown({
+			timestamp: '2026-12-08T00:00:00.000Z',
+			config: { runs: 3, settleSeconds: 20, idleSeconds: 30, extensionsEnabled: false, workspaceMode: 'copy', workspaceSource: '/tmp/ws', targetFile: 'order.mjs' },
+			environment: { buildMode: { kind: 'dev', isDevBuild: true, entry: 'out/ via scripts/code.sh' } },
+			warnings: ['Run 2 failed: App exited unexpectedly during idle'],
+			runs,
+			summary,
+		});
+		assert.match(md, /2\/3 runs/);
+		assert.match(md, /FAIL: Error: App exited unexpectedly during idle/);
+		assert.doesNotMatch(md, /Total.*RSS/i);
 	});
 });
