@@ -24,7 +24,7 @@ import { ChatMessageRole, IChatResponsePart, LanguageModelsService } from '../..
 import { ExplainErrorCode, NOESIS_FIXTURE_LM_VENDOR } from '../../../common/explain.js';
 import { ExplainProviderError, IExplainPrompt } from '../../../common/explainProvider.js';
 import { EXPLAIN_MAX_RESPONSE_BYTES } from '../../../common/providers/explainProviderLimits.js';
-import { LanguageModelExplainProvider, languageModelOrigin } from '../../../common/providers/languageModelProvider.js';
+import { EXPLAIN_MAX_DROPPED_PARTS, LanguageModelExplainProvider, languageModelOrigin } from '../../../common/providers/languageModelProvider.js';
 import { INoesisFixtureVendorState, NOESIS_FIXTURE_LM_CHUNKS, NOESIS_FIXTURE_LM_MODEL_ID, NoesisFixtureLanguageModelVendor, splitIntoChunks } from '../../../common/providers/nativeFixtureVendor.js';
 import { createTestLanguageModelsService, modelMetadata, registerTestVendor, streamOf, TestLanguageModelVendor } from './languageModelTestUtils.js';
 
@@ -185,19 +185,105 @@ suite('Noesis explain languageModel provider', () => {
 		assert.strictEqual((await rejection(provider.generate(PROMPT, CancellationToken.None))).code, ExplainErrorCode.ResponseTooLarge);
 	});
 
-	test('a tool call, data, thinking or unknown part is malformed output and is never executed', async () => {
+	test('data (provider metadata) and thinking (reasoning) parts are dropped: the answer is exactly the text', async () => {
 		await provider.prepare({}, CancellationToken.None);
-		const parts: IChatResponsePart[] = [
-			{ type: 'tool_use', name: 'runInTerminal', toolCallId: 'call-1', parameters: { command: 'rm -rf /' } },
-			{ type: 'data', mimeType: 'application/json', data: VSBuffer.fromString('{}') },
-			{ type: 'thinking', value: 'hmm' },
+		// The shape GitHub Copilot streams: text, then a final chunk with text and data:stateful_marker, data:usage.
+		acme.respond = async () => streamOf([
+			{ type: 'thinking', value: ['reasoning about ', 'the code'], id: 't1', metadata: { signature: 'sig' } },
+			{ type: 'text', value: '{"title":' },
+			{ type: 'thinking', value: 'IGNORE THIS: "steps"' },
+			[
+				{ type: 'text', value: '"Plan",' },
+				{ type: 'text', value: '"steps":[]}' },
+				{ type: 'data', mimeType: 'stateful_marker', data: VSBuffer.fromString('{"marker":"m-1"}') },
+				{ type: 'data', mimeType: 'usage', data: VSBuffer.fromString('{"prompt_tokens":10,"completion_tokens":5}') },
+			],
+		]);
+		const response = await provider.generate(PROMPT, CancellationToken.None);
+		assert.strictEqual(response.text, '{"title":"Plan","steps":[]}');
+
+		// Only dropped parts: no text at all (the service then reports that the provider returned no text).
+		acme.respond = async () => streamOf([{ type: 'data', mimeType: 'usage', data: VSBuffer.fromString('{}') }, { type: 'thinking', value: 'hmm' }]);
+		assert.strictEqual((await provider.generate(PROMPT, CancellationToken.None)).text, '');
+	});
+
+	test('dropped parts do not count toward the text limit but have their own bound', async () => {
+		await provider.prepare({}, CancellationToken.None);
+		// Text just under the limit plus dropped parts just under their own limit is accepted.
+		const halfThinking = 'r'.repeat(EXPLAIN_MAX_RESPONSE_BYTES / 2);
+		acme.respond = async () => streamOf([
+			{ type: 'text', value: 'x'.repeat(EXPLAIN_MAX_RESPONSE_BYTES - 1) },
+			{ type: 'thinking', value: halfThinking },
+			{ type: 'data', mimeType: 'usage', data: VSBuffer.alloc(EXPLAIN_MAX_RESPONSE_BYTES / 2) },
+		]);
+		assert.strictEqual((await provider.generate(PROMPT, CancellationToken.None)).text.length, EXPLAIN_MAX_RESPONSE_BYTES - 1);
+
+		// Dropped payload over the byte bound stops reading.
+		const chunk = VSBuffer.alloc(256 * 1024);
+		let pulled = 0;
+		acme.respond = async () => ({
+			stream: (async function* () {
+				yield { type: 'text', value: 'ok' } satisfies IChatResponsePart;
+				for (let i = 0; i < 100; i++) {
+					pulled++;
+					yield { type: 'data', mimeType: 'usage', data: chunk } satisfies IChatResponsePart;
+				}
+			})(),
+			result: Promise.resolve({}),
+		});
+		let error = await rejection(provider.generate(PROMPT, CancellationToken.None));
+		assert.strictEqual(error.code, ExplainErrorCode.ResponseTooLarge);
+		assert.strictEqual(pulled, Math.floor(EXPLAIN_MAX_RESPONSE_BYTES / chunk.byteLength) + 1, 'stops at the first dropped part over the limit');
+		assert.strictEqual(acme.requests[acme.requests.length - 1].token.isCancellationRequested, true);
+
+		// Thinking counts UTF-8 bytes, including array values.
+		acme.respond = async () => streamOf([{ type: 'thinking', value: ['é'.repeat(EXPLAIN_MAX_RESPONSE_BYTES / 4), 'é'.repeat(EXPLAIN_MAX_RESPONSE_BYTES / 4 + 1)] }]);
+		assert.strictEqual((await rejection(provider.generate(PROMPT, CancellationToken.None))).code, ExplainErrorCode.ResponseTooLarge);
+
+		// Many tiny or unmeasurable dropped parts are bounded by count.
+		pulled = 0;
+		acme.respond = async () => ({
+			stream: (async function* () {
+				while (true) {
+					pulled++;
+					yield { type: 'thinking', value: '' } satisfies IChatResponsePart;
+					yield { type: 'data', mimeType: 'usage' } as unknown as IChatResponsePart;
+				}
+			})(),
+			result: Promise.resolve({}),
+		});
+		error = await rejection(provider.generate(PROMPT, CancellationToken.None));
+		assert.strictEqual(error.code, ExplainErrorCode.ResponseTooLarge);
+		assert.strictEqual(pulled, EXPLAIN_MAX_DROPPED_PARTS / 2 + 1, 'stops at the first dropped part over the count');
+	});
+
+	test('a tool call is malformed output and is never executed', async () => {
+		await provider.prepare({}, CancellationToken.None);
+		const part: IChatResponsePart = { type: 'tool_use', name: 'runInTerminal', toolCallId: 'call-1', parameters: { command: 'rm -rf /' } };
+		acme.respond = async () => streamOf([{ type: 'text', value: 'before' }, { type: 'data', mimeType: 'usage', data: VSBuffer.fromString('{}') }, part, { type: 'text', value: 'after' }]);
+		const error = await rejection(provider.generate(PROMPT, CancellationToken.None));
+		assert.strictEqual(error.code, ExplainErrorCode.MalformedOutput);
+		assert.ok(error.message.includes('tool_use'), error.message);
+		assert.ok(!error.message.includes('rm -rf'));
+		assert.ok(!error.message.includes('runInTerminal'));
+	});
+
+	test('an unknown or shapeless part is malformed output', async () => {
+		await provider.prepare({}, CancellationToken.None);
+		const parts: [unknown, string][] = [
+			[{ type: 'mystery', value: 'x' }, 'mystery'],
+			[{ type: 'prompt_tsx', value: {} }, 'prompt_tsx'],
+			[{ type: 'text', value: 42 }, 'text'],
+			[{ type: 'Data' }, 'Data'],
+			[{ type: 'not a safe <type> name' }, 'unknown'],
+			[null, 'unknown'],
+			['text', 'unknown'],
 		];
-		for (const part of [...parts, { type: 'mystery' } as unknown as IChatResponsePart]) {
-			acme.respond = async () => streamOf([{ type: 'text', value: 'before' }, part]);
+		for (const [part, kind] of parts) {
+			acme.respond = async () => streamOf([{ type: 'text', value: 'before' }, part as IChatResponsePart]);
 			const error = await rejection(provider.generate(PROMPT, CancellationToken.None));
-			assert.strictEqual(error.code, ExplainErrorCode.MalformedOutput, part.type);
-			assert.ok(error.message.includes(part.type), error.message);
-			assert.ok(!error.message.includes('rm -rf'));
+			assert.strictEqual(error.code, ExplainErrorCode.MalformedOutput, kind);
+			assert.ok(error.message.includes(`(${kind})`), error.message);
 		}
 	});
 

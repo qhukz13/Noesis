@@ -53,9 +53,11 @@ function cancelled(): ExplainProviderError {
  * and the `noesis-fixture` test vendor.
  *
  * Sends only the bounded {@link IExplainPrompt} (one system and one user text
- * message) with no tools, assembles the streamed text parts under the response
- * size limit, and rejects tool calls, data and any other non-text part as
- * malformed output; nothing in the response is executed. Every model is remote
+ * message) with no tools and assembles the streamed text parts under the
+ * response size limit. Provider metadata (`data`) and reasoning (`thinking`)
+ * parts are dropped unread under their own bound (ADR-006, 2026-12-07); tool
+ * calls and any other part are rejected as malformed output. Nothing in the
+ * response is executed. Every model is remote
  * except the in-process `noesis-fixture` model: an extension-provided model's
  * destination cannot be verified, even if the extension calls itself local.
  * Native authentication never implies disclosure consent.
@@ -228,13 +230,30 @@ export class LanguageModelExplainProvider implements IExplainModelProvider {
 }
 
 /**
- * Reads the stream to the end and concatenates its text parts. Stops at the
- * first non-text part (`MalformedOutput`), when the UTF-8 size exceeds
- * {@link EXPLAIN_MAX_RESPONSE_BYTES} (`ResponseTooLarge`), or on cancellation.
+ * Bound on dropped (`data` and `thinking`) parts, separate from the text limit:
+ * their total measured payload may not exceed {@link EXPLAIN_MAX_RESPONSE_BYTES}
+ * and their number may not exceed {@link EXPLAIN_MAX_DROPPED_PARTS}. The count
+ * also bounds parts whose payload cannot be measured.
+ */
+export const EXPLAIN_MAX_DROPPED_PARTS = 10_000;
+
+/** How a response part is handled: text is kept, provider metadata and reasoning are dropped. */
+type ClassifiedPart = { readonly kind: 'text'; readonly value: string } | { readonly kind: 'dropped'; readonly bytes: number };
+
+/**
+ * Reads the stream to the end and concatenates its text parts. `data`
+ * (provider metadata such as usage or stateful markers) and `thinking` (model
+ * reasoning) parts are dropped: they contribute no text and are never parsed,
+ * interpreted, executed, logged or forwarded; only their size is measured.
+ * Stops at the first tool call or unknown part (`MalformedOutput`), when the
+ * UTF-8 size of the text exceeds {@link EXPLAIN_MAX_RESPONSE_BYTES} or the
+ * dropped parts exceed their own bound (`ResponseTooLarge`), or on cancellation.
  */
 async function readTextParts(iterator: AsyncIterator<IChatResponsePart | IChatResponsePart[]>, token: CancellationToken): Promise<string> {
 	let text = '';
 	let bytes = 0;
+	let droppedBytes = 0;
+	let droppedParts = 0;
 	while (true) {
 		if (token.isCancellationRequested) {
 			throw cancelled();
@@ -245,25 +264,51 @@ async function readTextParts(iterator: AsyncIterator<IChatResponsePart | IChatRe
 		}
 		const parts: readonly unknown[] = Array.isArray(next.value) ? next.value : [next.value];
 		for (const part of parts) {
-			const value = textOf(part);
-			bytes += utf8ByteLength(value);
+			const classified = classifyPart(part);
+			if (classified.kind === 'dropped') {
+				droppedBytes += classified.bytes;
+				droppedParts++;
+				if (droppedBytes > EXPLAIN_MAX_RESPONSE_BYTES || droppedParts > EXPLAIN_MAX_DROPPED_PARTS) {
+					throw new ExplainProviderError(ExplainErrorCode.ResponseTooLarge, 'The response exceeded the size limit for non-text parts.');
+				}
+				continue;
+			}
+			bytes += utf8ByteLength(classified.value);
 			if (bytes > EXPLAIN_MAX_RESPONSE_BYTES) {
 				throw new ExplainProviderError(ExplainErrorCode.ResponseTooLarge, 'The response exceeded the size limit.');
 			}
-			text += value;
+			text += classified.value;
 		}
 	}
 }
 
-/** The text of a text part; any other part (tool call, data, thinking, unknown) is rejected, never interpreted. */
-function textOf(part: unknown): string {
+/**
+ * Classifies a part. Text is kept; `data` and `thinking` are dropped and only
+ * measured; a tool call or any other part is rejected, never interpreted.
+ */
+function classifyPart(part: unknown): ClassifiedPart {
 	if (typeof part === 'object' && part !== null) {
 		const { type, value } = part as { type?: unknown; value?: unknown };
 		if (type === 'text' && typeof value === 'string') {
-			return value;
+			return { kind: 'text', value };
+		}
+		if (type === 'data') {
+			const data = (part as { data?: unknown }).data;
+			const length = typeof data === 'object' && data !== null ? (data as { byteLength?: unknown }).byteLength : undefined;
+			return { kind: 'dropped', bytes: typeof length === 'number' && length > 0 ? length : 0 };
+		}
+		if (type === 'thinking') {
+			const values: readonly unknown[] = Array.isArray(value) ? value : [value];
+			let bytes = 0;
+			for (const v of values) {
+				if (typeof v === 'string') {
+					bytes += utf8ByteLength(v);
+				}
+			}
+			return { kind: 'dropped', bytes };
 		}
 		const kind = typeof type === 'string' && /^[a-z_-]{1,32}$/i.test(type) ? type : 'unknown';
-		throw new ExplainProviderError(ExplainErrorCode.MalformedOutput, `The language model returned a non-text part (${kind}); only text is accepted.`);
+		throw new ExplainProviderError(ExplainErrorCode.MalformedOutput, `The language model returned an unsupported part (${kind}); only text is accepted.`);
 	}
-	throw new ExplainProviderError(ExplainErrorCode.MalformedOutput, 'The language model returned a non-text part (unknown); only text is accepted.');
+	throw new ExplainProviderError(ExplainErrorCode.MalformedOutput, 'The language model returned an unsupported part (unknown); only text is accepted.');
 }
