@@ -15,7 +15,7 @@ Success is a useful daily editor for the founder. Phases express technical depen
 | v0.2.1 — Native AI & Extension Integration | Done, released to `main` 2026-12-07: merge `f3322811a02` (PR #1), tag `noesis-v0.2.1`, tree = gated `c34165715d4` | Native language model bridge (NA-01), SEC-01, COP-01 (Copilot Chat without a gallery), NA-06, model selection (NA-02c), NA-07, Agent Host investigation (NA-04). Real AI walkthrough verified manually by the founder with GitHub Copilot "Auto"; no automated real-model test. Next: NA-05 native-path real-app e2e. |
 | v0.3 — Interactive understanding | Next, planned | Follow-up questions, explanation branching and source-linked diagrams. |
 
-`noesis-v0.1` and `noesis-v0.2` are integration checkpoints; `noesis-v0.2.1` is the first release merged into `main`. The OpenAI-compatible adapter remains untested against a real endpoint. [CURRENT_TASK](../development/CURRENT_TASK.md) defines current authorization; Live Mode is not implemented and product branding is a later small task.
+`noesis-v0.1` and `noesis-v0.2` are integration checkpoints; `noesis-v0.2.1` is the first release merged into `main`. v0.2.1 verification (full gate on `c34165715d4`, 2026-12-07): `gulp compile` 0 errors; typecheck, oxlint and transpile passed; 267 Node and 136 Electron unit tests passed; Explain real-app e2e 6/6 and walkthrough real-app e2e 10/10 passed. The real-model check was manual (founder, GitHub Copilot "Auto", 2026-12-06 preview build and 2026-12-07 on `c34165715d4`). The OpenAI-compatible adapter remains untested against a real endpoint. [CURRENT_TASK](../development/CURRENT_TASK.md) defines current authorization; Live Mode is not implemented and product branding is a later small task.
 
 ## Longer-term phases
 
