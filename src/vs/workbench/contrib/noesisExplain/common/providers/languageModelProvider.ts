@@ -12,6 +12,7 @@ import { ChatMessageRole, IChatMessage, IChatResponsePart, ILanguageModelChatMet
 import { utf8ByteLength } from '../../../noesisWalkthrough/common/walkthroughPlanValidator.js';
 import { ExplainErrorCode, ExplainProviderIds, ExplainSettings, IExplainLanguageModel, NOESIS_FIXTURE_LM_VENDOR } from '../explain.js';
 import { ExplainProviderError, IExplainEndpoint, IExplainModelProvider, IExplainPrompt, IExplainProviderRequestOptions, IExplainProviderResponse } from '../explainProvider.js';
+import { readExplainSetting } from '../explainSettings.js';
 import { EXPLAIN_MAX_RESPONSE_BYTES } from './explainProviderLimits.js';
 import { INoesisFixtureVendorState } from './nativeFixtureVendor.js';
 
@@ -183,7 +184,7 @@ export class LanguageModelExplainProvider implements IExplainModelProvider {
 			}
 			return id;
 		}
-		const value = this.configurationService.getValue<unknown>(ExplainSettings.languageModelId);
+		const value = readExplainSetting(this.configurationService, ExplainSettings.languageModelId);
 		const id = typeof value === 'string' ? value.trim() : '';
 		if (!id) {
 			throw noProvider('The languageModel provider needs noesis.explain.languageModel.id.');

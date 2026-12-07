@@ -27,6 +27,12 @@ Workspace Trust reduces unintended execution, not all threats [S36]. Extension h
 
 Opening a workspace is not consent to upload it. Grant source disclosure per workspace, provider endpoint and scope; remember only explicit grants and offer revocation. A new endpoint or broader scope needs a new grant. Local-model endpoints can still be remote proxies; show actual destination. Disable remote calls if trust/consent is missing. Provider retention/training terms require examination at selection; do not assert zero retention without a contract.
 
+## Settings scope (Explain)
+
+Workspace settings cannot redirect requests to an unauthorized endpoint. Every `noesis.explain.*` setting (provider, native model id, OpenAI-compatible base URL and model, fixture response file, context byte limit, request timeout) is registered with `ConfigurationScope.APPLICATION`, so it can only be set in the default profile's user settings or by policy. As defense in depth, Explain reads these settings only through `readExplainSetting`, which uses `inspect` and never consults workspace, workspace-folder or in-memory values. A repository's `.vscode/settings.json` or `.code-workspace` therefore cannot choose the provider, endpoint, model or fixture file. Unit tests assert the registration and scope of every key and that workspace and folder values are ignored; the Explain real-app e2e runs an attacker workspace setting and expects the user-selected fixture, no consent dialog and no request to the attacker host. See the [module README](../../../src/vs/workbench/contrib/noesisExplain/README.md#settings).
+
+History: at the `noesis-v0.2` checkpoint (`ad941fc45ec`) the keys were unregistered and read from every settings level, so a trusted workspace could choose the provider and endpoint (remote endpoints still required consent naming the host). This gap was present at `noesis-v0.2` and is fixed in v0.2.1 by SEC-01.
+
 Default allowed operations: read approved source, render validated annotations, maintain local session data. No source modifications, staging, commits, shell, arbitrary network tools or automated acceptance of generated changes. Normal user editing in the editor remains possible and invalidates affected explanation state.
 
 ## Native AI integration

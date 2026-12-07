@@ -13,6 +13,7 @@ import { FileOperationError, FileOperationResult, IFileService } from '../../../
 import { IWorkspaceContextService } from '../../../../../platform/workspace/common/workspace.js';
 import { ExplainErrorCode, ExplainProviderIds, ExplainSettings } from '../explain.js';
 import { ExplainProviderError, IExplainEndpoint, IExplainModelProvider, IExplainPrompt, IExplainProviderResponse } from '../explainProvider.js';
+import { readExplainSetting } from '../explainSettings.js';
 import { EXPLAIN_MAX_RESPONSE_BYTES } from './explainProviderLimits.js';
 
 /**
@@ -77,7 +78,7 @@ export class FixtureExplainProvider implements IExplainModelProvider {
 	}
 
 	private resolveResponseFile(): URI {
-		const value = this.configurationService.getValue<unknown>(ExplainSettings.fixtureResponseFile);
+		const value = readExplainSetting(this.configurationService, ExplainSettings.fixtureResponseFile);
 		const path = typeof value === 'string' ? value.trim() : '';
 		if (!path) {
 			throw new ExplainProviderError(ExplainErrorCode.NoProvider, 'The fixture provider needs noesis.explain.fixture.responseFile.');

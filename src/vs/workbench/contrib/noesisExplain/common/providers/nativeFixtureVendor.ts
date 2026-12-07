@@ -13,6 +13,7 @@ import { IInstantiationService } from '../../../../../platform/instantiation/com
 import { ILogService } from '../../../../../platform/log/common/log.js';
 import { IChatMessage, IChatResponsePart, ILanguageModelChatMetadataAndIdentifier, ILanguageModelChatProvider, ILanguageModelChatRequestOptions, ILanguageModelChatResponse, ILanguageModelsService, IUserFriendlyLanguageModel } from '../../../chat/common/languageModels.js';
 import { ExplainSettings, NOESIS_FIXTURE_LM_VENDOR } from '../explain.js';
+import { readExplainSetting } from '../explainSettings.js';
 import { FixtureExplainProvider } from './fixtureProvider.js';
 
 /** Identifier of the single native fixture model (the `ILanguageModelsService` model identifier). */
@@ -144,7 +145,7 @@ export class NoesisFixtureLanguageModelVendor extends Disposable implements INoe
 	}
 
 	private _isConfigured(): boolean {
-		const value = this._configurationService.getValue<unknown>(ExplainSettings.fixtureResponseFile);
+		const value = readExplainSetting(this._configurationService, ExplainSettings.fixtureResponseFile);
 		return typeof value === 'string' && value.trim().length > 0;
 	}
 

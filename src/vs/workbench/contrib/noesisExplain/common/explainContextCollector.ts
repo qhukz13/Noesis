@@ -50,6 +50,7 @@ import { getForbiddenPathReason, utf8ByteLength } from '../../noesisWalkthrough/
 import { ExplainDepth, ExplainDepthBudgets, ExplainSettingDefaults, ExplainSettings, IExplainDepthBudget, IExplainRequest } from './explain.js';
 import { ExplainExclusionReason, explainContextFileId, IExplainContext, IExplainContextExclusion, IExplainContextFile } from './explainContext.js';
 import { countExplainRedactions, IExplainRedaction, redactExplainText } from './explainRedaction.js';
+import { readExplainSetting } from './explainSettings.js';
 
 /** Whether a stat failed because the resource does not exist. */
 function isFileNotFound(error: unknown): boolean {
@@ -292,7 +293,7 @@ export class ExplainContextCollector {
 	async collect(request: IExplainRequest, token: CancellationToken): Promise<IExplainContext> {
 		throwIfCancelled(token);
 		const budget = ExplainDepthBudgets[request.depth] ?? ExplainDepthBudgets.standard;
-		const totalBudget = getExplainContextByteBudget(budget, this._configurationService.getValue(ExplainSettings.maxContextBytes));
+		const totalBudget = getExplainContextByteBudget(budget, readExplainSetting(this._configurationService, ExplainSettings.maxContextBytes));
 		const root = request.workspaceFolder;
 		const exclusions = new Map<ExplainExclusionReason, number>();
 		const exclude = (reason: ExplainExclusionReason) => exclusions.set(reason, (exclusions.get(reason) ?? 0) + 1);
