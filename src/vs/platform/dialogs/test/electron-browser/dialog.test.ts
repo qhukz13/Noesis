@@ -4,6 +4,9 @@
  *--------------------------------------------------------------------------------------------*/
 
 import assert from 'assert';
+import { fromNow } from '../../../../base/common/date.js';
+import { isLinuxSnap } from '../../../../base/common/platform.js';
+import { process } from '../../../../base/parts/sandbox/electron-browser/globals.js';
 import { ensureNoDisposablesAreLeakedInTestSuite } from '../../../../base/test/common/utils.js';
 import { IOSProperties } from '../../../native/common/native.js';
 import product from '../../../product/common/product.js';
@@ -21,6 +24,42 @@ suite('Dialog', () => {
 		platform: 'test',
 		cpus: []
 	};
+
+	for (const noesisVersion of [undefined, '0.2.2']) {
+		test(`About details ${noesisVersion ? 'include Noesis identity' : 'preserve upstream output'}`, () => {
+			const date = '2026-01-01T00:00:00.000Z';
+			const productService: IProductService = {
+				_serviceBrand: undefined,
+				...product,
+				nameLong: 'Test Product',
+				version: '1.149.0',
+				noesisVersion,
+				target: 'user',
+				commit: 'test-commit',
+				date,
+				copilotVersions: { runtime: '1.0.84', sdk: '0.1.23' }
+			};
+			const expectedDetails = (useAgo: boolean) => [
+				...(noesisVersion ? ['Noesis: 0.2.2', 'Code - OSS: 1.149.0 (user setup)'] : ['Version: 1.149.0 (user setup)']),
+				'Commit: test-commit',
+				`Date: ${date}${useAgo ? ' (' + fromNow(new Date(date), true) + ')' : ''}`,
+				`Electron: ${process.versions['electron']}`,
+				`ElectronBuildId: ${process.versions['microsoft-build']}`,
+				`Chromium: ${process.versions['chrome']}`,
+				`Node.js: ${process.versions['node']}`,
+				`V8: ${process.versions['v8']}`,
+				'@github/copilot: 1.0.84',
+				'@microsoft/copilot-sdk: 0.1.23',
+				`OS: Test OS test-arch 1.0${isLinuxSnap ? ' snap' : ''}`,
+				...(noesisVersion ? ['Built on Code - OSS (MIT License)'] : [])
+			].join('\n');
+			assert.deepStrictEqual(createNativeAboutDialogDetails(productService, osProperties), {
+				title: 'Test Product',
+				details: expectedDetails(true),
+				detailsToCopy: expectedDetails(false)
+			});
+		});
+	}
 
 	function getCopilotVersionLines(runtime: string, sdk: string): { details: string[]; detailsToCopy: string[] } {
 		const productService: IProductService = {

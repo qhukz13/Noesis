@@ -26,6 +26,23 @@ export function createNativeAboutDialogDetails(productService: IProductService, 
 	const copilotSdkVersion = formatCopilotVersion(productService.copilotVersions?.sdk);
 
 	const getDetails = (useAgo: boolean): string => {
+		if (productService.noesisVersion) {
+			return localize({ key: 'noesisAboutDetail', comment: ['Noesis, Code - OSS, Electron, Chromium, Node.js, V8 and Copilot are product names that need no translation'] },
+				"Noesis: {0}\nCode - OSS: {1}\nCommit: {2}\nDate: {3}\nElectron: {4}\nElectronBuildId: {5}\nChromium: {6}\nNode.js: {7}\nV8: {8}\n@github/copilot: {9}\n@microsoft/copilot-sdk: {10}\nOS: {11}\nBuilt on Code - OSS (MIT License)",
+				productService.noesisVersion,
+				version,
+				productService.commit || 'Unknown',
+				productService.date ? `${productService.date}${useAgo ? ' (' + fromNow(new Date(productService.date), true) + ')' : ''}` : 'Unknown',
+				process.versions['electron'],
+				process.versions['microsoft-build'],
+				process.versions['chrome'],
+				process.versions['node'],
+				process.versions['v8'],
+				copilotRuntimeVersion,
+				copilotSdkVersion,
+				`${osProps.type} ${osProps.arch} ${osProps.release}${isLinuxSnap ? ' snap' : ''}`
+			);
+		}
 		return localize({ key: 'aboutDetail', comment: ['Electron, Chromium, Node.js, V8 and Copilot are product names that need no translation'] },
 			"Version: {0}\nCommit: {1}\nDate: {2}\nElectron: {3}\nElectronBuildId: {4}\nChromium: {5}\nNode.js: {6}\nV8: {7}\n@github/copilot: {8}\n@microsoft/copilot-sdk: {9}\nOS: {10}",
 			version,

@@ -54,6 +54,16 @@ export function createWorkbenchDialogOptions(
 
 export function createBrowserAboutDialogDetails(productService: IProductService): { title: string; details: string; detailsToCopy: string } {
 	const detailString = (useAgo: boolean): string => {
+		if (productService.noesisVersion) {
+			return localize({ key: 'noesisAboutDetail', comment: ['Noesis and Code - OSS are product names that need no translation'] },
+				"Noesis: {0}\nCode - OSS: {1}\nCommit: {2}\nDate: {3}\nBrowser: {4}\nBuilt on Code - OSS (MIT License)",
+				productService.noesisVersion,
+				productService.version || 'Unknown',
+				productService.commit || 'Unknown',
+				productService.date ? `${productService.date}${useAgo ? ' (' + fromNow(new Date(productService.date), true) + ')' : ''}` : 'Unknown',
+				navigator.userAgent
+			);
+		}
 		return localize('aboutDetail',
 			"Version: {0}\nCommit: {1}\nDate: {2}\nBrowser: {3}",
 			productService.version || 'Unknown',
