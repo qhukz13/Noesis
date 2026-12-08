@@ -1043,15 +1043,15 @@ export function formatSummaryMarkdown(results) {
 
 	lines.push('## Startup (ms)');
 	lines.push('');
-	lines.push('Editor interactive = wall time from spawn until an isolated scratch buffer outside the workspace (seeded from target file, opened via `code.sh <workspace> <scratchFile>`) renders visible text in `.monaco-editor .view-lines`, accepts sentinel `§` at start of line 1 (`Ctrl+Home`), and reverts line 1 on undo (workspace files are never typed into or modified).');
+	lines.push('Use the upstream `ellapsed*` timers for harness-independent A/B startup comparisons. `Wall (observed)` rows are observed by the harness (includes CDP attach/polling overhead). Editor interactive = wall time from spawn until an isolated scratch buffer outside the workspace (seeded from target file, opened via `code.sh <workspace> <scratchFile>`) renders visible text in `.monaco-editor .view-lines`, accepts sentinel `§` at start of line 1 (`Ctrl+Home`), and reverts line 1 on undo (workspace files are never typed into or modified).');
 	lines.push('');
 	lines.push('| Metric | Median | Min | Max | n |');
 	lines.push('|---|---:|---:|---:|---:|');
-	lines.push(fmtStatRow('Wall: spawn -> CDP ready', sum.startupWall.cdpReadyMs, 0, ' ms'));
-	lines.push(fmtStatRow('Wall: spawn -> first window', sum.startupWall.firstWindowMs, 0, ' ms'));
-	lines.push(fmtStatRow('Wall: spawn -> workbench ready (`code/didStartWorkbench`)', sum.startupWall.workbenchReadyMs, 0, ' ms'));
-	lines.push(fmtStatRow('Wall: spawn -> editor text visible', sum.startupWall.editorTextVisibleMs, 0, ' ms'));
-	lines.push(fmtStatRow('Wall: spawn -> editor interactive', sum.startupWall.editorInteractiveMs, 0, ' ms'));
+	lines.push(fmtStatRow('Wall (observed): spawn → CDP ready', sum.startupWall.cdpReadyMs, 0, ' ms'));
+	lines.push(fmtStatRow('Wall (observed): spawn → first window', sum.startupWall.firstWindowMs, 0, ' ms'));
+	lines.push(fmtStatRow('Wall (observed): spawn → workbench ready (`code/didStartWorkbench`)', sum.startupWall.workbenchReadyMs, 0, ' ms'));
+	lines.push(fmtStatRow('Wall (observed): spawn → editor text visible', sum.startupWall.editorTextVisibleMs, 0, ' ms'));
+	lines.push(fmtStatRow('Wall (observed): spawn → editor interactive', sum.startupWall.editorInteractiveMs, 0, ' ms'));
 	lines.push(fmtStatRow('Upstream: `ellapsed` (`didStartMain` -> `didStartWorkbench`)', sum.startupTimers.ellapsed, 0, ' ms'));
 	lines.push(fmtStatRow('Upstream: `ellapsedAppReady`', sum.startupTimers.ellapsedAppReady, 0, ' ms'));
 	lines.push(fmtStatRow('Upstream: `ellapsedWindowLoad`', sum.startupTimers.ellapsedWindowLoad, 0, ' ms'));
