@@ -17,9 +17,14 @@ export const PROCESS_CLASSES = Object.freeze([
 	'pty-host',
 	'file-watcher',
 	'agent-host',
+	'node-service',
 	'language-server',
 	'other',
 ]);
+
+export const PROCESS_CLASS_DESCRIPTIONS = Object.freeze({
+	'node-service': 'shared process / agent host / pty host / file watcher (not distinguishable from /proc)',
+});
 
 export const HEAVY_PROCESS_NAMES = new Set([
 	'node',
@@ -270,9 +275,20 @@ function baseName(p) {
  * /proc/<pid>/cmdline), optional /proc/<pid>/environ map (used ONLY for Electron
  * `--type=utility --utility-sub-type=node.mojom.NodeService` or `bootstrap-fork`
  * processes so inherited env on extension-host children cannot misclassify them),
- * and optional /proc/<pid>/stat comm.
+ * optional /proc/<pid>/stat comm, and optional `{ pid, extensionHostPid }` parsed
+ * from `renderer.log` (when provided, that PID and only that PID is classified as
+ * `extension-host`).
  */
-export function classifyProcess(cmdline, environ = null, comm = '') {
+export function classifyProcess(cmdline, environ = null, comm = '', options = null) {
+	const hasAuthoritativeExtHostPid =
+		Boolean(options) &&
+		Number.isInteger(options.extensionHostPid) &&
+		options.extensionHostPid > 0 &&
+		Number.isInteger(options.pid);
+	if (hasAuthoritativeExtHostPid && options.pid === options.extensionHostPid) {
+		return 'extension-host';
+	}
+
 	let rawParts;
 	if (Array.isArray(cmdline)) {
 		rawParts = cmdline.filter(Boolean).map(String);
@@ -322,15 +338,17 @@ export function classifyProcess(cmdline, environ = null, comm = '') {
 	}
 
 	if (
-		envType === 'extensionHost' ||
-		envType === 'extension-host' ||
-		envEntry.includes('extensionHostProcess') ||
-		typeFlag === 'extensionHost' ||
-		typeFlag === 'extension-host' ||
-		serviceName.startsWith('extensionHost') ||
-		serviceName.startsWith('extension-host') ||
-		args.includes('--skipWorkspaceStorageLock') ||
-		/(?:^|[\s/])extensionHostProcess\b/i.test(joined)
+		!hasAuthoritativeExtHostPid && (
+			envType === 'extensionHost' ||
+			envType === 'extension-host' ||
+			envEntry.includes('extensionHostProcess') ||
+			typeFlag === 'extensionHost' ||
+			typeFlag === 'extension-host' ||
+			serviceName.startsWith('extensionHost') ||
+			serviceName.startsWith('extension-host') ||
+			args.includes('--skipWorkspaceStorageLock') ||
+			/(?:^|[\s/])extensionHostProcess\b/i.test(joined)
+		)
 	) {
 		return 'extension-host';
 	}
@@ -385,9 +403,10 @@ export function classifyProcess(cmdline, environ = null, comm = '') {
 		return 'gpu';
 	}
 	if (typeFlag === 'utility') {
-		// Electron utilityProcess.fork (NodeService) without a recognized VS Code role goes to 'other'.
+		// Unidentified Electron utilityProcess.fork (NodeService) processes cannot be
+		// distinguished from /proc alone (shared process / agent host / pty host / file watcher).
 		if (utilitySubType === 'node.mojom.NodeService' || joined.includes('bootstrap-fork')) {
-			return 'other';
+			return 'node-service';
 		}
 		return 'utility-network';
 	}
@@ -1060,7 +1079,8 @@ export function formatSummaryMarkdown(results) {
 	for (const cls of PROCESS_CLASSES) {
 		const stat = sum.memoryAtSettle.byClassPssMiB[cls];
 		if (stat && stat.count > 0 && ((stat.max ?? 0) > 0 || cls === 'main' || cls === 'renderer' || cls === 'gpu')) {
-			lines.push(fmtStatRow(`Class: \`${cls}\``, stat, 1, ' MiB'));
+			const desc = PROCESS_CLASS_DESCRIPTIONS[cls] ? ` (${PROCESS_CLASS_DESCRIPTIONS[cls]})` : '';
+			lines.push(fmtStatRow(`Class: \`${cls}\`${desc}`, stat, 1, ' MiB'));
 		}
 	}
 	lines.push('');
@@ -1079,8 +1099,10 @@ export function formatSummaryMarkdown(results) {
 	for (const cls of PROCESS_CLASSES) {
 		const pct = sum.idleCpu.byClassAvgPctOfOneCore[cls];
 		const sec = sum.idleCpu.byClassCpuSeconds[cls];
-		if (pct && pct.count > 0 && ((sec?.max ?? 0) > 0 || cls === 'main' || cls === 'renderer' || cls === 'gpu')) {
-			lines.push(`| \`${cls}\` | ${fmtRange(sec, 3, ' s')} | ${fmtRange(pct, 2, '%')} | ${pct.count} |`);
+		const hasSettledExtHost = cls === 'extension-host' && (sum.memoryAtSettle.byClassPssMiB[cls]?.max ?? 0) > 0;
+		if (pct && pct.count > 0 && ((sec?.max ?? 0) > 0 || cls === 'main' || cls === 'renderer' || cls === 'gpu' || hasSettledExtHost)) {
+			const desc = PROCESS_CLASS_DESCRIPTIONS[cls] ? ` (${PROCESS_CLASS_DESCRIPTIONS[cls]})` : '';
+			lines.push(`| \`${cls}\`${desc} | ${fmtRange(sec, 3, ' s')} | ${fmtRange(pct, 2, '%')} | ${pct.count} |`);
 		}
 	}
 	lines.push('');
@@ -1256,4 +1278,61 @@ export function shouldKillRecordedPid(recordedStartTime, currentStatLine) {
 	}
 	const parsed = parseProcStat(currentStatLine);
 	return Boolean(parsed && parsed.starttime === recordedStartTime);
+}
+
+/**
+ * Parse the local extension host PID from VS Code's `renderer.log`
+ * (`src/vs/workbench/services/extensions/electron-browser/localProcessExtensionHost.ts:453`:
+ * `Started local extension host with pid <N>.`).
+ * Returns the last positive integer PID found, or null if absent.
+ */
+export function parseExtensionHostPidFromRendererLog(logText) {
+	if (typeof logText !== 'string' || logText.length === 0) {
+		return null;
+	}
+	const re = /Started local extension host with pid (\d+)\./g;
+	let match;
+	let pid = null;
+	while ((match = re.exec(logText)) !== null) {
+		const parsed = Number(match[1]);
+		if (Number.isInteger(parsed) && parsed > 0) {
+			pid = parsed;
+		}
+	}
+	return pid;
+}
+
+/**
+ * Pure verification of post-run process cleanup: returns
+ * `{ ok, error, shouldAbortRemainingRuns }`.
+ * Any surviving process group, surviving verified descendant PID, or verification
+ * error marks the run failed and stops further runs to avoid contaminating later runs.
+ */
+export function evaluateCleanupResult({
+	pgid = null,
+	pgidAlive = false,
+	survivingStrayPids = [],
+	verificationError = null,
+} = {}) {
+	const problems = [];
+	if (verificationError) {
+		problems.push(String(verificationError));
+	}
+	if (pgidAlive) {
+		problems.push(`app process group ${pgid ?? 'unknown'} did not terminate after SIGKILL`);
+	}
+	const strays = Array.isArray(survivingStrayPids)
+		? survivingStrayPids.filter(pid => Number.isInteger(pid) && pid > 0)
+		: [];
+	if (strays.length > 0) {
+		problems.push(`verified descendant PID(s) survived SIGKILL: ${strays.join(', ')}`);
+	}
+	if (problems.length === 0) {
+		return { ok: true, error: null, shouldAbortRemainingRuns: false };
+	}
+	return {
+		ok: false,
+		error: `Could not verify process termination: ${problems.join('; ')}`,
+		shouldAbortRemainingRuns: true,
+	};
 }

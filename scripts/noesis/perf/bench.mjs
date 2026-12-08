@@ -36,6 +36,7 @@ import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import {
+	PROCESS_CLASS_DESCRIPTIONS,
 	aggregateRuns,
 	assertDebugPortAvailable,
 	buildCodeLaunchArgs,
@@ -44,6 +45,7 @@ import {
 	computeStartupTimers,
 	createPeakMemoryTracker,
 	describeExtensionMode,
+	evaluateCleanupResult,
 	finalizePeakMemory,
 	formatSummaryMarkdown,
 	isOtherHeavyProcess,
@@ -51,6 +53,7 @@ import {
 	normalizeDisableBuiltins,
 	parseAuxvClkTck,
 	parseCpuInfoPhysicalCores,
+	parseExtensionHostPidFromRendererLog,
 	parseMemInfoAvailableKb,
 	parseNullSeparatedStrings,
 	parseProcEnviron,
@@ -188,8 +191,8 @@ function processGroupAlive(pgid) {
 	try {
 		process.kill(-pgid, 0);
 		return true;
-	} catch {
-		return false;
+	} catch (err) {
+		return err?.code !== 'ESRCH';
 	}
 }
 
@@ -403,15 +406,59 @@ function detectOtherHeavyProcesses(excludePids = new Set()) {
 }
 
 /**
+ * Locate the local extension host PID logged by the renderer to
+ * `<user-data-dir>/logs/<session>/window1/renderer.log`
+ * (`src/vs/workbench/services/extensions/electron-browser/localProcessExtensionHost.ts:453`).
+ */
+function findExtensionHostPidFromUserData(userDataDir) {
+	const logsRoot = path.join(userDataDir, 'logs');
+	let sessions = [];
+	try {
+		sessions = fs.readdirSync(logsRoot, { withFileTypes: true })
+			.filter(d => d.isDirectory())
+			.map(d => d.name)
+			.sort()
+			.reverse();
+	} catch {
+		return { pid: null, logPath: null };
+	}
+	for (const session of sessions) {
+		const sessionDir = path.join(logsRoot, session);
+		const candidatePaths = [path.join(sessionDir, 'window1', 'renderer.log')];
+		try {
+			const extraWindows = fs.readdirSync(sessionDir, { withFileTypes: true })
+				.filter(d => d.isDirectory() && /^window\d+$/.test(d.name) && d.name !== 'window1')
+				.map(d => d.name)
+				.sort();
+			for (const winDir of extraWindows) {
+				candidatePaths.push(path.join(sessionDir, winDir, 'renderer.log'));
+			}
+		} catch { /* ignore */ }
+		for (const candidate of candidatePaths) {
+			const text = safeReadFileText(candidate);
+			if (text !== null) {
+				const pid = parseExtensionHostPidFromRendererLog(text);
+				if (pid !== null) {
+					return { pid, logPath: candidate };
+				}
+			}
+		}
+	}
+	return { pid: null, logPath: null };
+}
+
+/**
  * Sample the launched process tree from /proc:
  * - Discovers all processes in rootPgid + descendants of rootPid via ppid.
  * - Reads /proc/<pid>/cmdline + /proc/<pid>/environ to classify each process.
+ * - When `knownExtHostPid` is provided (from renderer.log), classifies that PID
+ *   (and only that PID) as `extension-host`.
  * - Reads /proc/<pid>/smaps_rollup for PSS.
  * - If smaps_rollup Pss is unavailable for a process, stores fallback RSS separately
  *   (`fallbackRssKb`, never in `pssKb`) and marks tree/class PSS incomplete (`null`).
  * - Never sums RSS as a headline metric.
  */
-function sampleProcessTree(rootPid, rootPgid) {
+function sampleProcessTree(rootPid, rootPgid, knownExtHostPid = null) {
 	const allStats = readAllProcStats();
 	const treePids = selectProcessTreePids(allStats, rootPid, rootPgid);
 	const processes = [];
@@ -424,7 +471,10 @@ function sampleProcessTree(rootPid, rootPgid) {
 		const cmdline = parseNullSeparatedStrings(cmdBuf);
 		const envBuf = safeReadFileBuf(`/proc/${st.pid}/environ`);
 		const environ = parseProcEnviron(envBuf);
-		const cls = classifyProcess(cmdline, environ, st.comm);
+		const cls = classifyProcess(cmdline, environ, st.comm, {
+			pid: st.pid,
+			extensionHostPid: knownExtHostPid,
+		});
 
 		let pssKb = null;
 		let rssKb = null;
@@ -1005,27 +1055,74 @@ function killStrayPidsVerified(seenPidsMap) {
 	}
 }
 
+function findSurvivingVerifiedPids(seenPidsMap) {
+	const surviving = [];
+	const unverifiable = [];
+	for (const [pid, recordedStartTime] of seenPidsMap.entries()) {
+		if (pid === process.pid) {
+			continue;
+		}
+		let currentStat = null;
+		try {
+			currentStat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+		} catch (err) {
+			if (err?.code === 'ENOENT' || err?.code === 'ESRCH') {
+				continue;
+			}
+			unverifiable.push(`${pid} (${err?.code ?? err?.message ?? 'unreadable'})`);
+			continue;
+		}
+		if (!shouldKillRecordedPid(recordedStartTime, currentStat)) {
+			continue;
+		}
+		const parsed = parseProcStat(currentStat);
+		if (parsed?.state === 'Z') {
+			continue;
+		}
+		surviving.push(pid);
+	}
+	return { surviving, unverifiable };
+}
+
 async function stopApp(app, browser, seenPidsMap, log) {
 	if (browser) {
 		await browser.close().catch(err => log('CDP disconnect: ' + err.message));
 	}
-	if (!app?.pgid) {
+	const hasTrackedPids = Boolean(seenPidsMap && seenPidsMap.size > 0);
+	if (!app?.pgid && !hasTrackedPids) {
 		return;
 	}
-	killGroup(app.pgid, 'SIGTERM');
-	for (let i = 0; i < 25 && processGroupAlive(app.pgid); i++) {
-		await delay(200);
-	}
-	if (processGroupAlive(app.pgid)) {
-		killGroup(app.pgid, 'SIGKILL');
-	}
-	for (let i = 0; i < 25 && processGroupAlive(app.pgid); i++) {
-		await delay(200);
+	if (app?.pgid) {
+		killGroup(app.pgid, 'SIGTERM');
+		for (let i = 0; i < 25 && processGroupAlive(app.pgid); i++) {
+			await delay(200);
+		}
+		if (processGroupAlive(app.pgid)) {
+			killGroup(app.pgid, 'SIGKILL');
+		}
+		for (let i = 0; i < 25 && processGroupAlive(app.pgid); i++) {
+			await delay(200);
+		}
 	}
 	// Clean up any stray descendants that called setsid(), verifying /proc/<pid>/stat starttime first.
-	killStrayPidsVerified(seenPidsMap);
-	if (processGroupAlive(app.pgid)) {
-		throw new Error(`App process group ${app.pgid} survived SIGKILL`);
+	if (hasTrackedPids) {
+		killStrayPidsVerified(seenPidsMap);
+	}
+	let strayStatus = hasTrackedPids ? findSurvivingVerifiedPids(seenPidsMap) : { surviving: [], unverifiable: [] };
+	for (let i = 0; i < 15 && strayStatus.surviving.length > 0; i++) {
+		await delay(200);
+		strayStatus = findSurvivingVerifiedPids(seenPidsMap);
+	}
+	const cleanupCheck = evaluateCleanupResult({
+		pgid: app?.pgid ?? null,
+		pgidAlive: app?.pgid ? processGroupAlive(app.pgid) : false,
+		survivingStrayPids: strayStatus.surviving,
+		verificationError: strayStatus.unverifiable.length > 0
+			? `could not read /proc stat for PID(s): ${strayStatus.unverifiable.join(', ')}`
+			: null,
+	});
+	if (!cleanupCheck.ok) {
+		throw new Error(cleanupCheck.error);
 	}
 }
 
@@ -1201,6 +1298,7 @@ async function main() {
 				highLoadWarning,
 				otherHeavyProcesses,
 				launchLog: path.basename(launchLogPath),
+				extensionHostPid: null,
 				startup: null,
 				memoryAtSettle: null,
 				peakMemory: null,
@@ -1218,6 +1316,8 @@ async function main() {
 			let idleCpuSnapshots = null;
 			let cdpDisconnected = false;
 			let samplerFailureReason = null;
+			let knownExtHostPid = null;
+			let cleanupFailed = false;
 
 			const checkAppAlive = phaseLabel => {
 				if (samplerFailureReason) {
@@ -1261,7 +1361,7 @@ async function main() {
 						return null;
 					}
 				}
-				const snap = sampleProcessTree(activeApp.pid, activeApp.pgid);
+				const snap = sampleProcessTree(activeApp.pid, activeApp.pgid, knownExtHostPid);
 				for (const p of snap.processes) {
 					if (!activeSeenPids.has(p.pid) && typeof p.starttime === 'number' && Number.isFinite(p.starttime)) {
 						activeSeenPids.set(p.pid, p.starttime);
@@ -1523,6 +1623,20 @@ async function main() {
 					},
 				};
 
+				// Resolve the local extension host PID from renderer.log after settle
+				// (`src/vs/workbench/services/extensions/electron-browser/localProcessExtensionHost.ts:453`),
+				// so settled memory and idle CPU classify that PID (and only that PID) as `extension-host`.
+				const extHostLookup = findExtensionHostPidFromUserData(userDataDir);
+				knownExtHostPid = extHostLookup.pid;
+				runRecord.extensionHostPid = knownExtHostPid;
+				if (knownExtHostPid === null) {
+					const w = `Run ${runIndex}: extension host PID line ("Started local extension host with pid <N>.") not found in ${path.join(userDataDir, 'logs')}/*/window*/renderer.log; extension host may remain classified as node-service.`;
+					globalWarnings.push(w);
+					warn(w);
+				} else {
+					log(`extension host pid: ${knownExtHostPid} (${path.relative(userDataDir, extHostLookup.logPath)})`);
+				}
+
 				// Detailed settled process-tree memory snapshot (PSS primary; incomplete PSS marked null).
 				checkAppAlive('settled-memory');
 				const settledSnap = recordTreeSample(spawnStartMs, false);
@@ -1606,11 +1720,15 @@ async function main() {
 				warn(w);
 			} finally {
 				await stopSampler();
-				await stopApp(activeApp, activeBrowser, activeSeenPids, log).catch(err => {
-					const w = `Run ${runIndex} cleanup error: ${String(err?.message ?? err)}`;
-					globalWarnings.push(w);
-					warn(w);
-				});
+				try {
+					await stopApp(activeApp, activeBrowser, activeSeenPids, log);
+				} catch (err) {
+					cleanupFailed = true;
+					const msg = `Run ${runIndex} cleanup failed (stopping further runs): ${String(err?.message ?? err)}`;
+					runRecord.error = runRecord.error ? `${runRecord.error}\n${msg}` : msg;
+					globalWarnings.push(msg);
+					warn(msg);
+				}
 				activeApp = null;
 				activeBrowser = null;
 				if (readonlyChecks.length > 0) {
@@ -1639,6 +1757,9 @@ async function main() {
 			}
 
 			runResults.push(runRecord);
+			if (cleanupFailed) {
+				break;
+			}
 		}
 	} finally {
 		clearTimeout(watchdog);
@@ -1666,6 +1787,7 @@ async function main() {
 			disableBuiltins,
 			loadWarnThreshold: LOAD_WARN_THRESHOLD,
 		},
+		processClassDescriptions: PROCESS_CLASS_DESCRIPTIONS,
 		environment,
 		warnings: globalWarnings,
 		runs: runResults,

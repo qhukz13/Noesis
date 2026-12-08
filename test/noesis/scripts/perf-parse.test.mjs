@@ -9,6 +9,7 @@ import * as path from 'node:path';
 import { describe, test } from 'node:test';
 import {
 	PROCESS_CLASSES,
+	PROCESS_CLASS_DESCRIPTIONS,
 	aggregateRuns,
 	assertDebugPortAvailable,
 	buildCodeLaunchArgs,
@@ -17,11 +18,13 @@ import {
 	computeStartupTimers,
 	createPeakMemoryTracker,
 	describeExtensionMode,
+	evaluateCleanupResult,
 	finalizePeakMemory,
 	formatSummaryMarkdown,
 	isOtherHeavyProcess,
 	parseAuxvClkTck,
 	parseCpuInfoPhysicalCores,
+	parseExtensionHostPidFromRendererLog,
 	parseMemInfoAvailableKb,
 	parseNullSeparatedStrings,
 	parseProcEnviron,
@@ -289,7 +292,15 @@ describe('classifyProcess', () => {
 				VSCODE_CRASH_REPORTER_PROCESS_TYPE: 'unknownWorker',
 				VSCODE_ESM_ENTRYPOINT: 'vs/platform/unknown/node/workerMain',
 			}),
-			'other'
+			'node-service'
+		);
+		// Real Linux NodeService processes expose no VSCODE_* vars in /proc/<pid>/environ.
+		assert.equal(
+			classifyProcess(
+				'/x/.build/electron/code-oss --type=utility --utility-sub-type=node.mojom.NodeService --lang=en-US --service-sandbox-type=none',
+				{ PATH: '/usr/bin', HOME: '/home/u' }
+			),
+			'node-service'
 		);
 	});
 
@@ -336,6 +347,43 @@ describe('classifyProcess', () => {
 		assert.notEqual(langServerClass, 'main');
 		assert.equal(langServerClass, 'language-server');
 		assert.equal(classifyProcess(langServerLine, extHostEnv), 'language-server');
+
+		// Zygote and crashpad stay in 'other', while unidentified NodeService goes to 'node-service'.
+		const crashpadLine = '/x/.build/electron/chrome_crashpad_handler --monitor-self';
+		assert.equal(classifyProcess(crashpadLine), 'other');
+		assert.equal(
+			classifyProcess(asProcCmdline('/x/.build/electron/code-oss --type=utility --utility-sub-type=node.mojom.NodeService --lang=en-US')),
+			'node-service'
+		);
+		assert.equal(
+			PROCESS_CLASS_DESCRIPTIONS['node-service'],
+			'shared process / agent host / pty host / file watcher (not distinguishable from /proc)'
+		);
+	});
+
+	test('classifies authoritative renderer.log extension-host PID (and only that PID) as extension-host', () => {
+		const nodeServiceLine = '/x/.build/electron/code-oss --type=utility --utility-sub-type=node.mojom.NodeService --lang=en-US --service-sandbox-type=none';
+		const extHostPid = 42123;
+
+		assert.equal(
+			classifyProcess(nodeServiceLine, {}, 'code-oss', { pid: extHostPid, extensionHostPid: extHostPid }),
+			'extension-host'
+		);
+		// Sibling unidentified NodeService processes remain 'node-service'.
+		assert.equal(
+			classifyProcess(nodeServiceLine, {}, 'code-oss', { pid: 42124, extensionHostPid: extHostPid }),
+			'node-service'
+		);
+		// Even if a different PID somehow carried extension-host env/args, only extHostPid gets 'extension-host'.
+		assert.equal(
+			classifyProcess(
+				nodeServiceLine,
+				{ VSCODE_CRASH_REPORTER_PROCESS_TYPE: 'extensionHost', VSCODE_ESM_ENTRYPOINT: 'vs/workbench/api/node/extensionHostProcess' },
+				'code-oss',
+				{ pid: 42125, extensionHostPid: extHostPid }
+			),
+			'node-service'
+		);
 	});
 });
 
@@ -1046,5 +1094,115 @@ describe('PID-reuse guard (shouldKillRecordedPid)', () => {
 		assert.equal(shouldKillRecordedPid(1681572, null), false);
 		assert.equal(shouldKillRecordedPid(1681572, ''), false);
 		assert.equal(shouldKillRecordedPid(null, origStat), false);
+	});
+});
+
+describe('parseExtensionHostPidFromRendererLog', () => {
+	test('parses local extension host PID from realistic renderer.log and takes latest on restart', () => {
+		const rendererLog = [
+			'2026-12-08 01:23:44.112 [info] [Window] Started workbench',
+			'2026-12-08 01:23:44.890 [info] Started local extension host with pid 18421.',
+			'2026-12-08 01:23:46.004 [info] Settings Sync: Account status changed from uninitialized to unavailable',
+		].join('\n');
+		assert.equal(parseExtensionHostPidFromRendererLog(rendererLog), 18421);
+
+		// If the extension host restarted during startup/settle, take the latest PID.
+		const restartedLog = rendererLog + '\n2026-12-08 01:23:50.100 [info] Started local extension host with pid 19555.\n';
+		assert.equal(parseExtensionHostPidFromRendererLog(restartedLog), 19555);
+
+		// Missing or malformed inputs return null.
+		assert.equal(parseExtensionHostPidFromRendererLog('2026-12-08 01:23:44.112 [info] No ext host line here\n'), null);
+		assert.equal(parseExtensionHostPidFromRendererLog(''), null);
+		assert.equal(parseExtensionHostPidFromRendererLog(null), null);
+	});
+
+	test('formatSummaryMarkdown renders node-service description alongside node-service metrics', () => {
+		const snap = summarizeProcessMemorySnapshot([
+			{ pid: 10, comm: 'code-oss', class: 'main', pssKb: 51200, rssKb: 70000, fallbackRssKb: null, pssFallbackUsed: false },
+			{ pid: 11, comm: 'code-oss', class: 'renderer', pssKb: 102400, rssKb: 150000, fallbackRssKb: null, pssFallbackUsed: false },
+			{ pid: 12, comm: 'code-oss', class: 'extension-host', pssKb: 81920, rssKb: 110000, fallbackRssKb: null, pssFallbackUsed: false },
+			{ pid: 13, comm: 'code-oss', class: 'node-service', pssKb: 40960, rssKb: 60000, fallbackRssKb: null, pssFallbackUsed: false },
+		]);
+		const run = {
+			runIndex: 1,
+			loadAvgBefore: [0.2, 0.2, 0.2],
+			highLoadWarning: false,
+			otherHeavyProcesses: [],
+			error: null,
+			startup: { wall: { workbenchReadyMs: 2500, editorInteractiveMs: 2800 }, timers: { ellapsed: 2300 } },
+			memoryAtSettle: snap,
+			peakMemory: { pssComplete: true, pssFallbackUsed: false, peakPssKb: snap.totalPssKb, peakPssMiB: snap.totalPssMiB },
+			idleCpu: {
+				totalCpuSeconds: 0.2,
+				totalAvgPctOfOneCore: 0.67,
+				byClass: {
+					...Object.fromEntries(PROCESS_CLASSES.map(c => [c, { cpuSeconds: 0, avgPctOfOneCore: 0 }])),
+					'node-service': { cpuSeconds: 0.1, avgPctOfOneCore: 0.33 },
+					renderer: { cpuSeconds: 0.1, avgPctOfOneCore: 0.33 },
+				},
+			},
+		};
+		const summary = aggregateRuns([run]);
+		const md = formatSummaryMarkdown({
+			timestamp: '2026-12-08T00:00:00.000Z',
+			config: { runs: 1, settleSeconds: 10, idleSeconds: 10, extensionsEnabled: false, workspaceMode: 'copy', workspaceSource: '/tmp/ws', targetFile: 'order.mjs' },
+			environment: { buildMode: { kind: 'dev', isDevBuild: true, entry: 'out/ via scripts/code.sh' } },
+			warnings: [],
+			runs: [run],
+			summary,
+		});
+		assert.match(md, /Class: `extension-host`/);
+		assert.match(md, /Class: `node-service` \(shared process \/ agent host \/ pty host \/ file watcher \(not distinguishable from \/proc\)\)/);
+		assert.match(md, /\| `extension-host` \|/);
+		assert.doesNotMatch(md, /Total.*RSS/i);
+	});
+});
+
+describe('cleanup verification (evaluateCleanupResult)', () => {
+	test('succeeds only when process group and all verified stray PIDs are gone, otherwise aborts remaining runs', () => {
+		const clean = evaluateCleanupResult({ pgid: 4200, pgidAlive: false, survivingStrayPids: [] });
+		assert.equal(clean.ok, true);
+		assert.equal(clean.error, null);
+		assert.equal(clean.shouldAbortRemainingRuns, false);
+
+		const aliveGroup = evaluateCleanupResult({ pgid: 4200, pgidAlive: true, survivingStrayPids: [] });
+		assert.equal(aliveGroup.ok, false);
+		assert.equal(aliveGroup.shouldAbortRemainingRuns, true);
+		assert.match(aliveGroup.error, /process group 4200/);
+
+		const aliveStrays = evaluateCleanupResult({ pgid: 4200, pgidAlive: false, survivingStrayPids: [4211, 4215] });
+		assert.equal(aliveStrays.ok, false);
+		assert.equal(aliveStrays.shouldAbortRemainingRuns, true);
+		assert.match(aliveStrays.error, /4211, 4215/);
+
+		const unverifiable = evaluateCleanupResult({
+			pgid: 4200,
+			pgidAlive: false,
+			survivingStrayPids: [],
+			verificationError: 'could not read /proc stat for PID(s): 4211 (EACCES)',
+		});
+		assert.equal(unverifiable.ok, false);
+		assert.equal(unverifiable.shouldAbortRemainingRuns, true);
+		assert.match(unverifiable.error, /EACCES/);
+
+		// A run marked failed due to cleanup verification failure is excluded from aggregates.
+		const failedByCleanupRun = {
+			runIndex: 1,
+			loadAvgBefore: [0.3, 0.2, 0.2],
+			highLoadWarning: false,
+			otherHeavyProcesses: [],
+			error: aliveStrays.error,
+			startup: { wall: { workbenchReadyMs: 2500, editorInteractiveMs: 2800 }, timers: { ellapsed: 2300 } },
+			memoryAtSettle: summarizeProcessMemorySnapshot([
+				{ pid: 10, comm: 'code-oss', class: 'main', pssKb: 102400, rssKb: 120000, fallbackRssKb: null, pssFallbackUsed: false },
+			]),
+			peakMemory: { pssComplete: true, pssFallbackUsed: false, peakPssKb: 102400, peakPssMiB: 100 },
+			idleCpu: { totalCpuSeconds: 0.2, totalAvgPctOfOneCore: 0.67, byClass: {} },
+		};
+		const agg = aggregateRuns([failedByCleanupRun]);
+		assert.equal(agg.totalRuns, 1);
+		assert.equal(agg.completedRuns, 0);
+		assert.equal(agg.failedRuns, 1);
+		assert.equal(agg.memoryAtSettle.totalPssMiB.count, 0);
 	});
 });
