@@ -171,9 +171,10 @@ special_output="$(HOME="${BS_HOME}" "${SPECIAL_REPO}/scripts/noesis/install-desk
 assert_line_present "${special_output}" "Exec=\"${TMP_ROOT}/repo with ${bs2}\"q${bs2}\" and ${bs4} bs/scripts/noesis/launch.sh\" %F" "special-escape"
 assert_line_present "${special_output}" "Icon=${TMP_ROOT}/repo with \"q\" and ${bs2} bs/resources/linux/code.png" "special-escape"
 
-# 7. Verify launch.sh isolation, env handling, arg forwarding, and no --password-store
+# 7. Verify launch.sh isolation, env handling, password-store handling, and arg forwarding
 #    using a stub scripts/code.sh in an isolated temporary checkout (no Electron).
 #    Preserve permissions on launch.sh with cp -p and invoke it directly.
+unset NOESIS_PASSWORD_STORE
 FAKE_REPO="${TMP_ROOT}/fake-repo"
 mkdir -p -- "${FAKE_REPO}/scripts/noesis"
 cp -p -- "${LAUNCH_SCRIPT}" "${FAKE_REPO}/scripts/noesis/launch.sh"
@@ -217,7 +218,7 @@ assert_line_present "${launch_default}" "ARG=--extensions-dir" "launch-default"
 assert_line_present "${launch_default}" "ARG=${TEST_HOME}/.noesis-dev/extensions" "launch-default"
 assert_line_present "${launch_default}" "ARG=--new-window" "launch-default"
 assert_line_present "${launch_default}" "ARG=/tmp/my workspace" "launch-default"
-assert_not_present "${launch_default}" "--password-store" "launch-default"
+assert_line_present "${launch_default}" "ARG=--password-store=basic" "launch-default"
 
 # Custom overrides: custom dirs, NOESIS_NODE_BIN prepended, NOESIS_SKIP_PRELAUNCH=1
 CUSTOM_NODE_BIN="${TMP_ROOT}/custom-node/bin"
@@ -242,7 +243,52 @@ assert_line_present "${launch_custom}" "ARG=/some/folder" "launch-custom"
 if ! grep -Fq -- "PATH=${CUSTOM_NODE_BIN}:" <<< "${launch_custom}"; then
 	fail "launch-custom: expected NOESIS_NODE_BIN prepended to PATH"
 fi
-assert_not_present "${launch_custom}" "--password-store" "launch-custom"
+assert_line_present "${launch_custom}" "ARG=--password-store=basic" "launch-custom"
+
+# NOESIS_PASSWORD_STORE=auto and empty string omit --password-store (upstream auto-detection)
+launch_ps_auto="$(
+	HOME="${TEST_HOME}" \
+	NOESIS_USER_DATA_DIR= \
+	NOESIS_EXTENSIONS_DIR= \
+	NOESIS_PASSWORD_STORE=auto \
+	"${FAKE_REPO}/scripts/noesis/launch.sh" /some/folder
+)"
+assert_not_present "${launch_ps_auto}" "--password-store" "launch-password-store-auto"
+assert_line_present "${launch_ps_auto}" "ARG=/some/folder" "launch-password-store-auto"
+
+launch_ps_empty="$(
+	HOME="${TEST_HOME}" \
+	NOESIS_USER_DATA_DIR= \
+	NOESIS_EXTENSIONS_DIR= \
+	NOESIS_PASSWORD_STORE="" \
+	"${FAKE_REPO}/scripts/noesis/launch.sh" /some/folder
+)"
+assert_not_present "${launch_ps_empty}" "--password-store" "launch-password-store-empty"
+assert_line_present "${launch_ps_empty}" "ARG=/some/folder" "launch-password-store-empty"
+
+# Valid explicit Electron/Chromium password-store backends are forwarded
+for ps_value in basic gnome-libsecret kwallet kwallet5 kwallet6; do
+	launch_ps="$(
+		HOME="${TEST_HOME}" \
+		NOESIS_USER_DATA_DIR= \
+		NOESIS_EXTENSIONS_DIR= \
+		NOESIS_PASSWORD_STORE="${ps_value}" \
+		"${FAKE_REPO}/scripts/noesis/launch.sh" /some/folder
+	)"
+	assert_line_present "${launch_ps}" "ARG=--password-store=${ps_value}" "launch-password-store-${ps_value}"
+	assert_line_present "${launch_ps}" "ARG=/some/folder" "launch-password-store-${ps_value}"
+done
+
+# Invalid NOESIS_PASSWORD_STORE values are rejected
+for bad_ps in bogus gnome gnome-keyring basic_text "basic "; do
+	bad_ps_err=""
+	if bad_ps_err="$(HOME="${TEST_HOME}" NOESIS_PASSWORD_STORE="${bad_ps}" "${FAKE_REPO}/scripts/noesis/launch.sh" 2>&1)"; then
+		fail "launch.sh must reject invalid NOESIS_PASSWORD_STORE=${bad_ps}"
+	fi
+	if ! grep -Fq -- "NOESIS_PASSWORD_STORE" <<< "${bad_ps_err}"; then
+		fail "expected error mentioning NOESIS_PASSWORD_STORE for invalid value '${bad_ps}' (got: ${bad_ps_err})"
+	fi
+done
 
 # Reject duplicate/conflicting profile flags forwarded on the command line
 dup_err=""
@@ -278,15 +324,38 @@ if dup_err="$(HOME="${TEST_HOME}" "${FAKE_REPO}/scripts/noesis/launch.sh" --exte
 	fail "launch.sh must reject --extensionHomePath deprecated alias"
 fi
 
+if dup_err="$(HOME="${TEST_HOME}" "${FAKE_REPO}/scripts/noesis/launch.sh" --password-store basic 2>&1)"; then
+	fail "launch.sh must reject --password-store argument"
+fi
+if ! grep -Fq -- "NOESIS_PASSWORD_STORE" <<< "${dup_err}"; then
+	fail "expected guidance to use NOESIS_PASSWORD_STORE (got: ${dup_err})"
+fi
+
+if dup_err="$(HOME="${TEST_HOME}" "${FAKE_REPO}/scripts/noesis/launch.sh" --password-store=gnome-libsecret 2>&1)"; then
+	fail "launch.sh must reject --password-store= argument"
+fi
+if ! grep -Fq -- "NOESIS_PASSWORD_STORE" <<< "${dup_err}"; then
+	fail "expected guidance to use NOESIS_PASSWORD_STORE for = form (got: ${dup_err})"
+fi
+
+if dup_err="$(HOME="${TEST_HOME}" NOESIS_PASSWORD_STORE=auto "${FAKE_REPO}/scripts/noesis/launch.sh" --password-store=basic 2>&1)"; then
+	fail "launch.sh must reject --password-store= argument even when NOESIS_PASSWORD_STORE=auto"
+fi
+if ! grep -Fq -- "NOESIS_PASSWORD_STORE" <<< "${dup_err}"; then
+	fail "expected guidance to use NOESIS_PASSWORD_STORE when NOESIS_PASSWORD_STORE=auto (got: ${dup_err})"
+fi
+
 # Arguments after -- are positional and must still be forwarded untouched
 launch_after_dash="$(
 	HOME="${TEST_HOME}" \
 	NOESIS_USER_DATA_DIR= \
 	NOESIS_EXTENSIONS_DIR= \
-	"${FAKE_REPO}/scripts/noesis/launch.sh" -- --user-data-dir
+	"${FAKE_REPO}/scripts/noesis/launch.sh" -- --user-data-dir --password-store
 )"
 assert_line_present "${launch_after_dash}" "ARG=--" "launch-after-dash"
 assert_line_present "${launch_after_dash}" "ARG=--user-data-dir" "launch-after-dash"
+assert_line_present "${launch_after_dash}" "ARG=--password-store" "launch-after-dash"
+assert_line_present "${launch_after_dash}" "ARG=--password-store=basic" "launch-after-dash"
 assert_line_present "${launch_after_dash}" "ARG=${TEST_HOME}/.noesis-dev/user-data" "launch-after-dash"
 
 # 8. Regression: launch.sh from a checkout path containing spaces.
@@ -319,11 +388,12 @@ spaced_output="$(
 )"
 expected_spaced_output="$(printf '%s\n' \
 	"ROOT=${SPACED_REPO}" \
-	"ARGC=6" \
+	"ARGC=7" \
 	"ARG=--user-data-dir" \
 	"ARG=${TEST_HOME}/.noesis-dev/user-data" \
 	"ARG=--extensions-dir" \
 	"ARG=${TEST_HOME}/.noesis-dev/extensions" \
+	"ARG=--password-store=basic" \
 	"ARG=--new-window" \
 	"ARG=/tmp/spaced target")"
 if [[ "${spaced_output}" != "${expected_spaced_output}" ]]; then
