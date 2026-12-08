@@ -44,6 +44,8 @@ import {
 	computeIdleCpuSummary,
 	computeStartupTimers,
 	createPeakMemoryTracker,
+	crossCheckExtensionHostAttribution,
+	describeAttributionConfig,
 	describeExtensionMode,
 	evaluateCleanupResult,
 	finalizePeakMemory,
@@ -51,9 +53,11 @@ import {
 	isOtherHeavyProcess,
 	kbToMiB,
 	normalizeDisableBuiltins,
+	parseAppMetricsAttribution,
 	parseAuxvClkTck,
 	parseCpuInfoPhysicalCores,
 	parseExtensionHostPidFromRendererLog,
+	parseInspectorEvaluateResponse,
 	parseMemInfoAvailableKb,
 	parseNullSeparatedStrings,
 	parseProcEnviron,
@@ -61,6 +65,7 @@ import {
 	parseSmapsRollup,
 	parseStatusVmRss,
 	roundTo,
+	selectInspectorWebSocketUrl,
 	selectProcessTreePids,
 	shouldKillRecordedPid,
 	summarizeProcessMemorySnapshot,
@@ -93,6 +98,10 @@ Options:
                               (e.g. --disable-builtin GitHub.copilot-chat --disable-builtin vscode.git)
   --out <dir>                 Output directory OUTSIDE the repo(s) for results.json and summary.md
   --port <N>                  Fixed CDP remote debugging port (default: ephemeral free port per run)
+  --inspect-port <N>          Fixed main-process Node inspector port for app.getAppMetrics() attribution
+                              (default: ephemeral free port per run; never paused)
+  --no-attribution            Disable main-process inspector (--inspect) utility-process attribution
+                              (non-extension-host NodeService processes fall back to node-service-unattributed)
   --keep-temp                 Keep temporary isolated profile/workspace directories
   -h, --help                  Show this help
 `;
@@ -112,6 +121,8 @@ function parseCliArgs(argv) {
 			'disable-builtin': { type: 'string', multiple: true, default: [] },
 			out: { type: 'string' },
 			port: { type: 'string' },
+			'inspect-port': { type: 'string' },
+			'no-attribution': { type: 'boolean', default: false },
 			'keep-temp': { type: 'boolean', default: false },
 			help: { type: 'boolean', short: 'h', default: false },
 		},
@@ -152,6 +163,205 @@ function freePort() {
 			srv.close(() => resolve(port));
 		});
 	});
+}
+
+async function freeDistinctPorts(count) {
+	const servers = Array.from({ length: count }, () => {
+		const srv = net.createServer();
+		srv.unref();
+		return srv;
+	});
+	try {
+		await Promise.all(servers.map(srv => new Promise((resolve, reject) => {
+			srv.once('error', reject);
+			srv.listen(0, '127.0.0.1', resolve);
+		})));
+		return servers.map(srv => {
+			const addr = srv.address();
+			return typeof addr === 'object' && addr ? addr.port : 0;
+		});
+	} finally {
+		await Promise.all(servers.map(srv => new Promise(resolve => srv.close(() => resolve()))));
+	}
+}
+
+/**
+ * Expression evaluated ONCE at settle inside Electron's ESM main process via the
+ * V8 Node inspector (`--inspect=<port>`, never `--inspect-brk`) to read Electron's
+ * authoritative `app.getAppMetrics()` process list (`{ pid, type, serviceName, name }`).
+ *
+ * Uses `process.getBuiltinModule('node:module').createRequire(...)('electron')` first
+ * (standard in Node >= 22.3 / Electron 43 ESM main processes), with fallbacks to
+ * `globalThis.require`, `process.mainModule.require`, and dynamic `import('electron')`.
+ */
+const APP_METRICS_INSPECTOR_EXPRESSION = `(async () => {
+	let electron = null;
+	if (typeof process !== 'undefined' && typeof process.getBuiltinModule === 'function') {
+		const mod = process.getBuiltinModule('node:module');
+		if (mod && typeof mod.createRequire === 'function') {
+			try {
+				const base = (typeof globalThis._VSCODE_FILE_ROOT === 'string' && globalThis._VSCODE_FILE_ROOT)
+					? globalThis._VSCODE_FILE_ROOT + '/main.js'
+					: process.execPath;
+				electron = mod.createRequire(base)('electron');
+			} catch { /* fallback below */ }
+		}
+	}
+	if (!electron && typeof globalThis.require === 'function') {
+		try { electron = globalThis.require('electron'); } catch { /* fallback below */ }
+	}
+	if (!electron && typeof process !== 'undefined' && process.mainModule && typeof process.mainModule.require === 'function') {
+		try { electron = process.mainModule.require('electron'); } catch { /* fallback below */ }
+	}
+	if (!electron) {
+		electron = await import('electron');
+	}
+	const app = electron && (electron.app || (electron.default && electron.default.app));
+	if (!app || typeof app.getAppMetrics !== 'function') {
+		throw new Error('electron.app.getAppMetrics is not available');
+	}
+	return {
+		mainPid: typeof process !== 'undefined' ? process.pid : null,
+		metrics: app.getAppMetrics().map(m => ({
+			pid: m.pid,
+			type: m.type ?? null,
+			serviceName: m.serviceName ?? null,
+			name: m.name ?? null,
+		})),
+	};
+})()`;
+
+async function evaluateViaNodeInspector(wsUrl, expression, timeoutMs = 5000) {
+	if (typeof globalThis.WebSocket !== 'function') {
+		throw new Error('Global WebSocket is unavailable in this Node runtime (requires Node >= 22.4)');
+	}
+	return new Promise((resolve, reject) => {
+		let settled = false;
+		const reqId = 1;
+		const ws = new globalThis.WebSocket(wsUrl);
+
+		const cleanup = () => {
+			clearTimeout(timer);
+			try {
+				if (ws.readyState === globalThis.WebSocket.CONNECTING || ws.readyState === globalThis.WebSocket.OPEN) {
+					ws.close();
+				}
+			} catch { /* ignore */ }
+		};
+
+		const fail = err => {
+			if (settled) {
+				return;
+			}
+			settled = true;
+			cleanup();
+			reject(err instanceof Error ? err : new Error(String(err)));
+		};
+
+		const succeed = value => {
+			if (settled) {
+				return;
+			}
+			settled = true;
+			cleanup();
+			resolve(value);
+		};
+
+		const timer = setTimeout(() => {
+			fail(new Error(`Main-process inspector Runtime.evaluate timed out after ${timeoutMs}ms`));
+		}, timeoutMs);
+
+		ws.addEventListener('open', () => {
+			try {
+				ws.send(JSON.stringify({
+					id: reqId,
+					method: 'Runtime.evaluate',
+					params: {
+						expression,
+						awaitPromise: true,
+						returnByValue: true,
+					},
+				}));
+			} catch (err) {
+				fail(err);
+			}
+		}, { once: true });
+
+		ws.addEventListener('message', event => {
+			let msg;
+			try {
+				const raw = typeof event.data === 'string'
+					? event.data
+					: Buffer.from(event.data).toString('utf8');
+				msg = JSON.parse(raw);
+			} catch {
+				return;
+			}
+			if (msg?.id !== reqId) {
+				return;
+			}
+			const parsed = parseInspectorEvaluateResponse(msg);
+			if (!parsed.ok) {
+				fail(new Error(parsed.error));
+				return;
+			}
+			succeed(parsed.value);
+		});
+
+		ws.addEventListener('error', event => {
+			const detail = event?.message || event?.error?.message || 'WebSocket connection error';
+			fail(new Error(`Main-process inspector WebSocket error: ${detail}`));
+		});
+
+		ws.addEventListener('close', event => {
+			if (!settled) {
+				fail(new Error(`Main-process inspector WebSocket closed before response (code=${event?.code ?? 'unknown'})`));
+			}
+		});
+	});
+}
+
+async function fetchMainProcessAppMetrics(inspectPort, expectedMainPid = null) {
+	let wsUrl = null;
+	let lastErr = null;
+	for (let attempt = 0; attempt < 5 && !wsUrl; attempt++) {
+		for (const suffix of ['/json/list', '/json']) {
+			try {
+				const res = await fetch(`http://127.0.0.1:${inspectPort}${suffix}`, {
+					signal: AbortSignal.timeout(2000),
+				});
+				if (!res.ok) {
+					lastErr = new Error(`HTTP ${res.status} from inspector ${suffix}`);
+					continue;
+				}
+				const targets = await res.json();
+				wsUrl = selectInspectorWebSocketUrl(targets);
+				if (wsUrl) {
+					break;
+				}
+				lastErr = new Error(`Inspector ${suffix} returned no WebSocket target`);
+			} catch (err) {
+				lastErr = err;
+			}
+		}
+		if (!wsUrl && attempt < 4) {
+			await delay(200);
+		}
+	}
+	if (!wsUrl) {
+		throw new Error(`Could not resolve main-process inspector target on port ${inspectPort}: ${lastErr?.message ?? 'no target'}`);
+	}
+
+	const result = await evaluateViaNodeInspector(wsUrl, APP_METRICS_INSPECTOR_EXPRESSION, 5000);
+	if (!result || !Array.isArray(result.metrics)) {
+		throw new Error('Main-process inspector returned unexpected payload (missing metrics array)');
+	}
+	if (Number.isInteger(expectedMainPid) && expectedMainPid > 0 && result.mainPid !== expectedMainPid) {
+		throw new Error(
+			`Main-process inspector PID (${result.mainPid ?? 'unknown'}) does not match launched main PID (${expectedMainPid})`
+		);
+	}
+	return result;
 }
 
 async function probeDebugPortOccupied(port) {
@@ -451,14 +661,25 @@ function findExtensionHostPidFromUserData(userDataDir) {
  * Sample the launched process tree from /proc:
  * - Discovers all processes in rootPgid + descendants of rootPid via ppid.
  * - Reads /proc/<pid>/cmdline + /proc/<pid>/environ to classify each process.
- * - When `knownExtHostPid` is provided (from renderer.log), classifies that PID
- *   (and only that PID) as `extension-host`.
+ * - When `attribution.utilityPidClasses` (from Electron main-process `app.getAppMetrics()`)
+ *   is provided, classifies utility processes from upstream `serviceName`/`name`; falls back
+ *   to `attribution.extensionHostPid` (from `renderer.log`) and `node-service-unattributed`.
  * - Reads /proc/<pid>/smaps_rollup for PSS.
  * - If smaps_rollup Pss is unavailable for a process, stores fallback RSS separately
  *   (`fallbackRssKb`, never in `pssKb`) and marks tree/class PSS incomplete (`null`).
  * - Never sums RSS as a headline metric.
  */
-function sampleProcessTree(rootPid, rootPgid, knownExtHostPid = null) {
+function sampleProcessTree(rootPid, rootPgid, attribution = null) {
+	const knownExtHostPid = typeof attribution === 'number'
+		? attribution
+		: (attribution?.extensionHostPid ?? null);
+	const utilityPidClasses = typeof attribution === 'object' && attribution !== null
+		? (attribution.utilityPidClasses ?? null)
+		: null;
+	const utilityPidServiceNames = typeof attribution === 'object' && attribution !== null
+		? (attribution.utilityPidServiceNames ?? null)
+		: null;
+
 	const allStats = readAllProcStats();
 	const treePids = selectProcessTreePids(allStats, rootPid, rootPgid);
 	const processes = [];
@@ -474,7 +695,11 @@ function sampleProcessTree(rootPid, rootPgid, knownExtHostPid = null) {
 		const cls = classifyProcess(cmdline, environ, st.comm, {
 			pid: st.pid,
 			extensionHostPid: knownExtHostPid,
+			utilityPidClasses,
 		});
+		const serviceName = utilityPidServiceNames instanceof Map
+			? (utilityPidServiceNames.get(st.pid) ?? null)
+			: null;
 
 		let pssKb = null;
 		let rssKb = null;
@@ -530,6 +755,7 @@ function sampleProcessTree(rootPid, rootPgid, knownExtHostPid = null) {
 			utime: st.utime,
 			stime: st.stime,
 			class: cls,
+			serviceName,
 			pssKb,
 			pssMiB: kbToMiB(pssKb),
 			rssKb,
@@ -1159,6 +1385,22 @@ async function main() {
 	if (fixedPort !== null && (!Number.isInteger(fixedPort) || fixedPort <= 0 || fixedPort > 65535)) {
 		throw new Error(`Invalid --port: ${opts.port}`);
 	}
+	const attributionEnabled = !opts['no-attribution'];
+	const fixedInspectPort = opts['inspect-port'] !== undefined ? Number(opts['inspect-port']) : null;
+	if (fixedInspectPort !== null && (!Number.isInteger(fixedInspectPort) || fixedInspectPort <= 0 || fixedInspectPort > 65535)) {
+		throw new Error(`Invalid --inspect-port: ${opts['inspect-port']}`);
+	}
+	if (attributionEnabled && fixedPort !== null && fixedInspectPort !== null && fixedPort === fixedInspectPort) {
+		throw new Error(`--port and --inspect-port must be distinct (both were ${fixedPort})`);
+	}
+	const attributionConfig = {
+		enabled: attributionEnabled,
+		method: attributionEnabled ? 'electron-main-inspector:app.getAppMetrics' : 'disabled',
+		launchFlag: attributionEnabled
+			? (fixedInspectPort !== null ? `--inspect=${fixedInspectPort}` : '--inspect=<ephemeral-port>')
+			: null,
+		fixedInspectPort,
+	};
 
 	const repoDir = fs.realpathSync(path.resolve(opts.repo ?? DEFAULT_REPO));
 	const codeSh = path.join(repoDir, 'scripts', 'code.sh');
@@ -1211,6 +1453,7 @@ async function main() {
 	log(`repo: ${repoDir} (rev ${environment.gitRevision ?? 'unknown'}${environment.gitDirty ? ' DIRTY' : ''}, DEV build)`);
 	log(`workspace (${workspaceMode}): ${workspaceSource} · target file: ${targetRelFile}`);
 	log(`config: runs=${runs}, settle=${settleSeconds}s, idle=${idleSeconds}s, extensions=${extensionsMode}`);
+	log(`attribution: ${describeAttributionConfig(attributionConfig)}`);
 
 	const globalWarnings = [];
 	if (environment.gitDirty) {
@@ -1299,12 +1542,31 @@ async function main() {
 				otherHeavyProcesses,
 				launchLog: path.basename(launchLogPath),
 				extensionHostPid: null,
+				attribution: {
+					enabled: attributionEnabled,
+					method: attributionConfig.method,
+					inspectPort: null,
+					launchFlag: null,
+					status: attributionEnabled ? 'pending' : 'disabled',
+					mainPid: null,
+					pidToClass: {},
+					pidToServiceName: {},
+					unrecognizedUtilities: [],
+					extensionHostCrossCheck: null,
+					error: null,
+				},
+				warnings: [],
 				startup: null,
 				memoryAtSettle: null,
 				peakMemory: null,
 				idleCpu: null,
 				readonlyIntegrity: null,
 				error: null,
+			};
+			const recordRunWarning = msg => {
+				runRecord.warnings.push(msg);
+				globalWarnings.push(msg);
+				warn(msg);
 			};
 
 			activeSeenPids.clear();
@@ -1317,6 +1579,8 @@ async function main() {
 			let cdpDisconnected = false;
 			let samplerFailureReason = null;
 			let knownExtHostPid = null;
+			let utilityPidClasses = null;
+			let utilityPidServiceNames = null;
 			let cleanupFailed = false;
 
 			const checkAppAlive = phaseLabel => {
@@ -1361,7 +1625,11 @@ async function main() {
 						return null;
 					}
 				}
-				const snap = sampleProcessTree(activeApp.pid, activeApp.pgid, knownExtHostPid);
+				const snap = sampleProcessTree(activeApp.pid, activeApp.pgid, {
+					extensionHostPid: knownExtHostPid,
+					utilityPidClasses,
+					utilityPidServiceNames,
+				});
 				for (const p of snap.processes) {
 					if (!activeSeenPids.has(p.pid) && typeof p.starttime === 'number' && Number.isFinite(p.starttime)) {
 						activeSeenPids.set(p.pid, p.starttime);
@@ -1398,14 +1666,40 @@ async function main() {
 			};
 
 			try {
-				const port = fixedPort ?? await freePort();
-				await assertDebugPortAvailable(port, probeDebugPortOccupied);
+				let port;
+				let inspectPort = null;
+				if (attributionEnabled) {
+					if (fixedPort !== null && fixedInspectPort !== null) {
+						port = fixedPort;
+						inspectPort = fixedInspectPort;
+					} else if (fixedPort !== null) {
+						port = fixedPort;
+						do {
+							inspectPort = await freePort();
+						} while (inspectPort === port);
+					} else if (fixedInspectPort !== null) {
+						inspectPort = fixedInspectPort;
+						do {
+							port = await freePort();
+						} while (port === inspectPort);
+					} else {
+						[port, inspectPort] = await freeDistinctPorts(2);
+					}
+					await assertDebugPortAvailable(port, probeDebugPortOccupied);
+					await assertDebugPortAvailable(inspectPort, probeDebugPortOccupied);
+					runRecord.attribution.inspectPort = inspectPort;
+					runRecord.attribution.launchFlag = `--inspect=${inspectPort}`;
+				} else {
+					port = fixedPort ?? await freePort();
+					await assertDebugPortAvailable(port, probeDebugPortOccupied);
+				}
 				const launchArgs = buildCodeLaunchArgs({
 					workspace: runWorkspace,
 					scratchFile,
 					userDataDir,
 					extensionsDir,
 					port,
+					inspectPort,
 					extensionsEnabled: Boolean(opts.extensions),
 					disableBuiltins,
 				});
@@ -1624,17 +1918,74 @@ async function main() {
 				};
 
 				// Resolve the local extension host PID from renderer.log after settle
-				// (`src/vs/workbench/services/extensions/electron-browser/localProcessExtensionHost.ts:453`),
-				// so settled memory and idle CPU classify that PID (and only that PID) as `extension-host`.
+				// (`src/vs/workbench/services/extensions/electron-browser/localProcessExtensionHost.ts:453`)
+				// as a cross-check (and fallback when main-process attribution is disabled/unavailable).
 				const extHostLookup = findExtensionHostPidFromUserData(userDataDir);
 				knownExtHostPid = extHostLookup.pid;
 				runRecord.extensionHostPid = knownExtHostPid;
-				if (knownExtHostPid === null) {
-					const w = `Run ${runIndex}: extension host PID line ("Started local extension host with pid <N>.") not found in ${path.join(userDataDir, 'logs')}/*/window*/renderer.log; extension host may remain classified as node-service.`;
-					globalWarnings.push(w);
-					warn(w);
+
+				// Attribute Electron utility processes once at settle via main-process
+				// `app.getAppMetrics()` over the non-paused Node inspector (`--inspect=<port>`),
+				// closing the WebSocket immediately before the idle CPU window begins.
+				if (attributionEnabled) {
+					try {
+						const rawMetrics = await fetchMainProcessAppMetrics(inspectPort, cdpIdentity.mainPid);
+						const parsedAttribution = parseAppMetricsAttribution(rawMetrics.metrics);
+						utilityPidClasses = parsedAttribution.pidToClass;
+						utilityPidServiceNames = parsedAttribution.pidToServiceName;
+
+						runRecord.attribution.status = 'ok';
+						runRecord.attribution.mainPid = rawMetrics.mainPid;
+						runRecord.attribution.pidToClass = Object.fromEntries(parsedAttribution.pidToClass);
+						runRecord.attribution.pidToServiceName = Object.fromEntries(parsedAttribution.pidToServiceName);
+						runRecord.attribution.unrecognizedUtilities = parsedAttribution.unrecognizedUtilities;
+						runRecord.attribution.appMetrics = parsedAttribution.entries;
+
+						const crossCheck = crossCheckExtensionHostAttribution(parsedAttribution.pidToClass, knownExtHostPid);
+						runRecord.attribution.extensionHostCrossCheck = crossCheck;
+						if (crossCheck.warning) {
+							recordRunWarning(`Run ${runIndex}: ${crossCheck.warning}`);
+						}
+
+						if (parsedAttribution.unrecognizedUtilities.length > 0) {
+							const desc = parsedAttribution.unrecognizedUtilities
+								.map(u => `pid ${u.pid} (serviceName=${u.serviceName ?? 'none'}, name=${u.name ?? 'none'})`)
+								.join(', ');
+							recordRunWarning(
+								`Run ${runIndex}: ${parsedAttribution.unrecognizedUtilities.length} unrecognized utility process(es) in app.getAppMetrics() fell back to node-service-unattributed: ${desc}`
+							);
+						}
+
+						const attributedList = [...parsedAttribution.pidToClass.entries()]
+							.map(([pid, cls]) => `${pid}=${cls}${parsedAttribution.pidToServiceName.has(pid) ? `(${parsedAttribution.pidToServiceName.get(pid)})` : ''}`)
+							.join(', ');
+						log(`utility attribution (app.getAppMetrics): ${attributedList || '(none)'}`);
+					} catch (err) {
+						const errMsg = String(err?.message ?? err);
+						runRecord.attribution.status = 'failed';
+						runRecord.attribution.error = errMsg;
+						recordRunWarning(
+							`Run ${runIndex}: main-process app.getAppMetrics() attribution failed (${errMsg}); utility processes fall back to node-service-unattributed (except extension-host from renderer.log).`
+						);
+						if (knownExtHostPid === null) {
+							recordRunWarning(
+								`Run ${runIndex}: extension host PID line ("Started local extension host with pid <N>.") not found in ${path.join(userDataDir, 'logs')}/*/window*/renderer.log; extension host may remain classified as node-service-unattributed.`
+							);
+						}
+					}
 				} else {
-					log(`extension host pid: ${knownExtHostPid} (${path.relative(userDataDir, extHostLookup.logPath)})`);
+					runRecord.attribution.status = 'disabled';
+					recordRunWarning(
+						`Run ${runIndex}: utility-process attribution disabled (--no-attribution); non-extension-host NodeService utility processes fall back to node-service-unattributed.`
+					);
+					if (knownExtHostPid === null) {
+						recordRunWarning(
+							`Run ${runIndex}: extension host PID line ("Started local extension host with pid <N>.") not found in ${path.join(userDataDir, 'logs')}/*/window*/renderer.log; extension host may remain classified as node-service-unattributed.`
+						);
+					}
+				}
+				if (knownExtHostPid !== null) {
+					log(`extension host pid (renderer.log): ${knownExtHostPid} (${path.relative(userDataDir, extHostLookup.logPath)})`);
 				}
 
 				// Detailed settled process-tree memory snapshot (PSS primary; incomplete PSS marked null).
@@ -1642,6 +1993,17 @@ async function main() {
 				const settledSnap = recordTreeSample(spawnStartMs, false);
 				checkAppAlive('settled-memory');
 				assert(settledSnap && settledSnap.processCount > 0, 'Process tree disappeared before settled memory snapshot');
+				if (runRecord.attribution.status === 'ok') {
+					const alreadyWarnedPids = new Set(runRecord.attribution.unrecognizedUtilities.map(u => u.pid));
+					const extraUnattributed = settledSnap.processes
+						.filter(p => p.class === 'node-service-unattributed' && !alreadyWarnedPids.has(p.pid))
+						.map(p => p.pid);
+					if (extraUnattributed.length > 0) {
+						recordRunWarning(
+							`Run ${runIndex}: settled process tree contained unattributed NodeService PID(s) [${extraUnattributed.join(', ')}] absent from app.getAppMetrics(); classified as node-service-unattributed.`
+						);
+					}
+				}
 				runRecord.memoryAtSettle = {
 					atMs: Math.round(performance.now() - spawnStartMs),
 					processCount: settledSnap.processCount,
@@ -1661,6 +2023,7 @@ async function main() {
 						pgrp: p.pgrp,
 						comm: p.comm,
 						class: p.class,
+						serviceName: p.serviceName ?? null,
 						pssKb: p.pssKb,
 						pssMiB: p.pssMiB,
 						rssKb: p.rssKb,
@@ -1785,6 +2148,7 @@ async function main() {
 			extensionsEnabled: Boolean(opts.extensions),
 			extensionsMode,
 			disableBuiltins,
+			attribution: attributionConfig,
 			loadWarnThreshold: LOAD_WARN_THRESHOLD,
 		},
 		processClassDescriptions: PROCESS_CLASS_DESCRIPTIONS,

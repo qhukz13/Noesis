@@ -10,21 +10,27 @@ import { describe, test } from 'node:test';
 import {
 	PROCESS_CLASSES,
 	PROCESS_CLASS_DESCRIPTIONS,
+	UTILITY_PROCESS_CLASSES,
 	aggregateRuns,
 	assertDebugPortAvailable,
 	buildCodeLaunchArgs,
 	classifyProcess,
+	classifyUtilityServiceName,
 	computeIdleCpuSummary,
 	computeStartupTimers,
 	createPeakMemoryTracker,
+	crossCheckExtensionHostAttribution,
+	describeAttributionConfig,
 	describeExtensionMode,
 	evaluateCleanupResult,
 	finalizePeakMemory,
 	formatSummaryMarkdown,
 	isOtherHeavyProcess,
+	parseAppMetricsAttribution,
 	parseAuxvClkTck,
 	parseCpuInfoPhysicalCores,
 	parseExtensionHostPidFromRendererLog,
+	parseInspectorEvaluateResponse,
 	parseMemInfoAvailableKb,
 	parseNullSeparatedStrings,
 	parseProcEnviron,
@@ -32,6 +38,7 @@ import {
 	parseProfAppendTimersLine,
 	parseSmapsRollup,
 	parseStatusVmRss,
+	selectInspectorWebSocketUrl,
 	selectProcessTreePids,
 	shouldKillRecordedPid,
 	summarizeNumbers,
@@ -292,7 +299,7 @@ describe('classifyProcess', () => {
 				VSCODE_CRASH_REPORTER_PROCESS_TYPE: 'unknownWorker',
 				VSCODE_ESM_ENTRYPOINT: 'vs/platform/unknown/node/workerMain',
 			}),
-			'node-service'
+			'node-service-unattributed'
 		);
 		// Real Linux NodeService processes expose no VSCODE_* vars in /proc/<pid>/environ.
 		assert.equal(
@@ -300,7 +307,7 @@ describe('classifyProcess', () => {
 				'/x/.build/electron/code-oss --type=utility --utility-sub-type=node.mojom.NodeService --lang=en-US --service-sandbox-type=none',
 				{ PATH: '/usr/bin', HOME: '/home/u' }
 			),
-			'node-service'
+			'node-service-unattributed'
 		);
 	});
 
@@ -348,16 +355,16 @@ describe('classifyProcess', () => {
 		assert.equal(langServerClass, 'language-server');
 		assert.equal(classifyProcess(langServerLine, extHostEnv), 'language-server');
 
-		// Zygote and crashpad stay in 'other', while unidentified NodeService goes to 'node-service'.
+		// Zygote and crashpad stay in 'other', while unidentified NodeService falls back to 'node-service-unattributed'.
 		const crashpadLine = '/x/.build/electron/chrome_crashpad_handler --monitor-self';
 		assert.equal(classifyProcess(crashpadLine), 'other');
 		assert.equal(
 			classifyProcess(asProcCmdline('/x/.build/electron/code-oss --type=utility --utility-sub-type=node.mojom.NodeService --lang=en-US')),
-			'node-service'
+			'node-service-unattributed'
 		);
 		assert.equal(
-			PROCESS_CLASS_DESCRIPTIONS['node-service'],
-			'shared process / agent host / pty host / file watcher (not distinguishable from /proc)'
+			PROCESS_CLASS_DESCRIPTIONS['node-service-unattributed'],
+			'unattributed Electron NodeService utility process (fallback when main-process attribution is disabled, unavailable, or unrecognized)'
 		);
 	});
 
@@ -369,10 +376,10 @@ describe('classifyProcess', () => {
 			classifyProcess(nodeServiceLine, {}, 'code-oss', { pid: extHostPid, extensionHostPid: extHostPid }),
 			'extension-host'
 		);
-		// Sibling unidentified NodeService processes remain 'node-service'.
+		// Sibling unidentified NodeService processes remain 'node-service-unattributed'.
 		assert.equal(
 			classifyProcess(nodeServiceLine, {}, 'code-oss', { pid: 42124, extensionHostPid: extHostPid }),
-			'node-service'
+			'node-service-unattributed'
 		);
 		// Even if a different PID somehow carried extension-host env/args, only extHostPid gets 'extension-host'.
 		assert.equal(
@@ -382,7 +389,7 @@ describe('classifyProcess', () => {
 				'code-oss',
 				{ pid: 42125, extensionHostPid: extHostPid }
 			),
-			'node-service'
+			'node-service-unattributed'
 		);
 	});
 });
@@ -1116,12 +1123,12 @@ describe('parseExtensionHostPidFromRendererLog', () => {
 		assert.equal(parseExtensionHostPidFromRendererLog(null), null);
 	});
 
-	test('formatSummaryMarkdown renders node-service description alongside node-service metrics', () => {
+	test('formatSummaryMarkdown renders node-service-unattributed description alongside fallback metrics', () => {
 		const snap = summarizeProcessMemorySnapshot([
 			{ pid: 10, comm: 'code-oss', class: 'main', pssKb: 51200, rssKb: 70000, fallbackRssKb: null, pssFallbackUsed: false },
 			{ pid: 11, comm: 'code-oss', class: 'renderer', pssKb: 102400, rssKb: 150000, fallbackRssKb: null, pssFallbackUsed: false },
 			{ pid: 12, comm: 'code-oss', class: 'extension-host', pssKb: 81920, rssKb: 110000, fallbackRssKb: null, pssFallbackUsed: false },
-			{ pid: 13, comm: 'code-oss', class: 'node-service', pssKb: 40960, rssKb: 60000, fallbackRssKb: null, pssFallbackUsed: false },
+			{ pid: 13, comm: 'code-oss', class: 'node-service-unattributed', pssKb: 40960, rssKb: 60000, fallbackRssKb: null, pssFallbackUsed: false },
 		]);
 		const run = {
 			runIndex: 1,
@@ -1137,7 +1144,7 @@ describe('parseExtensionHostPidFromRendererLog', () => {
 				totalAvgPctOfOneCore: 0.67,
 				byClass: {
 					...Object.fromEntries(PROCESS_CLASSES.map(c => [c, { cpuSeconds: 0, avgPctOfOneCore: 0 }])),
-					'node-service': { cpuSeconds: 0.1, avgPctOfOneCore: 0.33 },
+					'node-service-unattributed': { cpuSeconds: 0.1, avgPctOfOneCore: 0.33 },
 					renderer: { cpuSeconds: 0.1, avgPctOfOneCore: 0.33 },
 				},
 			},
@@ -1152,7 +1159,7 @@ describe('parseExtensionHostPidFromRendererLog', () => {
 			summary,
 		});
 		assert.match(md, /Class: `extension-host`/);
-		assert.match(md, /Class: `node-service` \(shared process \/ agent host \/ pty host \/ file watcher \(not distinguishable from \/proc\)\)/);
+		assert.match(md, /Class: `node-service-unattributed` \(unattributed Electron NodeService utility process/);
 		assert.match(md, /\| `extension-host` \|/);
 		assert.doesNotMatch(md, /Total.*RSS/i);
 	});
@@ -1204,5 +1211,261 @@ describe('cleanup verification (evaluateCleanupResult)', () => {
 		assert.equal(agg.completedRuns, 0);
 		assert.equal(agg.failedRuns, 1);
 		assert.equal(agg.memoryAtSettle.totalPssMiB.count, 0);
+	});
+});
+
+describe('Electron app.getAppMetrics() utility-process attribution', () => {
+	test('classifyUtilityServiceName maps all five upstream utility types and rejects unknown or non-boundary names', () => {
+		assert.equal(classifyUtilityServiceName('extensionHost-2'), 'extension-host');
+		assert.equal(classifyUtilityServiceName('extension-host [1]'), 'extension-host');
+		assert.equal(classifyUtilityServiceName('shared-process-1'), 'shared-process');
+		assert.equal(classifyUtilityServiceName('shared-process'), 'shared-process');
+		assert.equal(classifyUtilityServiceName('ptyHost-3'), 'pty-host');
+		assert.equal(classifyUtilityServiceName('pty-host'), 'pty-host');
+		assert.equal(classifyUtilityServiceName('fileWatcher-4'), 'file-watcher');
+		assert.equal(classifyUtilityServiceName('file-watcher [1]'), 'file-watcher');
+		assert.equal(classifyUtilityServiceName('agentHost-5'), 'agent-host');
+		assert.equal(classifyUtilityServiceName('agent-host'), 'agent-host');
+
+		// Non-matching, Chromium mojo, and boundary-violating names return null.
+		assert.equal(classifyUtilityServiceName('extensionHostProxy-1'), null);
+		assert.equal(classifyUtilityServiceName('node.mojom.NodeService'), null);
+		assert.equal(classifyUtilityServiceName('network.mojom.NetworkService'), null);
+		assert.equal(classifyUtilityServiceName('localTranscription-6'), null);
+		assert.equal(classifyUtilityServiceName('unknownWorker-9'), null);
+		assert.equal(classifyUtilityServiceName(''), null);
+		assert.equal(classifyUtilityServiceName(null), null);
+	});
+
+	test('parseAppMetricsAttribution maps all five utility types via serviceName or name and flags unknowns', () => {
+		const metrics = [
+			{ pid: 5000, type: 'Browser', serviceName: null, name: null },
+			{ pid: 5001, type: 'Tab', serviceName: null, name: null },
+			{ pid: 5002, type: 'GPU', serviceName: null, name: null },
+			{ pid: 5003, type: 'Zygote', serviceName: null, name: null },
+			{ pid: 5004, type: 'Utility', serviceName: 'network.mojom.NetworkService', name: 'Network Service' },
+			{ pid: 5005, type: 'Utility', serviceName: 'storage.mojom.StorageService', name: 'Storage Service' },
+			// Direct serviceName (e.g. `${type}-${id}` directly in metric.serviceName)
+			{ pid: 5010, type: 'Utility', serviceName: 'shared-process-1', name: 'shared-process-1' },
+			{ pid: 5011, type: 'Utility', serviceName: 'extensionHost-2', name: 'extensionHost-2' },
+			// Electron 43 Linux layout where metric.serviceName is 'node.mojom.NodeService' and metric.name holds serviceName
+			{ pid: 5012, type: 'Utility', serviceName: 'node.mojom.NodeService', name: 'ptyHost-3' },
+			{ pid: 5013, type: 'Utility', serviceName: 'node.mojom.NodeService', name: 'fileWatcher-4' },
+			{ pid: 5014, type: 'Utility', serviceName: 'node.mojom.NodeService', name: 'agentHost-5' },
+			// Unknown VS Code utility process -> explicit fallback + unrecognizedUtilities record
+			{ pid: 5015, type: 'Utility', serviceName: 'node.mojom.NodeService', name: 'localTranscription-6' },
+			{ pid: 5016, type: 'Utility', serviceName: 'unknownWorker-7', name: null },
+		];
+
+		const parsed = parseAppMetricsAttribution(metrics);
+		assert.deepEqual(Object.fromEntries(parsed.pidToClass), {
+			5010: 'shared-process',
+			5011: 'extension-host',
+			5012: 'pty-host',
+			5013: 'file-watcher',
+			5014: 'agent-host',
+			5015: 'node-service-unattributed',
+			5016: 'node-service-unattributed',
+		});
+		assert.deepEqual(Object.fromEntries(parsed.pidToServiceName), {
+			5010: 'shared-process-1',
+			5011: 'extensionHost-2',
+			5012: 'ptyHost-3',
+			5013: 'fileWatcher-4',
+			5014: 'agentHost-5',
+			5015: 'localTranscription-6',
+			5016: 'unknownWorker-7',
+		});
+		// Non-utility processes and Chromium Network/Storage utilities must NOT be in pidToClass or unrecognizedUtilities.
+		assert.equal(parsed.pidToClass.has(5000), false);
+		assert.equal(parsed.pidToClass.has(5004), false);
+		assert.equal(parsed.pidToClass.has(5005), false);
+		assert.deepEqual(parsed.unrecognizedUtilities, [
+			{ pid: 5015, type: 'Utility', serviceName: 'node.mojom.NodeService', name: 'localTranscription-6' },
+			{ pid: 5016, type: 'Utility', serviceName: 'unknownWorker-7', name: null },
+		]);
+
+		// Invalid or empty inputs fall back cleanly.
+		const empty = parseAppMetricsAttribution(null);
+		assert.equal(empty.pidToClass.size, 0);
+		assert.deepEqual(empty.unrecognizedUtilities, []);
+	});
+
+	test('classifyProcess uses attributed pid->class map on bare Linux NodeService processes and supports fallback path', () => {
+		const bareNodeService = '/x/.build/electron/code-oss --type=utility --utility-sub-type=node.mojom.NodeService --lang=en-US --service-sandbox-type=none';
+		const parsed = parseAppMetricsAttribution([
+			{ pid: 6001, type: 'Utility', serviceName: 'node.mojom.NodeService', name: 'shared-process-1' },
+			{ pid: 6002, type: 'Utility', serviceName: 'node.mojom.NodeService', name: 'extensionHost-2' },
+			{ pid: 6003, type: 'Utility', serviceName: 'node.mojom.NodeService', name: 'ptyHost-3' },
+			{ pid: 6004, type: 'Utility', serviceName: 'node.mojom.NodeService', name: 'fileWatcher-4' },
+			{ pid: 6005, type: 'Utility', serviceName: 'node.mojom.NodeService', name: 'agentHost-5' },
+			{ pid: 6006, type: 'Utility', serviceName: 'node.mojom.NodeService', name: 'unknownWorker-6' },
+		]);
+
+		// All 5 attributed utility roles resolve cleanly even with empty /proc/<pid>/environ.
+		assert.equal(classifyProcess(bareNodeService, {}, 'code-oss', { pid: 6001, utilityPidClasses: parsed.pidToClass, extensionHostPid: 6002 }), 'shared-process');
+		assert.equal(classifyProcess(bareNodeService, {}, 'code-oss', { pid: 6002, utilityPidClasses: parsed.pidToClass, extensionHostPid: 6002 }), 'extension-host');
+		assert.equal(classifyProcess(bareNodeService, {}, 'code-oss', { pid: 6003, utilityPidClasses: parsed.pidToClass, extensionHostPid: 6002 }), 'pty-host');
+		assert.equal(classifyProcess(bareNodeService, {}, 'code-oss', { pid: 6004, utilityPidClasses: parsed.pidToClass, extensionHostPid: 6002 }), 'file-watcher');
+		assert.equal(classifyProcess(bareNodeService, {}, 'code-oss', { pid: 6005, utilityPidClasses: parsed.pidToClass, extensionHostPid: 6002 }), 'agent-host');
+		// Unknown utility and PID absent from metrics fall back explicitly to node-service-unattributed.
+		assert.equal(classifyProcess(bareNodeService, {}, 'code-oss', { pid: 6006, utilityPidClasses: parsed.pidToClass, extensionHostPid: 6002 }), 'node-service-unattributed');
+		assert.equal(classifyProcess(bareNodeService, {}, 'code-oss', { pid: 6099, utilityPidClasses: parsed.pidToClass, extensionHostPid: 6002 }), 'node-service-unattributed');
+
+		// Fallback path when attribution failed or --no-attribution was passed (utilityPidClasses = null):
+		// renderer.log extensionHostPid still classifies extension-host; siblings fall back to node-service-unattributed.
+		assert.equal(classifyProcess(bareNodeService, {}, 'code-oss', { pid: 6002, utilityPidClasses: null, extensionHostPid: 6002 }), 'extension-host');
+		assert.equal(classifyProcess(bareNodeService, {}, 'code-oss', { pid: 6001, utilityPidClasses: null, extensionHostPid: 6002 }), 'node-service-unattributed');
+
+		// Main process launched with --inspect=<port> still classifies as 'main'.
+		assert.equal(
+			classifyProcess(['/home/u/noesis/.build/electron/code-oss', '.', '/tmp/ws', '--remote-debugging-port=9223', '--inspect=9229']),
+			'main'
+		);
+	});
+
+	test('crossCheckExtensionHostAttribution detects match, mismatch, and missing sources', () => {
+		const map = new Map([
+			[6001, 'shared-process'],
+			[6002, 'extension-host'],
+		]);
+		const match = crossCheckExtensionHostAttribution(map, 6002);
+		assert.equal(match.status, 'match');
+		assert.equal(match.warning, null);
+
+		const mismatch = crossCheckExtensionHostAttribution(map, 9999);
+		assert.equal(mismatch.status, 'mismatch');
+		assert.match(mismatch.warning, /mismatch/i);
+		assert.match(mismatch.warning, /6002/);
+		assert.match(mismatch.warning, /9999/);
+
+		const logMissing = crossCheckExtensionHostAttribution(map, null);
+		assert.equal(logMissing.status, 'renderer-log-missing');
+		assert.match(logMissing.warning, /renderer\.log/);
+
+		const metricsMissing = crossCheckExtensionHostAttribution(new Map([[6001, 'shared-process']]), 6002);
+		assert.equal(metricsMissing.status, 'metrics-missing-ext-host');
+		assert.match(metricsMissing.warning, /falling back to renderer\.log/);
+
+		const bothMissing = crossCheckExtensionHostAttribution(new Map(), null);
+		assert.equal(bothMissing.status, 'both-missing');
+		assert.equal(bothMissing.warning, null);
+	});
+
+	test('buildCodeLaunchArgs emits identical --inspect=<port> (never --inspect-brk) across modes and omits it when disabled', () => {
+		const base = {
+			workspace: '/tmp/ws',
+			scratchFile: '/tmp/run/scratch/noesis-perf-scratch.txt',
+			userDataDir: '/tmp/run/portable/user-data',
+			extensionsDir: '/tmp/run/portable/extensions',
+			port: 9223,
+		};
+
+		const defaultWithInspect = buildCodeLaunchArgs({ ...base, inspectPort: 9229, extensionsEnabled: false, disableBuiltins: [] });
+		const extWithInspect = buildCodeLaunchArgs({ ...base, inspectPort: 9229, extensionsEnabled: true, disableBuiltins: [] });
+		const builtinWithInspect = buildCodeLaunchArgs({ ...base, inspectPort: 9229, extensionsEnabled: false, disableBuiltins: ['vscode.git'] });
+
+		for (const args of [defaultWithInspect, extWithInspect, builtinWithInspect]) {
+			assert.ok(args.includes('--inspect=9229'));
+			assert.equal(args.some(a => a.startsWith('--inspect-brk')), false);
+		}
+
+		const noAttribution = buildCodeLaunchArgs({ ...base, inspectPort: null });
+		assert.equal(noAttribution.some(a => a.startsWith('--inspect')), false);
+	});
+
+	test('selectInspectorWebSocketUrl and parseInspectorEvaluateResponse handle valid and error payloads', () => {
+		assert.equal(
+			selectInspectorWebSocketUrl([
+				{ type: 'other', webSocketDebuggerUrl: 'ws://127.0.0.1:9229/other' },
+				{ type: 'node', webSocketDebuggerUrl: 'ws://127.0.0.1:9229/node-target' },
+			]),
+			'ws://127.0.0.1:9229/node-target'
+		);
+		assert.equal(selectInspectorWebSocketUrl([]), null);
+		assert.equal(selectInspectorWebSocketUrl(null), null);
+
+		const ok = parseInspectorEvaluateResponse({
+			id: 1,
+			result: { result: { type: 'object', value: { mainPid: 100, metrics: [] } } },
+		});
+		assert.equal(ok.ok, true);
+		assert.deepEqual(ok.value, { mainPid: 100, metrics: [] });
+
+		const protoErr = parseInspectorEvaluateResponse({ id: 1, error: { code: -32000, message: 'Session closed' } });
+		assert.equal(protoErr.ok, false);
+		assert.match(protoErr.error, /Session closed/);
+
+		const excErr = parseInspectorEvaluateResponse({
+			id: 1,
+			result: {
+				result: { type: 'object', subtype: 'error' },
+				exceptionDetails: { text: 'Uncaught', exception: { description: 'Error: boom' } },
+			},
+		});
+		assert.equal(excErr.ok, false);
+		assert.match(excErr.error, /Error: boom/);
+
+		const missingVal = parseInspectorEvaluateResponse({ id: 1, result: { result: { type: 'undefined' } } });
+		assert.equal(missingVal.ok, false);
+	});
+
+	test('formatSummaryMarkdown records attribution config and displays all attributed utility process classes', () => {
+		const snap = summarizeProcessMemorySnapshot([
+			{ pid: 10, comm: 'code-oss', class: 'main', pssKb: 51200, rssKb: 70000, fallbackRssKb: null, pssFallbackUsed: false },
+			{ pid: 11, comm: 'code-oss', class: 'renderer', pssKb: 102400, rssKb: 150000, fallbackRssKb: null, pssFallbackUsed: false },
+			{ pid: 12, comm: 'code-oss', class: 'shared-process', pssKb: 30720, rssKb: 50000, fallbackRssKb: null, pssFallbackUsed: false },
+			{ pid: 13, comm: 'code-oss', class: 'extension-host', pssKb: 81920, rssKb: 110000, fallbackRssKb: null, pssFallbackUsed: false },
+			{ pid: 14, comm: 'code-oss', class: 'pty-host', pssKb: 20480, rssKb: 35000, fallbackRssKb: null, pssFallbackUsed: false },
+			{ pid: 15, comm: 'code-oss', class: 'file-watcher', pssKb: 15360, rssKb: 25000, fallbackRssKb: null, pssFallbackUsed: false },
+			{ pid: 16, comm: 'code-oss', class: 'agent-host', pssKb: 25600, rssKb: 40000, fallbackRssKb: null, pssFallbackUsed: false },
+		]);
+		const run = {
+			runIndex: 1,
+			loadAvgBefore: [0.2, 0.2, 0.2],
+			highLoadWarning: false,
+			otherHeavyProcesses: [],
+			error: null,
+			startup: { wall: { workbenchReadyMs: 2500, editorInteractiveMs: 2800 }, timers: { ellapsed: 2300 } },
+			memoryAtSettle: snap,
+			peakMemory: { pssComplete: true, pssFallbackUsed: false, peakPssKb: snap.totalPssKb, peakPssMiB: snap.totalPssMiB },
+			idleCpu: {
+				totalCpuSeconds: 0.1,
+				totalAvgPctOfOneCore: 0.33,
+				byClass: {
+					...Object.fromEntries(PROCESS_CLASSES.map(c => [c, { cpuSeconds: 0, avgPctOfOneCore: 0 }])),
+					renderer: { cpuSeconds: 0.1, avgPctOfOneCore: 0.33 },
+				},
+			},
+		};
+		const summary = aggregateRuns([run]);
+		const mdEnabled = formatSummaryMarkdown({
+			timestamp: '2026-12-08T00:00:00.000Z',
+			config: {
+				runs: 1,
+				settleSeconds: 10,
+				idleSeconds: 10,
+				extensionsEnabled: false,
+				workspaceMode: 'copy',
+				workspaceSource: '/tmp/ws',
+				targetFile: 'order.mjs',
+				attribution: { enabled: true, method: 'electron-main-inspector:app.getAppMetrics', launchFlag: '--inspect=<ephemeral-port>' },
+			},
+			environment: { buildMode: { kind: 'dev', isDevBuild: true, entry: 'out/ via scripts/code.sh' } },
+			warnings: [],
+			runs: [run],
+			summary,
+		});
+		assert.match(mdEnabled, /Utility attribution:.*--inspect=<ephemeral-port>.*never paused/);
+		for (const cls of UTILITY_PROCESS_CLASSES) {
+			assert.match(mdEnabled, new RegExp(`Class: \`${cls}\``));
+			assert.match(mdEnabled, new RegExp(`\\| \`${cls}\` \\|`));
+		}
+		assert.doesNotMatch(mdEnabled, /node-service-unattributed/);
+
+		assert.match(
+			describeAttributionConfig({ enabled: false }),
+			/disabled \(`--no-attribution`.*node-service-unattributed/
+		);
 	});
 });

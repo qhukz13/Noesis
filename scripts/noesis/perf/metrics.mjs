@@ -7,23 +7,27 @@
  * No filesystem, process or Electron side effects.
  */
 
-export const PROCESS_CLASSES = Object.freeze([
-	'main',
-	'renderer',
-	'gpu',
-	'utility-network',
+export const UTILITY_PROCESS_CLASSES = Object.freeze([
 	'shared-process',
 	'extension-host',
 	'pty-host',
 	'file-watcher',
 	'agent-host',
-	'node-service',
+]);
+
+export const PROCESS_CLASSES = Object.freeze([
+	'main',
+	'renderer',
+	'gpu',
+	'utility-network',
+	...UTILITY_PROCESS_CLASSES,
+	'node-service-unattributed',
 	'language-server',
 	'other',
 ]);
 
 export const PROCESS_CLASS_DESCRIPTIONS = Object.freeze({
-	'node-service': 'shared process / agent host / pty host / file watcher (not distinguishable from /proc)',
+	'node-service-unattributed': 'unattributed Electron NodeService utility process (fallback when main-process attribution is disabled, unavailable, or unrecognized)',
 });
 
 export const HEAVY_PROCESS_NAMES = new Set([
@@ -269,24 +273,292 @@ function baseName(p) {
 	return idx >= 0 ? p.slice(idx + 1) : p;
 }
 
+const UTILITY_SERVICE_PREFIX_MAP = Object.freeze([
+	{ prefix: 'extensionHost', processClass: 'extension-host' },
+	{ prefix: 'extension-host', processClass: 'extension-host' },
+	{ prefix: 'shared-process', processClass: 'shared-process' },
+	{ prefix: 'sharedProcess', processClass: 'shared-process' },
+	{ prefix: 'ptyHost', processClass: 'pty-host' },
+	{ prefix: 'pty-host', processClass: 'pty-host' },
+	{ prefix: 'fileWatcher', processClass: 'file-watcher' },
+	{ prefix: 'file-watcher', processClass: 'file-watcher' },
+	{ prefix: 'agentHost', processClass: 'agent-host' },
+	{ prefix: 'agent-host', processClass: 'agent-host' },
+]);
+
+/**
+ * Map an upstream Electron utility process `serviceName` (formatted as `${type}-${id}` at
+ * `src/vs/platform/utilityProcess/electron-main/utilityProcess.ts:245`) or `name` to one of
+ * the five attributed VS Code utility process classes, or `null` if unrecognized.
+ */
+export function classifyUtilityServiceName(label) {
+	if (typeof label !== 'string') {
+		return null;
+	}
+	const trimmed = label.trim();
+	if (!trimmed) {
+		return null;
+	}
+	for (const { prefix, processClass } of UTILITY_SERVICE_PREFIX_MAP) {
+		if (trimmed === prefix) {
+			return processClass;
+		}
+		if (trimmed.startsWith(prefix)) {
+			const nextChar = trimmed[prefix.length];
+			if (nextChar === '-' || nextChar === ' ' || nextChar === '[' || nextChar === ':' || nextChar === '/') {
+				return processClass;
+			}
+		}
+	}
+	return null;
+}
+
+function isChromiumUtilityService(serviceName, name) {
+	if (serviceName && serviceName.includes('.mojom.') && serviceName !== 'node.mojom.NodeService') {
+		return true;
+	}
+	if (!serviceName && name && /^(Network|Storage|Audio|Data Decoder|Cert Verifier|Video Capture|Proxy Resolver)\b/i.test(name)) {
+		return true;
+	}
+	return false;
+}
+
+/**
+ * Parse Electron main-process `app.getAppMetrics()` entries (`{ pid, type, serviceName, name }`)
+ * into a `pid -> class` map for utility processes, plus `pid -> serviceName` metadata and any
+ * unrecognized non-Chromium utility processes (mapped to `node-service-unattributed`).
+ *
+ * Non-utility processes (`Browser`, `Tab`, `GPU`, `Zygote`, etc.) and Chromium non-Node services
+ * (e.g. `network.mojom.NetworkService`, `storage.mojom.StorageService`) are left out of
+ * `pidToClass` so `classifyProcess` classifies them from `/proc/<pid>/cmdline`.
+ */
+export function parseAppMetricsAttribution(appMetrics) {
+	const pidToClass = new Map();
+	const pidToServiceName = new Map();
+	const unrecognizedUtilities = [];
+	const entries = [];
+
+	if (!Array.isArray(appMetrics)) {
+		return { pidToClass, pidToServiceName, unrecognizedUtilities, entries };
+	}
+
+	for (const m of appMetrics) {
+		if (!m || !Number.isInteger(m.pid) || m.pid <= 0) {
+			continue;
+		}
+		const type = typeof m.type === 'string' ? m.type.trim() : '';
+		const serviceName = typeof m.serviceName === 'string' ? m.serviceName.trim() : '';
+		const name = typeof m.name === 'string' ? m.name.trim() : '';
+
+		let attributedClass = null;
+		if (type.toLowerCase() === 'utility') {
+			const fromService = classifyUtilityServiceName(serviceName);
+			const fromName = fromService ? null : classifyUtilityServiceName(name);
+			const matched = fromService ?? fromName;
+			if (matched) {
+				attributedClass = matched;
+				pidToClass.set(m.pid, matched);
+				pidToServiceName.set(m.pid, fromService ? serviceName : name);
+			} else if (!isChromiumUtilityService(serviceName, name)) {
+				attributedClass = 'node-service-unattributed';
+				pidToClass.set(m.pid, 'node-service-unattributed');
+				const rawLabel = (name && name !== 'Node Utility Process' ? name : '') || serviceName || name || '';
+				if (rawLabel) {
+					pidToServiceName.set(m.pid, rawLabel);
+				}
+				unrecognizedUtilities.push({
+					pid: m.pid,
+					type,
+					serviceName: serviceName || null,
+					name: name || null,
+				});
+			}
+		}
+
+		entries.push({
+			pid: m.pid,
+			type: type || null,
+			serviceName: serviceName || null,
+			name: name || null,
+			attributedClass,
+		});
+	}
+
+	return { pidToClass, pidToServiceName, unrecognizedUtilities, entries };
+}
+
+/**
+ * Cross-check the `extension-host` PID(s) attributed from `app.getAppMetrics()` against
+ * the local extension host PID logged in `renderer.log`
+ * (`Started local extension host with pid <N>.`). Warns on mismatch or missing entry.
+ */
+export function crossCheckExtensionHostAttribution(pidToClass, rendererLogExtHostPid) {
+	const metricsExtHostPids = [];
+	if (pidToClass instanceof Map) {
+		for (const [pid, cls] of pidToClass.entries()) {
+			if (cls === 'extension-host' && Number.isInteger(pid) && pid > 0) {
+				metricsExtHostPids.push(pid);
+			}
+		}
+	} else if (pidToClass && typeof pidToClass === 'object') {
+		for (const [k, cls] of Object.entries(pidToClass)) {
+			const pid = Number(k);
+			if (cls === 'extension-host' && Number.isInteger(pid) && pid > 0) {
+				metricsExtHostPids.push(pid);
+			}
+		}
+	}
+	metricsExtHostPids.sort((a, b) => a - b);
+
+	const logPid = Number.isInteger(rendererLogExtHostPid) && rendererLogExtHostPid > 0
+		? rendererLogExtHostPid
+		: null;
+
+	if (logPid !== null && metricsExtHostPids.length > 0) {
+		if (metricsExtHostPids.includes(logPid)) {
+			return { status: 'match', metricsExtHostPids, rendererLogExtHostPid: logPid, warning: null };
+		}
+		return {
+			status: 'mismatch',
+			metricsExtHostPids,
+			rendererLogExtHostPid: logPid,
+			warning: `Extension host PID mismatch: app.getAppMetrics() reported PID(s) [${metricsExtHostPids.join(', ')}], but renderer.log reported PID ${logPid}.`,
+		};
+	}
+	if (logPid !== null && metricsExtHostPids.length === 0) {
+		return {
+			status: 'metrics-missing-ext-host',
+			metricsExtHostPids,
+			rendererLogExtHostPid: logPid,
+			warning: `renderer.log reported extension host PID ${logPid}, but app.getAppMetrics() contained no extension-host entry; falling back to renderer.log PID for extension-host.`,
+		};
+	}
+	if (logPid === null && metricsExtHostPids.length > 0) {
+		return {
+			status: 'renderer-log-missing',
+			metricsExtHostPids,
+			rendererLogExtHostPid: null,
+			warning: `Extension host PID line ("Started local extension host with pid <N>.") not found in renderer.log; attributed extension-host PID(s) [${metricsExtHostPids.join(', ')}] from app.getAppMetrics().`,
+		};
+	}
+	return { status: 'both-missing', metricsExtHostPids: [], rendererLogExtHostPid: null, warning: null };
+}
+
+/**
+ * Select the Node inspector `webSocketDebuggerUrl` from `/json/list` targets.
+ */
+export function selectInspectorWebSocketUrl(targets) {
+	if (!Array.isArray(targets) || targets.length === 0) {
+		return null;
+	}
+	const valid = targets.filter(
+		t => t && typeof t.webSocketDebuggerUrl === 'string' && t.webSocketDebuggerUrl.trim().length > 0
+	);
+	if (valid.length === 0) {
+		return null;
+	}
+	const nodeTarget = valid.find(t => t.type === 'node') ?? valid[0];
+	return nodeTarget.webSocketDebuggerUrl.trim();
+}
+
+/**
+ * Parse a JSON-RPC `Runtime.evaluate` response message from the Node V8 inspector.
+ */
+export function parseInspectorEvaluateResponse(msg) {
+	if (!msg || typeof msg !== 'object') {
+		return { ok: false, value: null, error: 'Malformed inspector response (expected JSON object)' };
+	}
+	if (msg.error) {
+		const errMsg = typeof msg.error === 'object'
+			? (msg.error.message ?? JSON.stringify(msg.error))
+			: String(msg.error);
+		return { ok: false, value: null, error: `Inspector protocol error: ${errMsg}` };
+	}
+	const evalResult = msg.result;
+	if (!evalResult || typeof evalResult !== 'object') {
+		return { ok: false, value: null, error: 'Inspector response missing result object' };
+	}
+	if (evalResult.exceptionDetails) {
+		const desc = evalResult.exceptionDetails.exception?.description ||
+			evalResult.exceptionDetails.exception?.value ||
+			evalResult.exceptionDetails.text ||
+			'Uncaught exception';
+		return { ok: false, value: null, error: `Inspector evaluation exception: ${desc}` };
+	}
+	if (!evalResult.result || !Object.prototype.hasOwnProperty.call(evalResult.result, 'value')) {
+		return { ok: false, value: null, error: 'Inspector Runtime.evaluate returned no value' };
+	}
+	return { ok: true, value: evalResult.result.value, error: null };
+}
+
+function lookupPidClass(mapOrObj, pid) {
+	if (!mapOrObj || !Number.isInteger(pid) || pid <= 0) {
+		return null;
+	}
+	if (mapOrObj instanceof Map) {
+		return mapOrObj.get(pid) ?? null;
+	}
+	if (typeof mapOrObj === 'object' && Object.prototype.hasOwnProperty.call(mapOrObj, String(pid))) {
+		return mapOrObj[String(pid)] ?? null;
+	}
+	return null;
+}
+
+function hasClassInAttribution(mapOrObj, targetClass) {
+	if (!mapOrObj) {
+		return false;
+	}
+	if (mapOrObj instanceof Map) {
+		for (const cls of mapOrObj.values()) {
+			if (cls === targetClass) {
+				return true;
+			}
+		}
+		return false;
+	}
+	if (typeof mapOrObj === 'object') {
+		for (const cls of Object.values(mapOrObj)) {
+			if (cls === targetClass) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 /**
  * Classify a Code - OSS / Noesis Electron process into one of PROCESS_CLASSES
- * using its cmdline args (handling Chromium's setproctitle single-string space-separated
- * /proc/<pid>/cmdline), optional /proc/<pid>/environ map (used ONLY for Electron
- * `--type=utility --utility-sub-type=node.mojom.NodeService` or `bootstrap-fork`
- * processes so inherited env on extension-host children cannot misclassify them),
- * optional /proc/<pid>/stat comm, and optional `{ pid, extensionHostPid }` parsed
- * from `renderer.log` (when provided, that PID and only that PID is classified as
- * `extension-host`).
+ * using:
+ * 1. Upstream runtime metadata (`options.utilityPidClasses` from Electron main-process
+ *    `app.getAppMetrics()` `serviceName`/`name` for utility processes);
+ * 2. Optional `options.extensionHostPid` parsed from `renderer.log` (fallback when
+ *    runtime attribution is disabled or missing `extension-host`);
+ * 3. `/proc/<pid>/cmdline` (handling Chromium's setproctitle single-string space-separated
+ *    cmdline), optional `/proc/<pid>/environ` (used ONLY for Electron `NodeService` /
+ *    `bootstrap-fork` utility processes so inherited env on extension-host children cannot
+ *    misclassify them), and optional `/proc/<pid>/stat` comm.
+ *
+ * Unattributed Electron `NodeService` utility processes fall back explicitly to
+ * `node-service-unattributed`.
  */
 export function classifyProcess(cmdline, environ = null, comm = '', options = null) {
+	const attributedClass = lookupPidClass(options?.utilityPidClasses, options?.pid);
+	if (attributedClass && attributedClass !== 'node-service-unattributed' && PROCESS_CLASSES.includes(attributedClass)) {
+		return attributedClass;
+	}
+
+	const hasAttributedExtHost = hasClassInAttribution(options?.utilityPidClasses, 'extension-host');
 	const hasAuthoritativeExtHostPid =
+		!hasAttributedExtHost &&
 		Boolean(options) &&
 		Number.isInteger(options.extensionHostPid) &&
 		options.extensionHostPid > 0 &&
 		Number.isInteger(options.pid);
 	if (hasAuthoritativeExtHostPid && options.pid === options.extensionHostPid) {
 		return 'extension-host';
+	}
+	if (attributedClass === 'node-service-unattributed') {
+		return 'node-service-unattributed';
 	}
 
 	let rawParts;
@@ -338,7 +610,7 @@ export function classifyProcess(cmdline, environ = null, comm = '', options = nu
 	}
 
 	if (
-		!hasAuthoritativeExtHostPid && (
+		!hasAuthoritativeExtHostPid && !hasAttributedExtHost && (
 			envType === 'extensionHost' ||
 			envType === 'extension-host' ||
 			envEntry.includes('extensionHostProcess') ||
@@ -403,10 +675,10 @@ export function classifyProcess(cmdline, environ = null, comm = '', options = nu
 		return 'gpu';
 	}
 	if (typeFlag === 'utility') {
-		// Unidentified Electron utilityProcess.fork (NodeService) processes cannot be
-		// distinguished from /proc alone (shared process / agent host / pty host / file watcher).
+		// Unattributed Electron utilityProcess.fork (NodeService) processes fall back
+		// explicitly when main-process attribution is disabled, unavailable, or unrecognized.
 		if (utilitySubType === 'node.mojom.NodeService' || joined.includes('bootstrap-fork')) {
-			return 'node-service';
+			return 'node-service-unattributed';
 		}
 		return 'utility-network';
 	}
@@ -1029,6 +1301,9 @@ export function formatSummaryMarkdown(results) {
 	lines.push(`- **Hardware:** ${env.cpuModel ?? 'unknown'} (${env.cpuCores?.physical ?? '?'}C/${env.cpuCores?.logical ?? '?'}T) · ${fmtNum(env.ramTotalMiB ? env.ramTotalMiB / 1024 : null, 1, ' GiB')} RAM · governor: \`${env.cpuGovernor ?? 'unreadable'}\``);
 	lines.push(`- **OS / Display:** ${env.kernel ?? 'unknown'} · ${env.displayServer ?? 'unknown'}`);
 	lines.push(`- **Run config:** ${sum.completedRuns}/${sum.totalRuns} runs, ${sum.failedRuns ?? 0} failed · extensions: ${describeExtensionMode(cfg.extensionsEnabled, cfg.disableBuiltins)} · settle: ${cfg.settleSeconds}s · idle: ${cfg.idleSeconds}s · workspace: ${cfg.workspaceMode ?? 'copy'} (\`${cfg.workspaceSource ?? ''}\`) · target seed file: \`${cfg.targetFile ?? 'n/a'}\``);
+	if (cfg.attribution) {
+		lines.push(`- **Utility attribution:** ${describeAttributionConfig(cfg.attribution)}`);
+	}
 	lines.push(`- **Timestamp:** ${results.timestamp ?? ''}`);
 	lines.push('');
 
@@ -1100,8 +1375,8 @@ export function formatSummaryMarkdown(results) {
 	for (const cls of PROCESS_CLASSES) {
 		const pct = sum.idleCpu.byClassAvgPctOfOneCore[cls];
 		const sec = sum.idleCpu.byClassCpuSeconds[cls];
-		const hasSettledExtHost = cls === 'extension-host' && (sum.memoryAtSettle.byClassPssMiB[cls]?.max ?? 0) > 0;
-		if (pct && pct.count > 0 && ((sec?.max ?? 0) > 0 || cls === 'main' || cls === 'renderer' || cls === 'gpu' || hasSettledExtHost)) {
+		const hasSettledUtility = UTILITY_PROCESS_CLASSES.includes(cls) && (sum.memoryAtSettle.byClassPssMiB[cls]?.max ?? 0) > 0;
+		if (pct && pct.count > 0 && ((sec?.max ?? 0) > 0 || cls === 'main' || cls === 'renderer' || cls === 'gpu' || hasSettledUtility)) {
 			const desc = PROCESS_CLASS_DESCRIPTIONS[cls] ? ` (${PROCESS_CLASS_DESCRIPTIONS[cls]})` : '';
 			lines.push(`| \`${cls}\`${desc} | ${fmtRange(sec, 3, ' s')} | ${fmtRange(pct, 2, '%')} | ${pct.count} |`);
 		}
@@ -1212,10 +1487,24 @@ export function describeExtensionMode(extensionsEnabled = false, disableBuiltins
 }
 
 /**
+ * Human-readable description of the utility-process attribution configuration
+ * for summary.md and logs.
+ */
+export function describeAttributionConfig(attribution) {
+	if (!attribution || attribution.enabled === false) {
+		return 'disabled (`--no-attribution`; utility processes fall back to `node-service-unattributed`, except `extension-host` from `renderer.log`)';
+	}
+	const flag = attribution.launchFlag ?? '--inspect=<ephemeral-port>';
+	return `enabled via main-process Node inspector (\`${flag}\`, one-shot \`app.getAppMetrics()\` at settle, never paused; disable with \`--no-attribution\`)`;
+}
+
+/**
  * Pure helper building the argv array passed to `bash` for launching `./scripts/code.sh`.
  * Never emits both `--disable-extensions` and `--disable-extension=<id>`:
  * `src/vs/platform/environment/common/environmentService.ts:206-218` returns `true`
  * for `--disable-extensions` before inspecting `--disable-extension`.
+ * When `inspectPort` is a positive integer, passes `--inspect=<port>` (NEVER `--inspect-brk`)
+ * so both A and B builds launch identically with non-paused main-process Node inspection.
  */
 export function buildCodeLaunchArgs({
 	workspace,
@@ -1223,6 +1512,7 @@ export function buildCodeLaunchArgs({
 	userDataDir,
 	extensionsDir,
 	port,
+	inspectPort = null,
 	extensionsEnabled = false,
 	disableBuiltins = [],
 }) {
@@ -1233,13 +1523,18 @@ export function buildCodeLaunchArgs({
 		`--user-data-dir=${userDataDir}`,
 		`--extensions-dir=${extensionsDir}`,
 		`--remote-debugging-port=${port}`,
+	];
+	if (Number.isInteger(inspectPort) && inspectPort > 0) {
+		args.push(`--inspect=${inspectPort}`);
+	}
+	args.push(
 		'--skip-welcome',
 		'--skip-release-notes',
 		'--disable-workspace-trust',
 		'--new-window',
 		'--disable-telemetry',
 		'--disable-updates',
-	];
+	);
 	const disabled = normalizeDisableBuiltins(disableBuiltins);
 	if (disabled.length > 0) {
 		// Omit `--disable-extensions` so upstream `environmentService.ts:206-218`
