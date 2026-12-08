@@ -16,12 +16,14 @@ import {
 	buildCodeLaunchArgs,
 	classifyProcess,
 	classifyUtilityServiceName,
+	collectUnattributedUtilityProcesses,
 	computeIdleCpuSummary,
 	computeStartupTimers,
 	createPeakMemoryTracker,
 	crossCheckExtensionHostAttribution,
 	describeAttributionConfig,
 	describeExtensionMode,
+	detectIdleUnattributedUtilityFallback,
 	evaluateCleanupResult,
 	finalizePeakMemory,
 	formatSummaryMarkdown,
@@ -1467,5 +1469,97 @@ describe('Electron app.getAppMetrics() utility-process attribution', () => {
 			describeAttributionConfig({ enabled: false }),
 			/disabled \(`--no-attribution`.*node-service-unattributed/
 		);
+	});
+
+	test('tracks post-settle node-service-unattributed utilities across idle samples, deduplicates, and retains processes that exit before final sample', () => {
+		const bareNodeService = '/x/.build/electron/code-oss --type=utility --utility-sub-type=node.mojom.NodeService --lang=en-US --service-sandbox-type=none';
+		// Post-settle app.getAppMetrics() attributed shared-process (7001) and extension-host (7002),
+		// plus one already-warned unattributed utility (7003) present at settle.
+		const postSettleAttribution = parseAppMetricsAttribution([
+			{ pid: 7001, type: 'Utility', serviceName: 'node.mojom.NodeService', name: 'shared-process-1' },
+			{ pid: 7002, type: 'Utility', serviceName: 'node.mojom.NodeService', name: 'extensionHost-2' },
+		]);
+		const classifyIdleProc = (pid, starttime) => ({
+			pid,
+			starttime,
+			class: classifyProcess(bareNodeService, {}, 'code-oss', {
+				pid,
+				utilityPidClasses: postSettleAttribution.pidToClass,
+				extensionHostPid: 7002,
+			}),
+		});
+
+		const settledSnapshot = {
+			processes: [
+				{ pid: 7000, starttime: 100, class: 'main' },
+				classifyIdleProc(7001, 101), // shared-process
+				classifyIdleProc(7002, 102), // extension-host
+				classifyIdleProc(7003, 103), // node-service-unattributed already present at settle
+			],
+		};
+
+		const warnedAtSettle = new Set(collectUnattributedUtilityProcesses([settledSnapshot]).pids);
+		assert.deepEqual([...warnedAtSettle], [7003]);
+
+		// Idle samples T0..T3:
+		// - PID 7004 spawns after settle at T1, persists at T2, and EXITS before final sample T3.
+		// - PID 7005 spawns at T2 and stays through final sample T3.
+		// - PID 7003 was already warned at settle and must NOT be re-warned.
+		const idleSnapshots = [
+			// T0 baseline
+			[
+				{ pid: 7000, starttime: 100, class: 'main' },
+				classifyIdleProc(7001, 101),
+				classifyIdleProc(7002, 102),
+				classifyIdleProc(7003, 103),
+			],
+			// T1: transient utility 7004 appears mid-idle
+			[
+				{ pid: 7000, starttime: 100, class: 'main' },
+				classifyIdleProc(7001, 101),
+				classifyIdleProc(7002, 102),
+				classifyIdleProc(7003, 103),
+				classifyIdleProc(7004, 500),
+			],
+			// T2: 7004 still alive (must be deduplicated) and 7005 also appears
+			[
+				{ pid: 7000, starttime: 100, class: 'main' },
+				classifyIdleProc(7001, 101),
+				classifyIdleProc(7002, 102),
+				classifyIdleProc(7003, 103),
+				classifyIdleProc(7004, 500),
+				classifyIdleProc(7005, 600),
+			],
+			// T3 final sample: 7004 has already exited before finalIdleSnap
+			[
+				{ pid: 7000, starttime: 100, class: 'main' },
+				classifyIdleProc(7001, 101),
+				classifyIdleProc(7002, 102),
+				classifyIdleProc(7003, 103),
+				classifyIdleProc(7005, 600),
+			],
+		];
+
+		// Without exclusions, all three unattributed PIDs (7003, 7004, 7005) are observed and deduplicated.
+		const allIdle = collectUnattributedUtilityProcesses(idleSnapshots);
+		assert.deepEqual(allIdle.pids, [7003, 7004, 7005]);
+		assert.deepEqual(allIdle.processes, [
+			{ pid: 7003, starttime: 103 },
+			{ pid: 7004, starttime: 500 },
+			{ pid: 7005, starttime: 600 },
+		]);
+
+		// With settled PID 7003 already warned, only newly observed idle PIDs [7004, 7005] trigger a single warning,
+		// including PID 7004 even though it exited before the final sample T3.
+		const idleCheck = detectIdleUnattributedUtilityFallback(2, idleSnapshots, warnedAtSettle);
+		assert.deepEqual(idleCheck.pids, [7004, 7005]);
+		assert.equal(typeof idleCheck.warning, 'string');
+		assert.match(idleCheck.warning, /^Run 2: idle sampling observed unattributed NodeService PID\(s\) \[7004, 7005\]/);
+		assert.match(idleCheck.warning, /node-service-unattributed/);
+
+		// When all idle samples contain only attributed utilities (or already-warned settled PIDs), no warning is emitted.
+		const cleanIdle = detectIdleUnattributedUtilityFallback(1, [idleSnapshots[0], idleSnapshots[0]], warnedAtSettle);
+		assert.deepEqual(cleanIdle.pids, []);
+		assert.equal(cleanIdle.warning, null);
 	});
 });

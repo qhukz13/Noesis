@@ -41,12 +41,14 @@ import {
 	assertDebugPortAvailable,
 	buildCodeLaunchArgs,
 	classifyProcess,
+	collectUnattributedUtilityProcesses,
 	computeIdleCpuSummary,
 	computeStartupTimers,
 	createPeakMemoryTracker,
 	crossCheckExtensionHostAttribution,
 	describeAttributionConfig,
 	describeExtensionMode,
+	detectIdleUnattributedUtilityFallback,
 	evaluateCleanupResult,
 	finalizePeakMemory,
 	formatSummaryMarkdown,
@@ -1552,6 +1554,7 @@ async function main() {
 					pidToClass: {},
 					pidToServiceName: {},
 					unrecognizedUtilities: [],
+					unattributedPidsObserved: [],
 					extensionHostCrossCheck: null,
 					error: null,
 				},
@@ -1581,6 +1584,8 @@ async function main() {
 			let knownExtHostPid = null;
 			let utilityPidClasses = null;
 			let utilityPidServiceNames = null;
+			const warnedUnattributedPids = new Set();
+			const observedUnattributedPids = new Set();
 			let cleanupFailed = false;
 
 			const checkAppAlive = phaseLabel => {
@@ -1948,6 +1953,10 @@ async function main() {
 						}
 
 						if (parsedAttribution.unrecognizedUtilities.length > 0) {
+							for (const u of parsedAttribution.unrecognizedUtilities) {
+								warnedUnattributedPids.add(u.pid);
+								observedUnattributedPids.add(u.pid);
+							}
 							const desc = parsedAttribution.unrecognizedUtilities
 								.map(u => `pid ${u.pid} (serviceName=${u.serviceName ?? 'none'}, name=${u.name ?? 'none'})`)
 								.join(', ');
@@ -1993,17 +2002,22 @@ async function main() {
 				const settledSnap = recordTreeSample(spawnStartMs, false);
 				checkAppAlive('settled-memory');
 				assert(settledSnap && settledSnap.processCount > 0, 'Process tree disappeared before settled memory snapshot');
+				const settledAllUnattributed = collectUnattributedUtilityProcesses([settledSnap]);
+				for (const pid of settledAllUnattributed.pids) {
+					observedUnattributedPids.add(pid);
+				}
 				if (runRecord.attribution.status === 'ok') {
-					const alreadyWarnedPids = new Set(runRecord.attribution.unrecognizedUtilities.map(u => u.pid));
-					const extraUnattributed = settledSnap.processes
-						.filter(p => p.class === 'node-service-unattributed' && !alreadyWarnedPids.has(p.pid))
-						.map(p => p.pid);
-					if (extraUnattributed.length > 0) {
+					const extraUnattributed = collectUnattributedUtilityProcesses([settledSnap], warnedUnattributedPids);
+					if (extraUnattributed.pids.length > 0) {
+						for (const pid of extraUnattributed.pids) {
+							warnedUnattributedPids.add(pid);
+						}
 						recordRunWarning(
-							`Run ${runIndex}: settled process tree contained unattributed NodeService PID(s) [${extraUnattributed.join(', ')}] absent from app.getAppMetrics(); classified as node-service-unattributed.`
+							`Run ${runIndex}: settled process tree contained unattributed NodeService PID(s) [${extraUnattributed.pids.join(', ')}] absent from app.getAppMetrics(); classified as node-service-unattributed.`
 						);
 					}
 				}
+				runRecord.attribution.unattributedPidsObserved = [...observedUnattributedPids].sort((a, b) => a - b);
 				runRecord.memoryAtSettle = {
 					atMs: Math.round(performance.now() - spawnStartMs),
 					processCount: settledSnap.processCount,
@@ -2063,6 +2077,20 @@ async function main() {
 				const finalIdleSnap = recordTreeSample(spawnStartMs, true); // final snapshot T_end
 				checkAppAlive('idle');
 				assert(finalIdleSnap && finalIdleSnap.processCount > 0, 'Process tree disappeared before idle CPU window finished');
+				const idleAllUnattributed = collectUnattributedUtilityProcesses(idleCpuSnapshots);
+				for (const pid of idleAllUnattributed.pids) {
+					observedUnattributedPids.add(pid);
+				}
+				runRecord.attribution.unattributedPidsObserved = [...observedUnattributedPids].sort((a, b) => a - b);
+				if (runRecord.attribution.status === 'ok') {
+					const idleUnattributed = detectIdleUnattributedUtilityFallback(runIndex, idleCpuSnapshots, warnedUnattributedPids);
+					if (idleUnattributed.warning) {
+						for (const pid of idleUnattributed.pids) {
+							warnedUnattributedPids.add(pid);
+						}
+						recordRunWarning(idleUnattributed.warning);
+					}
+				}
 				runRecord.idleCpu = computeIdleCpuSummary(idleCpuSnapshots, idleElapsedSeconds, clkTck);
 				const peakMemory = finalizePeakMemory(peakTracker);
 				runRecord.peakMemory = peakMemory;

@@ -445,6 +445,64 @@ export function crossCheckExtensionHostAttribution(pidToClass, rendererLogExtHos
 }
 
 /**
+ * Collect deduplicated `node-service-unattributed` processes observed across one or
+ * more process-tree snapshots (e.g. settled snapshot and/or every idle CPU sample
+ * from T0 through T_end, including processes that appear mid-idle and exit before
+ * the final sample).
+ *
+ * Excludes any PIDs in `excludePids` (e.g. PIDs already warned from `app.getAppMetrics()`
+ * or the settled snapshot) and returns sorted `{ pids, processes }`.
+ */
+export function collectUnattributedUtilityProcesses(snapshots, excludePids = null) {
+	const excluded = new Set();
+	if (excludePids) {
+		for (const pid of excludePids) {
+			if (Number.isInteger(pid) && pid > 0) {
+				excluded.add(pid);
+			}
+		}
+	}
+	const seen = new Map();
+	for (const snap of snapshots ?? []) {
+		const procs = Array.isArray(snap) ? snap : (Array.isArray(snap?.processes) ? snap.processes : []);
+		for (const p of procs) {
+			if (!p || p.class !== 'node-service-unattributed' || !Number.isInteger(p.pid) || p.pid <= 0) {
+				continue;
+			}
+			if (excluded.has(p.pid)) {
+				continue;
+			}
+			const starttime = typeof p.starttime === 'number' && Number.isFinite(p.starttime) ? p.starttime : null;
+			const key = `${p.pid}:${starttime ?? ''}`;
+			if (!seen.has(key)) {
+				seen.set(key, { pid: p.pid, starttime });
+			}
+		}
+	}
+	const processes = [...seen.values()].sort((a, b) => (a.pid - b.pid) || ((a.starttime ?? -1) - (b.starttime ?? -1)));
+	const pids = [...new Set(processes.map(p => p.pid))];
+	return { pids, processes };
+}
+
+/**
+ * Inspect idle-window process-tree snapshots for any `node-service-unattributed`
+ * utility processes not already warned at settle (including short-lived utilities
+ * that appear after settle and exit before the final idle sample) and build a single
+ * deduplicated warning string for the run record.
+ */
+export function detectIdleUnattributedUtilityFallback(runIndex, idleSnapshots, alreadyWarnedPids = null) {
+	const { pids, processes } = collectUnattributedUtilityProcesses(idleSnapshots, alreadyWarnedPids);
+	if (pids.length === 0) {
+		return { pids, processes, warning: null };
+	}
+	return {
+		pids,
+		processes,
+		warning: `Run ${runIndex}: idle sampling observed unattributed NodeService PID(s) [${pids.join(', ')}] not present in the post-settle app.getAppMetrics() snapshot; classified as node-service-unattributed.`,
+	};
+}
+
+/**
  * Select the Node inspector `webSocketDebuggerUrl` from `/json/list` targets.
  */
 export function selectInspectorWebSocketUrl(targets) {
