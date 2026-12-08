@@ -48,13 +48,16 @@ import {
 	crossCheckExtensionHostAttribution,
 	describeAttributionConfig,
 	describeExtensionMode,
+	describeSettingsProfile,
 	detectIdleUnattributedUtilityFallback,
 	evaluateCleanupResult,
 	finalizePeakMemory,
 	formatSummaryMarkdown,
+	getUserSettingsForProfile,
 	isOtherHeavyProcess,
 	kbToMiB,
 	normalizeDisableBuiltins,
+	normalizeSettingsProfile,
 	parseAppMetricsAttribution,
 	parseAuxvClkTck,
 	parseCpuInfoPhysicalCores,
@@ -93,6 +96,10 @@ Options:
   --runs <N>                  Number of repeated isolated runs (default: 5)
   --settle-seconds <S>        Seconds to settle after editor-interactive before PSS snapshot (default: 20)
   --idle-seconds <S>          Seconds to sample idle process-tree CPU (default: 30)
+  --settings-profile <name>   User settings profile: default (upstream defaults + reproducibility/network
+                              overrides; used for A/B baselines and regression gates) or quiet (legacy
+                              e2e-derived quiet set for harness debugging; not comparable with default)
+                              (default: default)
   --extensions                Also enable the isolated user extensions-dir (empty unless populated;
                               built-in extensions are already enabled by default because upstream
                               --disable-extensions only disables non-built-in user extensions)
@@ -119,6 +126,7 @@ function parseCliArgs(argv) {
 			runs: { type: 'string' },
 			'settle-seconds': { type: 'string' },
 			'idle-seconds': { type: 'string' },
+			'settings-profile': { type: 'string' },
 			extensions: { type: 'boolean', default: false },
 			'disable-builtin': { type: 'string', multiple: true, default: [] },
 			out: { type: 'string' },
@@ -888,50 +896,7 @@ function pickInteractiveTargetFile(workspaceDir, explicitRelPath) {
 	throw new Error(`Could not find a suitable text file inside workspace ${workspaceDir}; pass --file <relpath>`);
 }
 
-function writeIsolatedUserSettings(userDataDir) {
-	const settings = {
-		'editor.wordWrap': 'off',
-		'editor.lineNumbers': 'on',
-		'workbench.startupEditor': 'none',
-		'workbench.tips.enabled': false,
-		'workbench.welcomePage.walkthroughs.openOnInstall': false,
-		'workbench.enableExperiments': false,
-		'workbench.secondarySideBar.defaultVisibility': 'hidden',
-		'workbench.editor.showTabs': 'multiple',
-		'workbench.editor.restoreViewState': false,
-		'telemetry.telemetryLevel': 'off',
-		'telemetry.feedback.enabled': false,
-		'update.mode': 'none',
-		'update.showReleaseNotes': false,
-		'extensions.autoCheckUpdates': false,
-		'extensions.autoUpdate': false,
-		'extensions.ignoreRecommendations': true,
-		'npm.fetchOnlinePackageInfo': false,
-		'git.enabled': false,
-		'git.autoRepositoryDetection': false,
-		'security.workspace.trust.enabled': false,
-		'chat.disableAIFeatures': true,
-		'chat.commandCenter.enabled': false,
-		'chat.agent.enabled': false,
-		'chat.setupFromDialog': false,
-		'workbench.commandPalette.experimental.suggestCommands': false,
-		'workbench.commandPalette.experimental.enableNaturalLanguageSearch': false,
-		'files.hotExit': 'off',
-		'files.autoSave': 'off',
-		'window.confirmBeforeClose': 'never',
-		'window.restoreWindows': 'none',
-		'window.commandCenter': false,
-		'editor.hover.enabled': false,
-		'editor.accessibilitySupport': 'off',
-		'editor.minimap.enabled': false,
-		'editor.quickSuggestions': { other: false, comments: false, strings: false },
-		'editor.suggestOnTriggerCharacters': false,
-		'editor.parameterHints.enabled': false,
-		'editor.inlineSuggest.enabled': false,
-		'breadcrumbs.enabled': false,
-		'accessibility.verbosity.notification': false,
-		'search.followSymlinks': false,
-	};
+function writeIsolatedUserSettings(userDataDir, settings) {
 	const userDir = path.join(userDataDir, 'User');
 	fs.mkdirSync(userDir, { recursive: true });
 	fs.writeFileSync(path.join(userDir, 'settings.json'), JSON.stringify(settings, null, '\t'));
@@ -1005,14 +970,28 @@ async function editorProbe(page) {
 		const tab = group ? group.querySelector('.tabs-container .tab.active') : null;
 		const tabLabel = tab ? norm((tab.querySelector('.label-name') || tab).textContent || tab.getAttribute('aria-label')) : null;
 		const editor = group ? [...group.querySelectorAll('.editor-container .monaco-editor')].find(visible) : null;
-		const viewLines = editor ? editor.querySelector('.view-lines') : null;
+		const viewLines = editor ? (editor.querySelector('.lines-content > .view-lines') || editor.querySelector('.view-lines')) : null;
 		const viewText = viewLines ? (viewLines.innerText || viewLines.textContent || '') : '';
 		const viewLineEls = viewLines
 			? [...viewLines.querySelectorAll('.view-line')]
 				.filter(el => el.isConnected && el.getClientRects().length)
 				.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
 			: [];
-		const firstLineText = viewLineEls.length > 0 ? (viewLineEls[0].textContent ?? '') : '';
+		const readViewLineText = lineEl => {
+			if (!lineEl) {
+				return '';
+			}
+			// Exclude virtual inline-suggestion ghost text so only model text rendered in the line is checked.
+			if (!lineEl.querySelector('.ghost-text-decoration, .ghost-text-decoration-preview')) {
+				return lineEl.textContent ?? '';
+			}
+			const clone = lineEl.cloneNode(true);
+			for (const ghost of clone.querySelectorAll('.ghost-text-decoration, .ghost-text-decoration-preview')) {
+				ghost.remove();
+			}
+			return clone.textContent ?? '';
+		};
+		const firstLineText = viewLineEls.length > 0 ? readViewLineText(viewLineEls[0]) : '';
 		const focusedInEditor = !!editor && editor.contains(document.activeElement);
 		const selEl = document.querySelector('#status\\.editor\\.selection');
 		const selectionText = selEl ? norm(selEl.innerText || selEl.textContent) : '';
@@ -1115,6 +1094,8 @@ async function openTargetViaQuickOpenFallback(page, absTargetFile, targetBasenam
 
 async function restoreProbeLine(page, targetBasename) {
 	await focusActiveEditorDom(page).catch(() => { });
+	await page.keyboard.press('Escape').catch(() => { });
+	await focusActiveEditorDom(page).catch(() => { });
 	await page.keyboard.press('Control+Home').catch(() => { });
 	const initial = await editorProbe(page).catch(() => null);
 	if (!initial || initial.activeTab !== targetBasename) {
@@ -1126,6 +1107,7 @@ async function restoreProbeLine(page, targetBasename) {
 	// Undo until line 1 returns to the controlled probe line (bounded to 5 undos; never saves).
 	for (let i = 0; i < 5; i++) {
 		await focusActiveEditorDom(page).catch(() => { });
+		await page.keyboard.press('Escape').catch(() => { });
 		await page.keyboard.press('Control+z').catch(() => { });
 		const waitUntil = Date.now() + 400;
 		while (Date.now() < waitUntil) {
@@ -1149,6 +1131,7 @@ async function restoreProbeLine(page, targetBasename) {
 			break;
 		}
 		await focusActiveEditorDom(page).catch(() => { });
+		await page.keyboard.press('Escape').catch(() => { });
 		await page.keyboard.press('Control+Home').catch(() => { });
 		await page.keyboard.press('Delete').catch(() => { });
 		await delay(50);
@@ -1198,10 +1181,17 @@ async function measureEditorInteractive(page, absTargetFile, spawnStartMs) {
 		attempt++;
 		let focused = await focusActiveEditorDom(page);
 		if (!focused || attempt > 1) {
-			await page.locator('.part.editor .editor-group-container.active .monaco-editor .view-lines')
+			await page.locator('.part.editor .editor-group-container.active .editor-container .monaco-editor .view-lines, .part.editor .editor-group-container .editor-container .monaco-editor .view-lines')
 				.first().click({ position: { x: 10, y: 10 }, force: true, timeout: 2000 }).catch(() => { });
 			focused = await focusActiveEditorDom(page);
 		}
+		if (!focused) {
+			await delay(100);
+			continue;
+		}
+		// Dismiss any hover, suggest widget, inline suggestion, or overlay active under upstream defaults.
+		await page.keyboard.press('Escape');
+		focused = await focusActiveEditorDom(page);
 		if (!focused) {
 			await delay(100);
 			continue;
@@ -1225,9 +1215,17 @@ async function measureEditorInteractive(page, absTargetFile, spawnStartMs) {
 				continue;
 			}
 		}
+		if (!before.focusedInEditor) {
+			focused = await focusActiveEditorDom(page);
+			if (!focused) {
+				await delay(100);
+				continue;
+			}
+		}
 
 		let restored = false;
 		try {
+			await page.keyboard.press('Escape');
 			await page.keyboard.type(INTERACTIVE_SENTINEL);
 			const reflectDeadline = Math.min(keyDeadline, Date.now() + 2000);
 			while (Date.now() < reflectDeadline) {
@@ -1374,6 +1372,8 @@ async function main() {
 	const runs = opts.runs !== undefined ? Number(opts.runs) : 5;
 	const settleSeconds = opts['settle-seconds'] !== undefined ? Number(opts['settle-seconds']) : 20;
 	const idleSeconds = opts['idle-seconds'] !== undefined ? Number(opts['idle-seconds']) : 30;
+	const settingsProfile = normalizeSettingsProfile(opts['settings-profile']);
+	const userSettings = getUserSettingsForProfile(settingsProfile);
 	if (!Number.isInteger(runs) || runs < 1) {
 		throw new Error(`Invalid --runs: ${opts.runs}`);
 	}
@@ -1454,7 +1454,8 @@ async function main() {
 	log(`playwright: ${playwrightSource}`);
 	log(`repo: ${repoDir} (rev ${environment.gitRevision ?? 'unknown'}${environment.gitDirty ? ' DIRTY' : ''}, DEV build)`);
 	log(`workspace (${workspaceMode}): ${workspaceSource} · target file: ${targetRelFile}`);
-	log(`config: runs=${runs}, settle=${settleSeconds}s, idle=${idleSeconds}s, extensions=${extensionsMode}`);
+	log(`config: runs=${runs}, settle=${settleSeconds}s, idle=${idleSeconds}s, settings-profile=${settingsProfile}, extensions=${extensionsMode}`);
+	log(`settings profile: ${describeSettingsProfile(settingsProfile)}`);
 	log(`attribution: ${describeAttributionConfig(attributionConfig)}`);
 
 	const globalWarnings = [];
@@ -1517,7 +1518,7 @@ async function main() {
 			const extensionsDir = path.join(portableDir, 'extensions');
 			fs.mkdirSync(userDataDir, { recursive: true });
 			fs.mkdirSync(extensionsDir, { recursive: true });
-			writeIsolatedUserSettings(userDataDir);
+			writeIsolatedUserSettings(userDataDir, userSettings);
 
 			let runWorkspace = workspaceSource;
 			if (workspaceMode === 'copy') {
@@ -2173,6 +2174,8 @@ async function main() {
 			runs,
 			settleSeconds,
 			idleSeconds,
+			settingsProfile,
+			settings: userSettings,
 			extensionsEnabled: Boolean(opts.extensions),
 			extensionsMode,
 			disableBuiltins,

@@ -68,6 +68,11 @@ PATH="$HOME/.local/share/noesis-toolchain/node-v24.22.3-linux-x64/bin:$PATH" \
     --out "$out"
 ```
 
+Settings profiles (`--settings-profile <default|quiet>`):
+- **`default` (default):** upstream defaults with only justified reproducibility/network overrides (telemetry off, update checks/release notes off, extension update checks/recommendations off, experiments off, welcome/walkthroughs off, workspace trust off for automation, autosave/hotExit off, window restore/close prompts off). Chat/AI, agent host, git, minimap, hover, suggestions, breadcrumbs, and command center all stay at upstream defaults. **All A/B baselines and the regression gate use `default`.**
+- **`quiet` (opt-in):** reproduces the legacy e2e-derived quiet settings set (disabling chat/AI, agent, git, minimap, hover, suggestions, breadcrumbs, command center, etc.) for harness debugging only. **`quiet` results are not comparable with `default` results.**
+- The selected profile name and full resolved settings object are recorded in `results.json` (`config.settingsProfile`, `config.settings`), and the profile name is recorded in `summary.md`.
+
 Extension modes (matching upstream `extensionEnablementService.ts:531` and `environmentService.ts:206-218`):
 - **Default:** user extensions disabled (`--disable-extensions`), **built-in extensions enabled** (for realistic A/B baselines).
 - **`--extensions`:** enables the isolated user `--extensions-dir` too (the per-run isolated directory is empty unless populated, so in practice the two modes are identical unless extensions are installed into it).
@@ -82,7 +87,7 @@ Utility-process attribution flags:
 
 ## Comparing two checkouts (A vs B)
 
-Compare **A** (upstream Code - OSS at the matching upstream base revision) against **B** (Noesis) using the exact same script, Node binary, workspace, and flags, back-to-back on the same boot and power state (ideally alternating A, B or checking load/governor match):
+Compare **A** (upstream Code - OSS at the matching upstream base revision) against **B** (Noesis) using the exact same script, Node binary, workspace, and flags, back-to-back on the same boot and power state (ideally alternating A, B or checking load/governor match). A/B baselines and the regression gate always use `--settings-profile default` (the default); never compare `quiet` results against `default` results:
 
 ```bash
 export PATH="$HOME/.local/share/noesis-toolchain/node-v24.22.3-linux-x64/bin:$PATH"
@@ -105,7 +110,7 @@ Repeat with identical `--disable-builtin <id>` flags on both A and B to attribut
 
 ## What is measured
 
-- **Isolation:** every run uses a fresh temporary `VSCODE_PORTABLE` + `--user-data-dir` + `--extensions-dir`, telemetry/updates/experiments/welcome/trust/chat/autosave off, and a fresh workspace copy (unless `--workspace-readonly`). Never touches `~/.noesis-dev` or any real user profile.
+- **Isolation:** every run uses a fresh temporary `VSCODE_PORTABLE` + `--user-data-dir` + `--extensions-dir`, the selected `--settings-profile` (default: `default`, keeping upstream defaults for chat/AI, agent, git, minimap, hover, suggestions, breadcrumbs, and command center while overriding only reproducibility/network settings such as telemetry, updates, experiments, welcome/walkthroughs, workspace trust, autosave/hotExit, and window restore/close prompts), and a fresh workspace copy (unless `--workspace-readonly`). Never touches `~/.noesis-dev` or any real user profile.
 - **Startup:**
   - **Upstream `ellapsed*` timers (primary A/B startup metrics):** harness-independent `IStartupMetrics` breakdown computed from `window.vscode.context.configuration().perfMarks` (main process, `src/vs/platform/windows/electron-main/windowImpl.ts:1468-1469`) and `MonacoPerformanceMarks.getMarks()` (renderer, `src/vs/base/common/performance.ts:75-131`), matching `src/vs/workbench/services/timer/browser/timerService.ts:685-741`. Use these `ellapsed*` timers for A/B startup comparisons.
   - **Harness-observed wall-clock rows (`Wall (observed): ...`):** observed by the harness (includes CDP attach/polling overhead) from `spawn` to CDP ready, first workbench window, workbench ready (`.monaco-workbench .part.editor` visible + `code/didStartWorkbench` mark), editor text visible, and **editor interactive** (an isolated scratch buffer outside the workspace, seeded from the target file and opened at launch via `code.sh <workspace> <scratchFile>`, renders non-empty text in `.monaco-editor .view-lines`, accepts sentinel `§` at start of line 1 after `Ctrl+Home`, and reverts line 1 to its exact original text on undo; workspace files are never typed into or modified even if workspace/language settings enable `files.autoSave`, and `--workspace-readonly` verifies SHA-256 integrity of the target file and `.vscode/settings.json`). If the interactive check fails, `editorInteractiveMs` is recorded as `null` with the error while memory and idle CPU collection still finish.
@@ -113,7 +118,7 @@ Repeat with identical `--disable-builtin <id>` flags on both A and B to attribut
 - **Memory (headline = PSS):** after `--settle-seconds`, reads `/proc/<pid>/smaps_rollup` `Pss` across the full launched process tree (process group + descendants). Electron `NodeService` utility processes do not expose VS Code role variables in Linux `/proc/<pid>/cmdline` or `/proc/<pid>/environ`, so `bench.mjs` attributes them once at settle by calling Electron's main-process `app.getAppMetrics()` over the non-paused Node inspector (`--inspect=<port>`, accepted by `scripts/code.sh:52`, `src/mainImpl.ts:594-612`, and `src/vs/platform/environment/node/argv.ts:240`, matching `scripts/code-oss-launcher/launch.ts:186`) and matching each utility entry's upstream `serviceName`/`name` (`${type}-${id}` from `src/vs/platform/utilityProcess/electron-main/utilityProcess.ts:245,261-262`; see [Utility-process attribution: why main-process inspector](#utility-process-attribution-why-main-process-inspector) below for the comparison with Process Explorer / diagnostics). The existing `renderer.log` local extension host PID line (`Started local extension host with pid <N>.`, `src/vs/workbench/services/extensions/electron-browser/localProcessExtensionHost.ts:453`) is kept as a cross-check (warning on mismatch) and as a fallback for `extension-host` when attribution is disabled or unavailable. Unattributed `NodeService` processes fall back explicitly to `node-service-unattributed` with a warning in the run record. If `smaps_rollup` `Pss` is unreadable for any process, per-process fallback RSS is stored separately (`fallbackRssKb` / `fallbackProcessRss`), the incomplete tree/class PSS total is marked `null` (unavailable) and excluded from PSS aggregates, and RSS is never summed as a headline.
 - **Peak memory:** highest complete process-tree PSS across the entire run (1 s sampling); marked unavailable (`null`) and excluded from PSS aggregates if any sample had incomplete `smaps_rollup` PSS coverage.
 - **Idle CPU:** samples `/proc/<pid>/stat` `utime + stime` across the process tree over `--idle-seconds` (with zero CDP and zero inspector traffic during the idle window), reporting CPU-seconds and average `% of 1 core` per class and total.
-- **Outputs:** `<out>/results.json` (all runs, environment, warnings, attribution metadata, raw marks, per-process PSS) and `<out>/summary.md` (median / min / max per metric).
+- **Outputs:** `<out>/results.json` (all runs, environment, warnings, settings profile and full settings object, attribution metadata, raw marks, per-process PSS) and `<out>/summary.md` (median / min / max per metric, including settings profile).
 
 ## Utility-process attribution: why main-process inspector
 
