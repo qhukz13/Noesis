@@ -8,8 +8,10 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { describe, test } from 'node:test';
 import {
+	DEFAULT_SETTINGS_PROFILE,
 	PROCESS_CLASSES,
 	PROCESS_CLASS_DESCRIPTIONS,
+	SETTINGS_PROFILES,
 	UTILITY_PROCESS_CLASSES,
 	aggregateRuns,
 	assertDebugPortAvailable,
@@ -23,11 +25,14 @@ import {
 	crossCheckExtensionHostAttribution,
 	describeAttributionConfig,
 	describeExtensionMode,
+	describeSettingsProfile,
 	detectIdleUnattributedUtilityFallback,
 	evaluateCleanupResult,
 	finalizePeakMemory,
 	formatSummaryMarkdown,
+	getUserSettingsForProfile,
 	isOtherHeavyProcess,
+	normalizeSettingsProfile,
 	parseAppMetricsAttribution,
 	parseAuxvClkTck,
 	parseCpuInfoPhysicalCores,
@@ -1561,5 +1566,190 @@ describe('Electron app.getAppMetrics() utility-process attribution', () => {
 		const cleanIdle = detectIdleUnattributedUtilityFallback(1, [idleSnapshots[0], idleSnapshots[0]], warnedAtSettle);
 		assert.deepEqual(cleanIdle.pids, []);
 		assert.equal(cleanIdle.warning, null);
+	});
+});
+
+describe('settings profiles (default vs quiet)', () => {
+	const PREVIOUS_QUIET_SETTINGS = {
+		'editor.wordWrap': 'off',
+		'editor.lineNumbers': 'on',
+		'workbench.startupEditor': 'none',
+		'workbench.tips.enabled': false,
+		'workbench.welcomePage.walkthroughs.openOnInstall': false,
+		'workbench.enableExperiments': false,
+		'workbench.secondarySideBar.defaultVisibility': 'hidden',
+		'workbench.editor.showTabs': 'multiple',
+		'workbench.editor.restoreViewState': false,
+		'telemetry.telemetryLevel': 'off',
+		'telemetry.feedback.enabled': false,
+		'update.mode': 'none',
+		'update.showReleaseNotes': false,
+		'extensions.autoCheckUpdates': false,
+		'extensions.autoUpdate': false,
+		'extensions.ignoreRecommendations': true,
+		'npm.fetchOnlinePackageInfo': false,
+		'git.enabled': false,
+		'git.autoRepositoryDetection': false,
+		'security.workspace.trust.enabled': false,
+		'chat.disableAIFeatures': true,
+		'chat.commandCenter.enabled': false,
+		'chat.agent.enabled': false,
+		'chat.setupFromDialog': false,
+		'workbench.commandPalette.experimental.suggestCommands': false,
+		'workbench.commandPalette.experimental.enableNaturalLanguageSearch': false,
+		'files.hotExit': 'off',
+		'files.autoSave': 'off',
+		'window.confirmBeforeClose': 'never',
+		'window.restoreWindows': 'none',
+		'window.commandCenter': false,
+		'editor.hover.enabled': false,
+		'editor.accessibilitySupport': 'off',
+		'editor.minimap.enabled': false,
+		'editor.quickSuggestions': { other: false, comments: false, strings: false },
+		'editor.suggestOnTriggerCharacters': false,
+		'editor.parameterHints.enabled': false,
+		'editor.inlineSuggest.enabled': false,
+		'breadcrumbs.enabled': false,
+		'accessibility.verbosity.notification': false,
+		'search.followSymlinks': false,
+	};
+
+	test('normalizeSettingsProfile defaults to default and rejects unknown profiles', () => {
+		assert.deepEqual(SETTINGS_PROFILES, ['default', 'quiet']);
+		assert.equal(DEFAULT_SETTINGS_PROFILE, 'default');
+		assert.equal(normalizeSettingsProfile(), 'default');
+		assert.equal(normalizeSettingsProfile(undefined), 'default');
+		assert.equal(normalizeSettingsProfile(null), 'default');
+		assert.equal(normalizeSettingsProfile('default'), 'default');
+		assert.equal(normalizeSettingsProfile(' quiet '), 'quiet');
+
+		assert.throws(() => normalizeSettingsProfile(''), /Invalid --settings-profile/);
+		assert.throws(() => normalizeSettingsProfile('minimal'), /Invalid --settings-profile/);
+		assert.throws(() => getUserSettingsForProfile('unknown'), /Invalid --settings-profile/);
+	});
+
+	test('default profile keeps upstream defaults for AI/chat, git and editor features with only reproducibility/network overrides', () => {
+		const def = getUserSettingsForProfile();
+		assert.deepEqual(def, getUserSettingsForProfile('default'));
+
+		// Must NOT disable chat/AI, agent, git, minimap, hover, suggestions, breadcrumbs, command center or editor features.
+		const forbiddenKeys = [
+			'chat.disableAIFeatures',
+			'chat.agent.enabled',
+			'chat.commandCenter.enabled',
+			'chat.setupFromDialog',
+			'git.enabled',
+			'git.autoRepositoryDetection',
+			'editor.minimap.enabled',
+			'editor.hover.enabled',
+			'editor.quickSuggestions',
+			'editor.suggestOnTriggerCharacters',
+			'editor.parameterHints.enabled',
+			'editor.inlineSuggest.enabled',
+			'breadcrumbs.enabled',
+			'window.commandCenter',
+			'workbench.secondarySideBar.defaultVisibility',
+		];
+		for (const key of forbiddenKeys) {
+			assert.equal(Object.prototype.hasOwnProperty.call(def, key), false, `default profile must not override ${key}`);
+		}
+		assert.notEqual(def['git.enabled'], false);
+		assert.notEqual(def['editor.minimap.enabled'], false);
+
+		// Must include the justified reproducibility and network-only overrides.
+		assert.deepEqual(def, {
+			'telemetry.telemetryLevel': 'off',
+			'telemetry.feedback.enabled': false,
+			'update.mode': 'none',
+			'update.showReleaseNotes': false,
+			'extensions.autoCheckUpdates': false,
+			'extensions.autoUpdate': false,
+			'extensions.ignoreRecommendations': true,
+			'workbench.enableExperiments': false,
+			'workbench.startupEditor': 'none',
+			'workbench.welcomePage.walkthroughs.openOnInstall': false,
+			'security.workspace.trust.enabled': false,
+			'files.autoSave': 'off',
+			'files.hotExit': 'off',
+			'window.restoreWindows': 'none',
+			'window.confirmBeforeClose': 'never',
+		});
+
+		// Returned object must be a fresh mutable copy.
+		def['telemetry.telemetryLevel'] = 'all';
+		assert.equal(getUserSettingsForProfile('default')['telemetry.telemetryLevel'], 'off');
+	});
+
+	test('quiet profile reproduces the previous settings object exactly and returns a fresh deep copy', () => {
+		const quiet = getUserSettingsForProfile('quiet');
+		assert.deepEqual(quiet, PREVIOUS_QUIET_SETTINGS);
+
+		// Mutating top-level and nested values must not affect subsequent calls.
+		quiet['chat.disableAIFeatures'] = false;
+		quiet['editor.quickSuggestions'].other = true;
+		const quietAgain = getUserSettingsForProfile('quiet');
+		assert.deepEqual(quietAgain, PREVIOUS_QUIET_SETTINGS);
+		assert.equal(quietAgain['editor.quickSuggestions'].other, false);
+	});
+
+	test('formatSummaryMarkdown records settingsProfile for default and quiet profiles', () => {
+		const snap = summarizeProcessMemorySnapshot([
+			{ pid: 10, comm: 'code-oss', class: 'main', pssKb: 51200, rssKb: 70000, fallbackRssKb: null, pssFallbackUsed: false },
+		]);
+		const run = {
+			runIndex: 1,
+			loadAvgBefore: [0.2, 0.2, 0.2],
+			highLoadWarning: false,
+			otherHeavyProcesses: [],
+			error: null,
+			startup: { wall: { workbenchReadyMs: 2500, editorInteractiveMs: 2800 }, timers: { ellapsed: 2300 } },
+			memoryAtSettle: snap,
+			peakMemory: { pssComplete: true, pssFallbackUsed: false, peakPssKb: snap.totalPssKb, peakPssMiB: snap.totalPssMiB },
+			idleCpu: { totalCpuSeconds: 0.1, totalAvgPctOfOneCore: 0.33, byClass: {} },
+		};
+		const summary = aggregateRuns([run]);
+
+		const mdDefault = formatSummaryMarkdown({
+			timestamp: '2026-12-08T00:00:00.000Z',
+			config: {
+				runs: 1,
+				settleSeconds: 10,
+				idleSeconds: 10,
+				settingsProfile: 'default',
+				settings: getUserSettingsForProfile('default'),
+				extensionsEnabled: false,
+				workspaceMode: 'copy',
+				workspaceSource: '/tmp/ws',
+				targetFile: 'order.mjs',
+			},
+			environment: { buildMode: { kind: 'dev', isDevBuild: true, entry: 'out/ via scripts/code.sh' } },
+			warnings: [],
+			runs: [run],
+			summary,
+		});
+		assert.match(mdDefault, /Settings profile:.*`default`/);
+
+		const mdQuiet = formatSummaryMarkdown({
+			timestamp: '2026-12-08T00:00:00.000Z',
+			config: {
+				runs: 1,
+				settleSeconds: 10,
+				idleSeconds: 10,
+				settingsProfile: 'quiet',
+				settings: getUserSettingsForProfile('quiet'),
+				extensionsEnabled: false,
+				workspaceMode: 'copy',
+				workspaceSource: '/tmp/ws',
+				targetFile: 'order.mjs',
+			},
+			environment: { buildMode: { kind: 'dev', isDevBuild: true, entry: 'out/ via scripts/code.sh' } },
+			warnings: [],
+			runs: [run],
+			summary,
+		});
+		assert.match(mdQuiet, /Settings profile:.*`quiet`/);
+		assert.match(mdQuiet, /not comparable with `default`/);
+		assert.match(describeSettingsProfile('default'), /`default`/);
+		assert.match(describeSettingsProfile('quiet'), /`quiet`/);
 	});
 });

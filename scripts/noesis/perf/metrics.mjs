@@ -1359,6 +1359,9 @@ export function formatSummaryMarkdown(results) {
 	lines.push(`- **Hardware:** ${env.cpuModel ?? 'unknown'} (${env.cpuCores?.physical ?? '?'}C/${env.cpuCores?.logical ?? '?'}T) · ${fmtNum(env.ramTotalMiB ? env.ramTotalMiB / 1024 : null, 1, ' GiB')} RAM · governor: \`${env.cpuGovernor ?? 'unreadable'}\``);
 	lines.push(`- **OS / Display:** ${env.kernel ?? 'unknown'} · ${env.displayServer ?? 'unknown'}`);
 	lines.push(`- **Run config:** ${sum.completedRuns}/${sum.totalRuns} runs, ${sum.failedRuns ?? 0} failed · extensions: ${describeExtensionMode(cfg.extensionsEnabled, cfg.disableBuiltins)} · settle: ${cfg.settleSeconds}s · idle: ${cfg.idleSeconds}s · workspace: ${cfg.workspaceMode ?? 'copy'} (\`${cfg.workspaceSource ?? ''}\`) · target seed file: \`${cfg.targetFile ?? 'n/a'}\``);
+	if (cfg.settingsProfile) {
+		lines.push(`- **Settings profile:** ${describeSettingsProfile(cfg.settingsProfile)}`);
+	}
 	if (cfg.attribution) {
 		lines.push(`- **Utility attribution:** ${describeAttributionConfig(cfg.attribution)}`);
 	}
@@ -1516,6 +1519,122 @@ export function verifyCdpEndpointOwnership({ cdpMainPid, cdpUserDataDir, expecte
 		}
 	}
 	return { mainPid: cdpMainPid, userDataDir: cdpUserDataDir ?? expectedUserDataDir };
+}
+
+export const SETTINGS_PROFILES = Object.freeze(['default', 'quiet']);
+export const DEFAULT_SETTINGS_PROFILE = 'default';
+
+const DEFAULT_PROFILE_SETTINGS = Object.freeze({
+	// Disable outbound telemetry network traffic and batch upload timers.
+	'telemetry.telemetryLevel': 'off',
+	// Disable random NPS/feedback survey prompts and outbound feedback checks.
+	'telemetry.feedback.enabled': false,
+	// Disable background update network checks during benchmark runs.
+	'update.mode': 'none',
+	// Prevent a release-notes tab from opening and stealing editor focus.
+	'update.showReleaseNotes': false,
+	// Disable periodic marketplace network checks for extension updates.
+	'extensions.autoCheckUpdates': false,
+	// Disable background extension downloads and auto-updates during measurement.
+	'extensions.autoUpdate': false,
+	// Suppress extension recommendation notifications and recommendation lookups.
+	'extensions.ignoreRecommendations': true,
+	// Disable remote A/B experiment fetches that vary behavior across runs.
+	'workbench.enableExperiments': false,
+	// Prevent the Welcome editor from opening instead of the target scratch buffer.
+	'workbench.startupEditor': 'none',
+	// Prevent extension walkthrough tabs from auto-opening and stealing focus.
+	'workbench.welcomePage.walkthroughs.openOnInstall': false,
+	// Disable the modal workspace-trust prompt so unattended automation is not blocked.
+	'security.workspace.trust.enabled': false,
+	// Prevent autosave disk writes during the interactive probe and idle window.
+	'files.autoSave': 'off',
+	// Disable dirty-buffer hot-exit backup persistence across isolated runs.
+	'files.hotExit': 'off',
+	// Prevent restoring previous windows on launch so every run starts identically.
+	'window.restoreWindows': 'none',
+	// Prevent modal close-confirmation dialogs from blocking run teardown.
+	'window.confirmBeforeClose': 'never',
+});
+
+const QUIET_PROFILE_SETTINGS = Object.freeze({
+	'editor.wordWrap': 'off',
+	'editor.lineNumbers': 'on',
+	'workbench.startupEditor': 'none',
+	'workbench.tips.enabled': false,
+	'workbench.welcomePage.walkthroughs.openOnInstall': false,
+	'workbench.enableExperiments': false,
+	'workbench.secondarySideBar.defaultVisibility': 'hidden',
+	'workbench.editor.showTabs': 'multiple',
+	'workbench.editor.restoreViewState': false,
+	'telemetry.telemetryLevel': 'off',
+	'telemetry.feedback.enabled': false,
+	'update.mode': 'none',
+	'update.showReleaseNotes': false,
+	'extensions.autoCheckUpdates': false,
+	'extensions.autoUpdate': false,
+	'extensions.ignoreRecommendations': true,
+	'npm.fetchOnlinePackageInfo': false,
+	'git.enabled': false,
+	'git.autoRepositoryDetection': false,
+	'security.workspace.trust.enabled': false,
+	'chat.disableAIFeatures': true,
+	'chat.commandCenter.enabled': false,
+	'chat.agent.enabled': false,
+	'chat.setupFromDialog': false,
+	'workbench.commandPalette.experimental.suggestCommands': false,
+	'workbench.commandPalette.experimental.enableNaturalLanguageSearch': false,
+	'files.hotExit': 'off',
+	'files.autoSave': 'off',
+	'window.confirmBeforeClose': 'never',
+	'window.restoreWindows': 'none',
+	'window.commandCenter': false,
+	'editor.hover.enabled': false,
+	'editor.accessibilitySupport': 'off',
+	'editor.minimap.enabled': false,
+	'editor.quickSuggestions': Object.freeze({ other: false, comments: false, strings: false }),
+	'editor.suggestOnTriggerCharacters': false,
+	'editor.parameterHints.enabled': false,
+	'editor.inlineSuggest.enabled': false,
+	'breadcrumbs.enabled': false,
+	'accessibility.verbosity.notification': false,
+	'search.followSymlinks': false,
+});
+
+/**
+ * Validate and normalize `--settings-profile` (`default` or `quiet`).
+ */
+export function normalizeSettingsProfile(profile = DEFAULT_SETTINGS_PROFILE) {
+	if (profile === undefined || profile === null) {
+		return DEFAULT_SETTINGS_PROFILE;
+	}
+	const normalized = typeof profile === 'string' ? profile.trim() : '';
+	if (SETTINGS_PROFILES.includes(normalized)) {
+		return normalized;
+	}
+	throw new Error(`Invalid --settings-profile: ${String(profile)} (expected one of: ${SETTINGS_PROFILES.join(', ')})`);
+}
+
+/**
+ * Return a fresh per-run `User/settings.json` object for the requested profile:
+ * - `default`: upstream defaults with only justified reproducibility/network overrides.
+ * - `quiet`: legacy e2e-derived quiet set for harness debugging (opt-in, not comparable with `default`).
+ */
+export function getUserSettingsForProfile(profile = DEFAULT_SETTINGS_PROFILE) {
+	const normalized = normalizeSettingsProfile(profile);
+	const source = normalized === 'quiet' ? QUIET_PROFILE_SETTINGS : DEFAULT_PROFILE_SETTINGS;
+	return structuredClone(source);
+}
+
+/**
+ * Human-readable description of the user settings profile for summary.md and logs.
+ */
+export function describeSettingsProfile(profile = DEFAULT_SETTINGS_PROFILE) {
+	const normalized = normalizeSettingsProfile(profile);
+	if (normalized === 'quiet') {
+		return '`quiet` (legacy e2e-derived quiet set; harness debugging only — not comparable with `default`)';
+	}
+	return '`default` (upstream defaults + reproducibility/network-only overrides)';
 }
 
 /**
