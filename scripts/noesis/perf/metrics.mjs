@@ -972,6 +972,7 @@ export function aggregateRuns(runs) {
 
 	return {
 		completedRuns: okRuns.length,
+		failedRuns: (runs ?? []).filter(r => r && r.error).length,
 		totalRuns: (runs ?? []).length,
 		startupWall,
 		startupTimers,
@@ -1027,7 +1028,7 @@ export function formatSummaryMarkdown(results) {
 	lines.push(`- **Electron / Node:** Electron ${env.electronVersion ?? 'unknown'} · Node ${env.nodeVersion ?? 'unknown'}`);
 	lines.push(`- **Hardware:** ${env.cpuModel ?? 'unknown'} (${env.cpuCores?.physical ?? '?'}C/${env.cpuCores?.logical ?? '?'}T) · ${fmtNum(env.ramTotalMiB ? env.ramTotalMiB / 1024 : null, 1, ' GiB')} RAM · governor: \`${env.cpuGovernor ?? 'unreadable'}\``);
 	lines.push(`- **OS / Display:** ${env.kernel ?? 'unknown'} · ${env.displayServer ?? 'unknown'}`);
-	lines.push(`- **Run config:** ${sum.completedRuns}/${sum.totalRuns} runs · extensions: ${describeExtensionMode(cfg.extensionsEnabled, cfg.disableBuiltins)} · settle: ${cfg.settleSeconds}s · idle: ${cfg.idleSeconds}s · workspace: ${cfg.workspaceMode ?? 'copy'} (\`${cfg.workspaceSource ?? ''}\`) · target seed file: \`${cfg.targetFile ?? 'n/a'}\``);
+	lines.push(`- **Run config:** ${sum.completedRuns}/${sum.totalRuns} runs, ${sum.failedRuns ?? 0} failed · extensions: ${describeExtensionMode(cfg.extensionsEnabled, cfg.disableBuiltins)} · settle: ${cfg.settleSeconds}s · idle: ${cfg.idleSeconds}s · workspace: ${cfg.workspaceMode ?? 'copy'} (\`${cfg.workspaceSource ?? ''}\`) · target seed file: \`${cfg.targetFile ?? 'n/a'}\``);
 	lines.push(`- **Timestamp:** ${results.timestamp ?? ''}`);
 	lines.push('');
 
