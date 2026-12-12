@@ -26,15 +26,15 @@ Two draft editor selection overlays used RGB bases outside the token set. The ac
 | Slot | Regular | Bright |
 | --- | --- | --- |
 | Black | `border` | `mutedText` |
-| Red | `error` at 80% | `error` |
-| Green | `success` at 80% | `success` |
-| Yellow | `warning` at 80% | `warning` |
+| Red | `error` | `warning` at 90%. Amber keeps a warm hue and shares its base with regular yellow. |
+| Green | `success` | `blueGray` at 90%. It provides a cool, light alternative to sage and shares its base with regular cyan. |
+| Yellow | `warning` | `silver` at 90%. Silver gives it a lighter neutral and shares its base with regular magenta. |
 | Blue | `accent` | `focus` |
-| Magenta | `secondaryText` at 80% | `silver` |
-| Cyan | `blueGray` at 80% | `blueGray` |
+| Magenta | `silver` | `error` at 90%. Rose is the closest approved hue and shares its base with regular red. |
+| Cyan | `blueGray` | `success` at 90%. Sage gives it a green shift and shares its base with regular green. |
 | White | `secondaryText` | `primaryText` |
 
-The draft assigns the lighter `focus` color to regular blue. This theme moves it to bright blue and uses `accent` for regular blue, giving both slots distinct solid values in the same hue family. The draft's solid red, green and yellow move to the bright slots. Their regular counterparts use 80% opacity so they can retain those hues at a lower intensity within the approved palette, which has one solid token per hue. Terminal renderers can reduce or remove this distinction.
+Regular red, green and yellow retain the draft's solid values. The draft's `focus` blue moves to bright blue, with `accent` providing a darker regular blue. Each bank and each regular/bright pair uses distinct RGB bases. Five bright slots reuse the base of a different regular slot to keep the mapping legible on a dark terminal within the approved palette. Their 90% opacity distinguishes those cross-bank matches when the renderer honors alpha.
 
 ## Computed contrast
 
@@ -72,6 +72,6 @@ Run `node --test test/noesis/scripts/theme-noesis.test.mjs` to recompute the rat
 ## Known gaps
 
 - The sibling-style `.vscodeignore` to exclude `cgmanifest.json` from packaging is pending as an orchestrator follow-up.
-- The palette has no magenta hue, so that ANSI slot uses a silver-gray pair. The terminal renderer and its minimum contrast setting can change the separation of ANSI pairs. ANSI black is a dark background swatch and has low raw contrast as text. Arbitrary ANSI foreground and background combinations depend on terminal output.
+- The palette has no magenta hue or second green, red or yellow swatch, so some bright slots shift hue. If the renderer discards alpha, a few slots from different banks share a color. ANSI black is a dark background swatch and has low raw contrast as text. Arbitrary ANSI foreground and background combinations depend on terminal output and its minimum contrast setting.
 - Language providers and extension-contributed surfaces can supply further token rules, decorations and fallbacks. The checks cover the theme's declared values and representative text pairs.
 - The real-app visual review remains with the orchestrator, including terminal rendering, stacked editor overlays and walkthrough playback. Default-theme activation is tracked in BRAND-04b.

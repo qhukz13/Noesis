@@ -64,6 +64,13 @@ test('primary controls, selected rows, and status colors preserve their roles', 
 	]);
 	assert.ok(ansiColors.every(Boolean));
 	assert.equal(new Set(ansiColors).size, 16);
+	const regularBases = ansiSlots.map(slot => colors[`terminal.ansi${slot}`].slice(0, 7).toUpperCase());
+	const brightBases = ansiSlots.map(slot => colors[`terminal.ansiBright${slot}`].slice(0, 7).toUpperCase());
+	assert.equal(new Set(regularBases).size, ansiSlots.length, 'Regular ANSI slots use distinct RGB bases');
+	assert.equal(new Set(brightBases).size, ansiSlots.length, 'Bright ANSI slots use distinct RGB bases');
+	for (const [index, slot] of ansiSlots.entries()) {
+		assert.notEqual(regularBases[index], brightBases[index], `Regular and bright ANSI ${slot} use distinct RGB bases`);
+	}
 });
 
 const pairs = [
