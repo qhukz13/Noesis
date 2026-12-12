@@ -48,7 +48,7 @@ class Fixture {
 	sessions = new Map<string, number>();
 	extensions: IExtensionDescription[] = [upcastPartial<IExtensionDescription>({ identifier: new ExtensionIdentifier(COPILOT) })];
 
-	constructor(private readonly store: DisposableStore, settings: Record<string, unknown> = {}) {
+	constructor(private readonly store: Pick<DisposableStore, 'add'>, settings: Record<string, unknown> = {}) {
 		this.configuration = new TestConfigurationService(settings);
 		this.onDidAddWidget = store.add(new Emitter());
 		this.onDidChangeWidgetVisibility = store.add(new Emitter());
