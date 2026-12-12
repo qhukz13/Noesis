@@ -71,6 +71,7 @@ Run `node --test test/noesis/scripts/theme-noesis.test.mjs` to recompute the rat
 
 ## Known gaps
 
+- The sibling-style `.vscodeignore` to exclude `cgmanifest.json` from packaging is pending as an orchestrator follow-up.
 - The palette has no magenta hue, so that ANSI slot uses a silver-gray pair. The terminal renderer and its minimum contrast setting can change the separation of ANSI pairs. ANSI black is a dark background swatch and has low raw contrast as text. Arbitrary ANSI foreground and background combinations depend on terminal output.
 - Language providers and extension-contributed surfaces can supply further token rules, decorations and fallbacks. The checks cover the theme's declared values and representative text pairs.
 - The real-app visual review remains with the orchestrator, including terminal rendering, stacked editor overlays and walkthrough playback. Default-theme activation is tracked in BRAND-04b.
