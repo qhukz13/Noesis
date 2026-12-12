@@ -1,6 +1,6 @@
 # Noesis — current state
 
-Updated: 2026-12-07 · **v0.2.1 released to `main` (`noesis-v0.2.1` → `f3322811a02`)**
+Updated: 2026-12-12 · **Current milestone: v0.2.2 Product Identity (02-C Accent)**
 
 v0.2.1 Native AI & Extension Integration is the first Noesis release in `main`. Release PR [#1](https://github.com/qhukz13/Noesis/pull/1) (`orch/integration` → `main`) was merged with merge commit `f3322811a02` on 2026-12-07; annotated tag `noesis-v0.2.1` points to it, and its tree is identical to the gated integration head `c34165715d4`. The earlier tags `noesis-v0.1` and `noesis-v0.2` remain integration checkpoints and are unchanged.
 
@@ -18,12 +18,13 @@ Included in v0.2.1: native `languageModel` bridge (NA-01), SEC-01 application-sc
 - No automated real-model test; automated tests use fixture providers.
 - NA-05 does not cover `thinking` parts (not in the finalized extension API; unit tests only) and deliberately excludes GitHub Copilot (`VSCODE_SKIP_BUILTIN_EXTENSIONS`).
 - Only Copilot "Auto" has been exercised with a real model. The OpenAI-compatible adapter is untested against a real endpoint.
-- On Linux without an OS keyring the GitHub sign-in does not persist across restarts (VS Code's `--password-store=basic` is a user choice, not a Noesis default).
 - No gallery is configured; Open VSX is unconfigured and untested. Verification is limited to Void Linux X11; no screen-reader test yet.
-- Product branding is still Code - OSS (later task). Live Mode is not implemented.
+- Live Mode is not implemented.
 
-## Next
+## Current work
 
-No new feature task is authorized. Candidates awaiting founder direction: product branding (direction undecided) and v0.3 Interactive understanding. [CURRENT_TASK](CURRENT_TASK.md) defines authorization and security constraints.
+BRAND-01 (brand assets and kit documentation) and BRAND-03a (platform icons and in-app mark) are complete on `orch/integration`. The branding release merge into `main` requires founder approval.
+
+The founder also authorized PERF-04, PERF-06, PERF-07 and KR-01. The dev launcher defaults to `--password-store=basic` with a `NOESIS_PASSWORD_STORE` override. [CURRENT_TASK](CURRENT_TASK.md) defines scope and security constraints.
 
 See [TESTING](TESTING.md), [HANDOFF](HANDOFF.md) and [release workflow](RELEASING.md).
