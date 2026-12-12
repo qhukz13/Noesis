@@ -12,7 +12,7 @@ Each candidate uses a single ink and has a different silhouette: a solid cut dis
 
 | Rank | Concept | Why it earns this position | Main cost |
 | --- | --- | --- | --- |
-| 1 | [E — Trace fork](e-trace-fork/README.md) | Two strokes; an asymmetric branching silhouette; a clear relationship between source and explanation. The three-pixel stem stays substantial at 16 px. | Git/branch-action or plant association. Do not describe the metaphor as a shipped branching-walkthrough feature. |
+| 1 | [E — Trace fork](e-trace-fork/README.md) | Two strokes; an asymmetric branching silhouette; a clear relationship between source and explanation. The three-pixel stem stays substantial at 16 px. | Git/branch-action or plant association. At 16 px, the silhouette can also read as the Greek letter mu (μ) or a “y” glyph, creating a letterform risk. Do not describe the metaphor as a shipped branching-walkthrough feature. |
 | 2 | [D — Cut disc](d-cut-disc/README.md) | The boldest mass and simplest interruption. A four-pixel slot at 16 px is easy to locate without colour. | Pac-Man/C association and less specific product meaning. Shares circular vocabulary with B, although its filled centre changes the silhouette. |
 | 3 | [F — Tread](f-tread/README.md) | Best literal connection to a guided sequence; orthogonal edges suit tiny raster sizes. One continuous drawing gesture. | Stair/growth-chart readings and weaker ownership of basic geometry. More utilitarian than expressive. |
 | 4 | [G — Threshold](g-threshold/README.md) | Calm, open and easy to draw; the unequal leg lengths supply a memorable imbalance. | Headphone/lowercase-n associations; the least distance from round-1 B’s curved vocabulary. |

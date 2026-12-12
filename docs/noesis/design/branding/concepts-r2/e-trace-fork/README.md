@@ -12,6 +12,6 @@
 
 **Difference from the other proposals.** Round 1 used enclosures and linked windows; this has no enclosed space at all. It is the only branching silhouette in round 2, compared with D’s disc, F’s staircase and G’s arch.
 
-**Risks.** Can read as a plant, tuning fork or generic source-control action. The asymmetry and curve help, but the branching metaphor is widely used. It could also imply interactive branching, which is not yet a shipped walkthrough capability. At 16 px the app tile shrinks the mark further than the bare symbol; compare both in the preview. Memorability and distinctness here are design judgments, not tested recall or trademark clearance.
+**Risks.** Can read as a plant, tuning fork or generic source-control action. At 16 px, the silhouette can also read as the Greek letter mu (μ) or a “y” glyph, creating a letterform risk. The asymmetry and curve help, but the branching metaphor is widely used. It could also imply interactive branching, which is not yet a shipped walkthrough capability. At 16 px the app tile shrinks the mark further than the bare symbol; compare both in the preview. Memorability and distinctness here are design judgments, not tested recall or trademark clearance.
 
 Original hand-authored vector geometry; no copied or traced artwork. See [comparison sources and recommendation](../RECOMMENDATION.md). Concept only; founder selection is pending.
