@@ -86,7 +86,7 @@ Noesis Dark is the default dark theme. A user without an explicit `workbench.col
 - Not changed, because these files are outside the task scope:
   - `product.json` `onboardingThemes` still lists Dark 2026.
   - The web `workbench.html` dark-scheme background is still `#1f1f1f`.
-  - The main workbench bootstrap `src/vs/code/electron-browser/workbench/workbench.ts` still paints `#1E1E1E` in its OS-detected dark branch.
+- Known gap / follow-up: `src/vs/code/electron-browser/workbench/workbench.ts` lines 73–76 still paint `#1E1E1E` instead of `#111215` before the theme loads, when `window.autoDetectColorScheme` is on with a dark OS scheme and no stored splash. Deferred by the orchestrator.
 
 ## Known gaps
 
