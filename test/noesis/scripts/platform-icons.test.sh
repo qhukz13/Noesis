@@ -49,9 +49,9 @@ assert (workbench / "media/code-icon.svg").read_bytes() == (
 
 for theme, ink, opacity in (
     ("dark", "white", "0.3"),
-    ("hcDark", "white", None),
+    ("hcDark", "white", "0.2353"),
     ("light", "black", "0.1"),
-    ("hcLight", "black", None),
+    ("hcLight", "black", "0.1490"),
 ):
     source = ElementTree.parse(brand / f"logos/{ink}.svg").getroot()
     icon = ElementTree.parse(

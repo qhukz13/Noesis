@@ -15,7 +15,7 @@ bash test/noesis/scripts/platform-icons.test.sh
 
 The Linux file checks verified the 1024 px RGBA PNG against the approved bytes, decoded the 1024 px RPM XPM, compared the Windows ICO frames and tile downscales to their sources, opened the ICNS with Pillow, and checked the SVGs against the kit. XPM supports binary transparency, so conversion treats alpha below 128 as transparent. Pillow 13 emits ICNS entries for 16 and 32 pt at 2× and for 128, 256 and 512 pt at 1× and 2×. Windows and macOS integration and Linux runtime rendering remain unverified.
 
-The shared workbench accent mark also appears on light surfaces, including the custom title bar and Welcome views. Its platinum stroke needs a light-surface variant on white or near-white backgrounds. The existing dark and light letterpress opacity is defined in the SVGs, and the workbench CSS selects the theme-specific artwork.
+The shared workbench accent mark also appears on light surfaces, including the custom title bar and Welcome views. Its platinum stroke needs a light-surface variant on white or near-white backgrounds. The workbench CSS selects each letterpress SVG. The SVGs supply the opacity, retaining the standard dark and light values and approximating the former high-contrast gray fills by compositing the approved white and black inks at reduced opacity.
 
 ## Checkout and environment
 

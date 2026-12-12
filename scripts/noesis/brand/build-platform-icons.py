@@ -69,16 +69,16 @@ def main():
     workbench = ROOT / "src/vs/workbench/browser"
     copyfile(BRAND / "icons/standalone/noesis.svg", workbench / "media/code-icon.svg")
     letterpress = workbench / "parts/editor/media"
-    # Preserve the standard themes' existing SVG opacity.
+    # Keep the standard opacity and approximate the old high-contrast fills
+    # (#3C3C3C over black and #D9D9D9 over white) with the approved inks.
     for theme, ink, opacity in (
         ("dark", "white", "0.3"),
-        ("hcDark", "white", None),
+        ("hcDark", "white", "0.2353"),
         ("light", "black", "0.1"),
-        ("hcLight", "black", None),
+        ("hcLight", "black", "0.1490"),
     ):
         mark = (BRAND / f"logos/{ink}.svg").read_bytes()
-        if opacity is not None:
-            mark = mark.replace(b"<svg ", f'<svg opacity="{opacity}" '.encode("ascii"), 1)
+        mark = mark.replace(b"<svg ", f'<svg opacity="{opacity}" '.encode("ascii"), 1)
         (letterpress / f"letterpress-{theme}.svg").write_bytes(mark)
 
 
