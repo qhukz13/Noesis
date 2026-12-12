@@ -19,7 +19,7 @@ Noesis Dark is a declarative built-in theme based on the approved 02-C Accent pa
 | Translucent overlays | Diff uses green and red tints. Search uses amber and reference matches use steel blue. The walkthrough uses the existing `editor.findRangeHighlightBackground` and `editor.findRangeHighlightBorder`, plus `editorInfo.foreground` for the gutter. |
 | Chat | Neutral backgrounds and borders for requests, status elements and inline inputs. Steel-blue overlays for request bubbles, light-blue slash commands and semantic colors for changes and session status. |
 
-Two draft editor selection overlays used RGB bases outside the token set. The implementation uses `selection` and `mutedText` as their bases and preserves the draft opacity levels. [Approved tokens](../../../../resources/noesis/brand/palette/tokens.json) · [Theme draft](../../../../resources/noesis/brand/theme/noesis-dark.draft-color-theme.json)
+Two draft editor selection overlays used RGB bases outside the token set. The active selection uses steel blue at 22% opacity. It composites to approximately `#27303D` on the editor, giving it more separation from the line highlight while keeping muted comments above 4.5:1 on the editor background. The inactive selection uses `mutedText` at the draft opacity. [Approved tokens](../../../../resources/noesis/brand/palette/tokens.json) · [Theme draft](../../../../resources/noesis/brand/theme/noesis-dark.draft-color-theme.json)
 
 ## Terminal ANSI
 
@@ -33,6 +33,8 @@ Two draft editor selection overlays used RGB bases outside the token set. The im
 | Magenta | `secondaryText` at 80% | `silver` |
 | Cyan | `blueGray` at 80% | `blueGray` |
 | White | `secondaryText` | `primaryText` |
+
+The draft assigns the lighter `focus` color to regular blue. This theme moves it to bright blue and uses `accent` for regular blue, giving both slots distinct solid values in the same hue family. The draft's solid red, green and yellow move to the bright slots. Their regular counterparts use 80% opacity so they can retain those hues at a lower intensity within the approved palette, which has one solid token per hue. Terminal renderers can reduce or remove this distinction.
 
 ## Computed contrast
 
@@ -65,7 +67,7 @@ Run `node --test test/noesis/scripts/theme-noesis.test.mjs` to recompute the rat
 | Inline chat text | 14.03:1 |
 | Chat slash command | 6.48:1 |
 | Walkthrough comment | 5.01:1 |
-| Selected editor comment | 5.43:1 |
+| Selected editor comment | 4.53:1 |
 
 ## Known gaps
 
