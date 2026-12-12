@@ -355,6 +355,10 @@
 			"project": "vscode-workbench"
 		},
 		{
+			"name": "vs/workbench/contrib/noesisPerformance",
+			"project": "vscode-workbench"
+		},
+		{
 			"name": "vs/workbench/contrib/welcomeDialog",
 			"project": "vscode-workbench"
 		},
