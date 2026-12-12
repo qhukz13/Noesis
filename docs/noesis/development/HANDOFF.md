@@ -1,6 +1,6 @@
 # Noesis — engineering handoff
 
-Updated: 2026-12-07 · **v0.2.1 released to `main` (`noesis-v0.2.1` → `f3322811a02`)**
+Updated: 2026-12-12 · **Current milestone: v0.2.2 Product Identity (02-C Accent)**
 
 [CURRENT_TASK](CURRENT_TASK.md) is the scope authority.
 
@@ -32,16 +32,16 @@ Manual, by the founder (agents need no credentials or tokens; see [COPILOT](../r
 
 **NA-05 done, on `orch/integration` only (`bd78a466d04`, 2026-12-07; not yet in `main` or any tag, goes to `main` in the next release PR):** `test/noesis/e2e/native.e2e.mjs` with the test extension `test/noesis/fixtures/native/lm-vendor-extension` (finalized `vscode.lm` API, vendor `noesis-e2e`, no network). Orchestrator run in the real built app, on the task commit and on the merged integration tree: scenarios g–k all passed — g: in-process `noesis-fixture` vendor via **Noesis: Select Explain Model** writing user settings, no consent; h: extension vendor, consent dialog shown, Cancel → 0 provider requests; i: consent Send once → preview and all 3 steps while the provider streamed 4 text + 2 data parts (data dropped in the real app), exactly 1 request, system+user roles, no tools; j: cancelling a hanging request → no preview, no error, provider observed cancellation; k: workspace copies byte-identical. Not covered: `thinking` parts (not in the finalized extension API; unit tests only); GitHub Copilot is deliberately excluded (`VSCODE_SKIP_BUILTIN_EXTENSIONS`); still no automated real-model test.
 
-**No new feature task is authorized.** Candidates awaiting founder direction: product branding (direction undecided) and v0.3 Interactive understanding. See [CURRENT_TASK](CURRENT_TASK.md).
+**v0.2.2 Product Identity is authorized.** BRAND-01 (brand assets and kit documentation) and BRAND-03a (platform icons and in-app mark) are complete on `orch/integration`. See [CURRENT_TASK](CURRENT_TASK.md) for the approved workstreams and the performance and keyring authorizations.
 
-No second chat system, custom plugin system or marketplace. Live Mode is not implemented; product branding is a later small task. Manual VSIX exists, but no gallery is configured and Open VSX is not configured or tested. See [RELEASING](RELEASING.md) for release merges and cleanup.
+No second chat system, custom plugin system or marketplace. Manual VSIX exists, but no gallery is configured and Open VSX is not configured or tested. See [RELEASING](RELEASING.md) for release merges and cleanup.
 
 ## Pending founder decisions
 
-Decided 2026-12-05: AI provider = GitHub Copilot; commit identity = founder email; repository independence = standalone `qhukz13/Noesis` (old fork renamed `qhukz13/Noesis-fork`). Still open:
+Decided 2026-12-05: AI provider = GitHub Copilot; commit identity = founder email; repository independence = standalone `qhukz13/Noesis` (old fork renamed `qhukz13/Noesis-fork`). On 2026-12-12 the founder approved **02-C Accent** as the Noesis identity and primary logo.
 
-- **Worktree/branch cleanup:** grouped deletion proposals require explicit founder approval under [RELEASING](RELEASING.md#task-cleanup).
-- **Branding direction:** the product is still branded Code - OSS; direction for the later branding task is undecided.
+- **Worktree/branch cleanup.** The founder still needs to run the cleanup scripts. Grouped deletion proposals require explicit founder approval under [RELEASING](RELEASING.md#task-cleanup).
+- **Branding release merge.** “Wait for founder approval before merging the branding release into main.”
 
 ## Demo
 
@@ -52,9 +52,9 @@ Stale demo: open stale.walkthrough.json and go to step 2; or edit a cited file w
 ## Known limitations
 
 - No branches/follow-ups, persistence or diagrams.
-- On Linux without an OS keyring the GitHub sign-in does not persist across restarts (VS Code's `--password-store=basic` is a user choice, not a Noesis default).
+- On Linux without an OS keyring, GitHub sign-in persistence across restarts requires an alternative password store. Under KR-01, the dev launcher defaults to `--password-store=basic` with a `NOESIS_PASSWORD_STORE` override.
 - Only Copilot "Auto" has been exercised with a real model; no automated real-model test; OpenAI-compatible adapter untested against a real endpoint.
-- Product branding is still Code - OSS. Live Mode is not implemented.
+- Live Mode is not implemented.
 - Walkthrough-opened tabs stay open after Stop (founder decision).
 - Highlight removal can lag ~0.65 s in unfocused/automated windows (paint latency; e2e waits up to 2 s).
 - Emoji glyph missing in the system font, rendering as a box.
