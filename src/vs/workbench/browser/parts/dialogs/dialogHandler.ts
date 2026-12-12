@@ -10,15 +10,17 @@ import { IMarkdownString } from '../../../../base/common/htmlContent.js';
 import { ILayoutService } from '../../../../platform/layout/browser/layoutService.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
 import Severity from '../../../../base/common/severity.js';
-import { Dialog, DialogContentsAlignment, IDialogResult } from '../../../../base/browser/ui/dialog/dialog.js';
+import { Dialog, DialogContentsAlignment, IDialogOptions, IDialogResult } from '../../../../base/browser/ui/dialog/dialog.js';
 import { DisposableStore } from '../../../../base/common/lifecycle.js';
 import { IKeybindingService } from '../../../../platform/keybinding/common/keybinding.js';
 import { IClipboardService } from '../../../../platform/clipboard/common/clipboardService.js';
 import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
 import { IMarkdownRendererService, openLinkFromMarkdown } from '../../../../platform/markdown/browser/markdownRenderer.js';
 import { IOpenerService } from '../../../../platform/opener/common/opener.js';
+import { IProductService } from '../../../../platform/product/common/productService.js';
 import { createWorkbenchDialogOptions } from './dialog.js';
 import { IHostService } from '../../../services/host/browser/host.js';
+import './media/aboutDialog.css';
 
 export class BrowserDialogHandler extends AbstractDialogHandler {
 
@@ -40,6 +42,7 @@ export class BrowserDialogHandler extends AbstractDialogHandler {
 		@IOpenerService private readonly openerService: IOpenerService,
 		@IMarkdownRendererService private readonly markdownRendererService: IMarkdownRendererService,
 		@IHostService private readonly hostService: IHostService,
+		@IProductService private readonly productService: IProductService,
 	) {
 		super();
 	}
@@ -75,6 +78,9 @@ export class BrowserDialogHandler extends AbstractDialogHandler {
 	}
 
 	async about(title: string, details: string, detailsToCopy: string): Promise<void> {
+		const renderIcon = this.productService.noesisVersion ? (container: HTMLElement) => {
+			container.classList.add('noesis-about-icon');
+		} : undefined;
 
 		const { button } = await this.doShow(
 			Severity.Info,
@@ -84,7 +90,7 @@ export class BrowserDialogHandler extends AbstractDialogHandler {
 				localize('ok', "OK")
 			],
 			details,
-			1
+			1, undefined, undefined, undefined, undefined, renderIcon
 		);
 
 		if (button === 0) {
@@ -97,7 +103,7 @@ export class BrowserDialogHandler extends AbstractDialogHandler {
 		return openLinkFromMarkdown(this.openerService, link, mdStr.isTrusted, true /* skip URL validation to prevent another dialog from showing which is unsupported */);
 	}
 
-	private async doShow(type: Severity | DialogType | undefined, message: string, buttons?: string[], detail?: string | IMarkdownString, cancelId?: number, checkbox?: ICheckbox, inputs?: IInputElement[], customOptions?: ICustomDialogOptions, token?: CancellationToken): Promise<IDialogResult> {
+	private async doShow(type: Severity | DialogType | undefined, message: string, buttons?: string[], detail?: string | IMarkdownString, cancelId?: number, checkbox?: ICheckbox, inputs?: IInputElement[], customOptions?: ICustomDialogOptions, token?: CancellationToken, renderIcon?: IDialogOptions['renderIcon']): Promise<IDialogResult> {
 		const dialogDisposables = new DisposableStore();
 
 		// A Markdown `detail` is rendered ahead of time into a plain element:
@@ -129,6 +135,7 @@ export class BrowserDialogHandler extends AbstractDialogHandler {
 				cancelId,
 				type: this.getDialogType(type),
 				renderBody,
+				renderIcon,
 				icon: customOptions?.icon,
 				alignment: customOptions?.alignment === 'vertical' ? DialogContentsAlignment.Vertical : DialogContentsAlignment.Horizontal,
 				disableCloseAction: customOptions?.disableCloseAction,

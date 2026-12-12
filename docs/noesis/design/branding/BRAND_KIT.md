@@ -86,11 +86,16 @@ The flat sRGB hex tokens are copied from [tokens.json](../../../../resources/noe
 
 Inter and IBM Plex Mono use the SIL Open Font License 1.1. Font files are not bundled. The app will use system fonts. The wordmarks and GitHub headers use outlined text and require no font loading.
 
+## Implemented surfaces
+
+- The Welcome header uses the product name in system type, the standalone accent mark in dark themes, and the localized Noesis tagline.
+- Browser and desktop About dialogs include the localized tagline alongside the version details and Code - OSS attribution. The custom About dialog uses the near-black icon tile across themes.
+
 ## Not implemented by design
 
 - The “Ask about these lines…” input, “Model / Auto” selector and “Current path” panel are illustrative mockup features. They are not current functionality.
 - Mockup code, test output and walkthrough content are illustrative.
-- Workbench branding, launcher and browser icons, platform packaging, README headers and theme registration are deferred to integration tasks.
+- README headers and theme registration are deferred to their integration tasks.
 
 ## SHA-256
 

@@ -1,0 +1,12 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+.monaco-dialog-box .dialog-message-row > .dialog-icon.custom-icon.noesis-about-icon {
+	align-self: flex-start;
+	width: 32px;
+	height: 32px;
+	margin-inline-end: 8px;
+	background: url('../../../media/noesis-about-icon.svg') center / contain no-repeat;
+}
