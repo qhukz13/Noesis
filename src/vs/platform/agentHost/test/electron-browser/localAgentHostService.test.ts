@@ -194,7 +194,7 @@ suite('LocalAgentHostServiceClient events', () => {
 	test('root state subscribers attached before an on-demand start see the started host state', () => {
 		const { service, setRootState } = createService();
 		const rootState = service.rootState;
-		const seen: (RootState | undefined)[] = [];
+		const seen: (RootState | Error | undefined)[] = [];
 		disposables.add(rootState.onDidChange(() => seen.push(rootState.value)));
 		assert.strictEqual(rootState.value, undefined);
 
