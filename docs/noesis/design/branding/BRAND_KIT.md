@@ -89,13 +89,14 @@ Inter and IBM Plex Mono use the SIL Open Font License 1.1. Font files are not bu
 ## Implemented surfaces
 
 - The Welcome header uses the product name in system type, the standalone accent mark in dark themes, and the localized Noesis tagline.
-- Browser and desktop About dialogs include the localized tagline alongside the version details and Code - OSS attribution. The custom About dialog uses the near-black icon tile across themes.
+- Browser and desktop About dialogs display the localized tagline alongside the version details and Code - OSS attribution. About’s Copy action preserves the existing diagnostic text. The custom About dialog uses the near-black icon tile across themes.
+- BRAND-03a integrated the platform icons and the in-app mark.
 
 ## Not implemented by design
 
 - The “Ask about these lines…” input, “Model / Auto” selector and “Current path” panel are illustrative mockup features. They are not current functionality.
 - Mockup code, test output and walkthrough content are illustrative.
-- README headers and theme registration are deferred to their integration tasks.
+- Platform packaging, README headers and theme registration are tracked in their respective integration tasks.
 
 ## SHA-256
 

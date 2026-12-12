@@ -28,7 +28,7 @@ export function createNativeAboutDialogDetails(productService: IProductService, 
 	const getDetails = (useAgo: boolean): string => {
 		if (productService.noesisVersion) {
 			return localize({ key: 'noesisAboutDetail', comment: ['Noesis, Code - OSS, Electron, Chromium, Node.js, V8 and Copilot are product names that need no translation'] },
-				"AI writes code. Humans should still understand it.\n\nNoesis: {0}\nCode - OSS: {1}\nCommit: {2}\nDate: {3}\nElectron: {4}\nElectronBuildId: {5}\nChromium: {6}\nNode.js: {7}\nV8: {8}\n@github/copilot: {9}\n@microsoft/copilot-sdk: {10}\nOS: {11}\nBuilt on Code - OSS (MIT License)",
+				"Noesis: {0}\nCode - OSS: {1}\nCommit: {2}\nDate: {3}\nElectron: {4}\nElectronBuildId: {5}\nChromium: {6}\nNode.js: {7}\nV8: {8}\n@github/copilot: {9}\n@microsoft/copilot-sdk: {10}\nOS: {11}\nBuilt on Code - OSS (MIT License)",
 				productService.noesisVersion,
 				version,
 				productService.commit || 'Unknown',
@@ -64,7 +64,7 @@ export function createNativeAboutDialogDetails(productService: IProductService, 
 
 	return {
 		title: productService.nameLong,
-		details: details,
+		details: productService.noesisVersion ? localize('noesisAboutTagline', "AI writes code. Humans should still understand it.\n\n{0}", details) : details,
 		detailsToCopy: detailsToCopy
 	};
 }

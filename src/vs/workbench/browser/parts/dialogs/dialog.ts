@@ -56,7 +56,7 @@ export function createBrowserAboutDialogDetails(productService: IProductService)
 	const detailString = (useAgo: boolean): string => {
 		if (productService.noesisVersion) {
 			return localize({ key: 'noesisAboutDetail', comment: ['Noesis and Code - OSS are product names that need no translation'] },
-				"AI writes code. Humans should still understand it.\n\nNoesis: {0}\nCode - OSS: {1}\nCommit: {2}\nDate: {3}\nBrowser: {4}\nBuilt on Code - OSS (MIT License)",
+				"Noesis: {0}\nCode - OSS: {1}\nCommit: {2}\nDate: {3}\nBrowser: {4}\nBuilt on Code - OSS (MIT License)",
 				productService.noesisVersion,
 				productService.version || 'Unknown',
 				productService.commit || 'Unknown',
@@ -78,7 +78,7 @@ export function createBrowserAboutDialogDetails(productService: IProductService)
 
 	return {
 		title: productService.nameLong,
-		details: details,
+		details: productService.noesisVersion ? localize('noesisAboutTagline', "AI writes code. Humans should still understand it.\n\n{0}", details) : details,
 		detailsToCopy: detailsToCopy
 	};
 }
