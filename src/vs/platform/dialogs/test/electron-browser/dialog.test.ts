@@ -40,6 +40,7 @@ suite('Dialog', () => {
 				copilotVersions: { runtime: '1.0.84', sdk: '0.1.23' }
 			};
 			const expectedDetails = (useAgo: boolean) => [
+				...(noesisVersion && useAgo ? ['AI writes code. Humans should still understand it.', ''] : []),
 				...(noesisVersion ? ['Noesis: 0.2.2', 'Code - OSS: 1.149.0 (user setup)'] : ['Version: 1.149.0 (user setup)']),
 				'Commit: test-commit',
 				`Date: ${date}${useAgo ? ' (' + fromNow(new Date(date), true) + ')' : ''}`,

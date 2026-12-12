@@ -78,7 +78,7 @@ export function createBrowserAboutDialogDetails(productService: IProductService)
 
 	return {
 		title: productService.nameLong,
-		details: details,
+		details: productService.noesisVersion ? localize('noesisAboutTagline', "AI writes code. Humans should still understand it.\n\n{0}", details) : details,
 		detailsToCopy: detailsToCopy
 	};
 }

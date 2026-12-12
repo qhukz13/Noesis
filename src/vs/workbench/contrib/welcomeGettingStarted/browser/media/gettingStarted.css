@@ -70,6 +70,24 @@
 	white-space: nowrap;
 }
 
+.monaco-workbench .part.editor > .content .gettingStartedContainer .header > .product-name {
+	display: flex;
+	align-items: center;
+	line-height: normal;
+}
+
+.monaco-workbench .part.editor > .content .gettingStartedContainer .product-name > .noesis-mark {
+	display: none;
+}
+
+.monaco-workbench:is(.vs-dark, .hc-black) .part.editor > .content .gettingStartedContainer .product-name > .noesis-mark {
+	display: block;
+	flex: 0 0 24px;
+	height: 24px;
+	margin: 6px;
+	background: url('../../../../browser/media/code-icon.svg') center / contain no-repeat;
+}
+
 .monaco-workbench .part.editor > .content .gettingStartedContainer .title {
 	margin-top: 1em;
 	margin-bottom: 1em;
@@ -194,6 +212,11 @@
 .monaco-workbench .part.editor > .content .gettingStartedContainer .gettingStartedSlideCategories > .gettingStartedCategoriesContainer > .header {
 	grid-area: header;
 	align-self: end;
+}
+
+.monaco-workbench .part.editor > .content .gettingStartedContainer .gettingStartedSlideCategories > .gettingStartedCategoriesContainer > .header > .subtitle {
+	font-size: 16px;
+	line-height: 1.4;
 }
 
 .monaco-workbench .part.editor > .content .gettingStartedContainer .gettingStartedSlideCategories > .gettingStartedCategoriesContainer > .footer {
@@ -980,12 +1003,13 @@
 }
 
 .monaco-workbench .part.editor > .content .gettingStartedContainer .gettingStartedSlideCategories > .gettingStartedCategoriesContainer.agents-window-graphic-shown > .header > .product-name {
-	/* Without the tagline below it, the title needs its own line height so that it isn't clipped. */
-	padding: 0 0 var(--vscode-spacing-size80);
-	line-height: normal;
+	padding: 0;
 }
 
-.monaco-workbench .part.editor > .content .gettingStartedContainer .gettingStartedSlideCategories > .gettingStartedCategoriesContainer.agents-window-graphic-shown > .header > .subtitle,
+.monaco-workbench .part.editor > .content .gettingStartedContainer .gettingStartedSlideCategories > .gettingStartedCategoriesContainer.agents-window-graphic-shown > .header > .subtitle {
+	margin-block: 0 var(--vscode-spacing-size80);
+}
+
 .monaco-workbench .part.editor > .content .gettingStartedContainer .gettingStartedSlideCategories > .gettingStartedCategoriesContainer.agents-window-graphic-dropped > .footer > .agents-banner > .agents-window-graphic-container {
 	display: none;
 }
