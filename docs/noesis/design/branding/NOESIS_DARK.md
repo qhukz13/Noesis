@@ -26,15 +26,15 @@ Two draft editor selection overlays used RGB bases outside the token set. The ac
 | Slot | Regular | Bright |
 | --- | --- | --- |
 | Black | `border` | `mutedText` |
-| Red | `error` | `warning` at 90%. Amber keeps a warm hue and shares its base with regular yellow. |
-| Green | `success` | `blueGray` at 90%. It provides a cool, light alternative to sage and shares its base with regular cyan. |
-| Yellow | `warning` | `silver` at 90%. Silver gives it a lighter neutral and shares its base with regular magenta. |
-| Blue | `accent` | `focus` |
-| Magenta | `silver` | `error` at 90%. Rose is the closest approved hue and shares its base with regular red. |
-| Cyan | `blueGray` | `success` at 90%. Sage gives it a green shift and shares its base with regular green. |
+| Red | `error` | `error` |
+| Green | `success` | `success` |
+| Yellow | `warning` | `warning` |
+| Blue | `focus` | `focus` |
+| Magenta | `silver` | `silver` |
+| Cyan | `blueGray` | `blueGray` |
 | White | `secondaryText` | `primaryText` |
 
-Regular red, green and yellow retain the draft's solid values. The draft's `focus` blue moves to bright blue, with `accent` providing a darker regular blue. Each bank and each regular/bright pair uses distinct RGB bases. Five bright slots reuse the base of a different regular slot to keep the mapping legible on a dark terminal within the approved palette. Their 90% opacity distinguishes those cross-bank matches when the renderer honors alpha.
+The orchestrator decision on 2026-12-12 keeps the draft's regular values and gives each bright chromatic slot its regular value because the approved palette has one solid value per hue. Silver fills the magenta slot because the palette has no magenta. All ANSI slots are opaque.
 
 ## Computed contrast
 
@@ -71,7 +71,6 @@ Run `node --test test/noesis/scripts/theme-noesis.test.mjs` to recompute the rat
 
 ## Known gaps
 
-- The sibling-style `.vscodeignore` to exclude `cgmanifest.json` from packaging is pending as an orchestrator follow-up.
-- The palette has no magenta hue or second green, red or yellow swatch, so some bright slots shift hue. If the renderer discards alpha, a few slots from different banks share a color. ANSI black is a dark background swatch and has low raw contrast as text. Arbitrary ANSI foreground and background combinations depend on terminal output and its minimum contrast setting.
+- ANSI black is a dark background swatch and has low raw contrast as text. Arbitrary ANSI foreground and background combinations depend on terminal output and its minimum contrast setting.
 - Language providers and extension-contributed surfaces can supply further token rules, decorations and fallbacks. The checks cover the theme's declared values and representative text pairs.
 - The real-app visual review remains with the orchestrator, including terminal rendering, stacked editor overlays and walkthrough playback. Default-theme activation is tracked in BRAND-04b.

@@ -57,20 +57,23 @@ test('primary controls, selected rows, and status colors preserve their roles', 
 	const gitColors = gitStates.map(state => colors[`gitDecoration.${state}ResourceForeground`]);
 	assert.ok(gitColors.every(Boolean));
 	assert.equal(new Set(gitColors).size, gitStates.length);
+});
 
-	const ansiSlots = ['Black', 'Red', 'Green', 'Yellow', 'Blue', 'Magenta', 'Cyan', 'White'];
-	const ansiColors = ansiSlots.flatMap(slot => [
-		colors[`terminal.ansi${slot}`], colors[`terminal.ansiBright${slot}`],
-	]);
-	assert.ok(ansiColors.every(Boolean));
-	assert.equal(new Set(ansiColors).size, 16);
-	const regularBases = ansiSlots.map(slot => colors[`terminal.ansi${slot}`].slice(0, 7).toUpperCase());
-	const brightBases = ansiSlots.map(slot => colors[`terminal.ansiBright${slot}`].slice(0, 7).toUpperCase());
-	assert.equal(new Set(regularBases).size, ansiSlots.length, 'Regular ANSI slots use distinct RGB bases');
-	assert.equal(new Set(brightBases).size, ansiSlots.length, 'Bright ANSI slots use distinct RGB bases');
-	for (const [index, slot] of ansiSlots.entries()) {
-		assert.notEqual(regularBases[index], brightBases[index], `Regular and bright ANSI ${slot} use distinct RGB bases`);
+test('terminal ANSI colors are opaque and share a value within each chromatic pair', () => {
+	const chromaticSlots = ['Red', 'Green', 'Yellow', 'Blue', 'Magenta', 'Cyan'];
+	const ansiEntries = Object.entries(colors).filter(([id]) => id.startsWith('terminal.ansi'));
+	assert.equal(ansiEntries.length, 16);
+	for (const [id, value] of ansiEntries) {
+		assert.match(value, /^#[0-9a-f]{6}$/i, `${id} must be opaque`);
 	}
+	const distinctSlots = [...chromaticSlots, 'White', 'BrightWhite'];
+	const distinctColors = distinctSlots.map(slot => colors[`terminal.ansi${slot}`].toUpperCase());
+	assert.equal(new Set(distinctColors).size, distinctSlots.length);
+	for (const slot of chromaticSlots) {
+		assert.equal(colors[`terminal.ansiBright${slot}`], colors[`terminal.ansi${slot}`], slot);
+	}
+	assert.equal(colors['terminal.ansiBlack'], palette.border);
+	assert.equal(colors['terminal.ansiBrightBlack'], palette.mutedText);
 });
 
 const pairs = [
