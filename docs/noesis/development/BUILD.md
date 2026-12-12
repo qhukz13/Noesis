@@ -2,6 +2,21 @@
 
 Historical Phase 1 status: **Complete — build, UI edit/save and clean shutdown verified** · Recorded: 2026-11-29 · Task: P1-001
 
+## Icons
+
+The approved Astra 02-C Accent assets live in `resources/noesis/brand/`. The platform icons use the near-black PNG exports, including the dedicated 16 and 24 px artwork in the Windows ICO. The workbench uses the standalone accent mark and the white and black letterpress artwork. [Brand kit](../design/branding/BRAND_KIT.md)
+
+Regenerate the assets offline with Pillow 13.
+
+```bash
+python3 scripts/noesis/brand/build-platform-icons.py
+bash test/noesis/scripts/platform-icons.test.sh
+```
+
+The Linux file checks verified the 1024 px RGBA PNG against the approved bytes, decoded the 1024 px RPM XPM, compared the Windows ICO frames and tile downscales to their sources, opened the ICNS with Pillow, and checked the SVGs against the kit. XPM supports binary transparency, so conversion treats alpha below 128 as transparent. Pillow 13 emits ICNS entries for 16 and 32 pt at 2× and for 128, 256 and 512 pt at 1× and 2×. Windows and macOS integration and Linux runtime rendering remain unverified.
+
+The shared workbench accent mark also appears on light surfaces, including the custom title bar and Welcome views. Its platinum stroke needs a light-surface variant on white or near-white backgrounds. The existing dark and light letterpress opacity is defined in the SVGs, and the workbench CSS selects the theme-specific artwork.
+
 ## Checkout and environment
 
 Repository: `/home/qhukz/Projects/Noesis`; origin: `https://github.com/qhukz13/Noesis`. Baseline `c8678e0d2a3aaff080b1f64a3637d067badece7e` adds documentation over upstream `f37e18ef4e3ac13a1500ee8c7ef7c580aa032496`. No upstream source, license or product branding changed.
