@@ -69,6 +69,18 @@ Run `node --test test/noesis/scripts/theme-noesis.test.mjs` to recompute the rat
 | Walkthrough comment | 5.01:1 |
 | Selected editor comment | 4.53:1 |
 
+## Default theme
+
+Noesis Dark is the default dark theme. A user without an explicit `workbench.colorTheme` gets it, and any theme the user has set is kept. Light, high contrast and OS-preference behaviour stay as upstream. The web default is still Light 2026, as upstream.
+
+- `ThemeSettingDefaults.COLOR_THEME_DARK` is now `'Noesis Dark'`, the id contributed by `vscode.theme-noesis`. The new `COLOR_THEME_DARK_FALLBACK` is the upstream `'Dark 2026'`. See `src/vs/workbench/services/themes/common/workbenchThemeService.ts`. The defaults of `workbench.colorTheme` (desktop) and `workbench.preferredDarkColorTheme` follow this constant in `common/themeConfiguration.ts`, which needed no edit.
+- The legacy ids `Experimental Dark` and `VS Code Dark` still migrate to `'Dark 2026'`, as upstream. A migration never writes `'Noesis Dark'` and never rewrites an explicit current id.
+- Fallback lives in the new `src/vs/workbench/services/themes/common/noesisDefaultTheme.ts`. `findDefaultColorTheme` returns Noesis Dark, or Dark 2026 if Noesis Dark is disabled or removed. Startup and theme-removal handling in `browser/workbenchThemeService.ts` use it. If the default theme itself goes away while the setting is still default, Noesis shows the fallback without writing settings and switches back once the theme returns.
+- The pre-load colours come from `NOESIS_DARK_INITIAL_COLORS` in `noesisDefaultTheme.ts`, copied from the theme JSON and kept in sync by a unit test.
+- The main-process window background is `DEFAULT_BG_DARK = '#111215'`, the Noesis Dark `editor.background`. It is used before the renderer stores its own splash. See `src/vs/platform/theme/electron-main/themeMainServiceImpl.ts`.
+- Tests: `src/vs/workbench/services/themes/test/common/workbenchThemeService.test.ts` covers the default, explicit settings, fallback and migration. `test/node/noesisDefaultTheme.test.ts` checks the manifest id and the colour sync.
+- Not changed, because these files are outside the task scope: `product.json` `onboardingThemes` still lists Dark 2026. The web `workbench.html` dark-scheme background is still `#1f1f1f`. The generic `vs-dark` shell colours in the sessions and workbench bootstrap are still `#1E1E1E`.
+
 ## Known gaps
 
 - ANSI black is a dark background swatch and has low raw contrast as text. Arbitrary ANSI foreground and background combinations depend on terminal output and its minimum contrast setting.

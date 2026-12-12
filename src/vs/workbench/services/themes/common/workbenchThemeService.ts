@@ -40,7 +40,10 @@ export enum ThemeSettings {
 }
 
 export namespace ThemeSettingDefaults {
-	export const COLOR_THEME_DARK = 'Dark 2026';
+	/** Noesis: default dark theme for new installations (built-in extension `vscode.theme-noesis`). */
+	export const COLOR_THEME_DARK = 'Noesis Dark';
+	/** Noesis: upstream dark default, used when 'Noesis Dark' is unavailable and as the target of legacy id migrations. */
+	export const COLOR_THEME_DARK_FALLBACK = 'Dark 2026';
 	export const COLOR_THEME_LIGHT = 'Light 2026';
 	export const COLOR_THEME_HC_DARK = 'Default High Contrast';
 	export const COLOR_THEME_HC_LIGHT = 'Default High Contrast Light';
@@ -62,7 +65,8 @@ export function migrateThemeSettingsId(settingsId: string): string {
 		case 'Default Light+': return 'Light+';
 		case 'Experimental Dark':
 		case 'VS Code Dark':
-			return ThemeSettingDefaults.COLOR_THEME_DARK;
+			// Noesis: keep the upstream target; an explicit legacy choice is never rewritten to 'Noesis Dark'
+			return ThemeSettingDefaults.COLOR_THEME_DARK_FALLBACK;
 		case 'Experimental Light':
 		case 'VS Code Light':
 			return ThemeSettingDefaults.COLOR_THEME_LIGHT;
