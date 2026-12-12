@@ -39,6 +39,7 @@ import './codexCustomizationSettings.contribution.js';
 import './agentSessions/computerUseHelperApp.contribution.js';
 import './agentSessions/agentsMode.contribution.js';
 import './actions/chatAppWindowScreenshotActions.js';
+import './noesisAgentHostOnDemand.contribution.js'; // Noesis: start the Agent Host on first use of chat or agent sessions
 import { AgentSessionProviders, getAgentSessionProviderName } from '../browser/agentSessions/agentSessions.js';
 import { IAgentSessionsService } from '../browser/agentSessions/agentSessionsService.js';
 import { ChatViewPaneTarget, IChatWidgetService } from '../browser/chat.js';

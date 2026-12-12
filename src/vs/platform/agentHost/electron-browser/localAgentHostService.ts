@@ -240,13 +240,24 @@ export class LocalAgentHostServiceClient extends Disposable implements IAgentHos
 	private readonly _authenticationPending: ISettableObservable<boolean> = observableValue('authenticationPending', true);
 	readonly authenticationPending: IObservable<boolean> = this._authenticationPending;
 	private _authenticationSettled = false;
-	private readonly _noopRootState: IAgentSubscription<RootState> = {
-		value: undefined,
-		verifiedValue: undefined,
-		onDidChange: Event.None,
-		onWillApplyAction: Event.None,
-		onDidApplyAction: Event.None,
-	};
+
+	// Noesis: the agent host can start on demand, after consumers have read
+	// `rootState`. Expose one stable root-state view whose events relay the
+	// protocol client's root subscription once it exists, so early subscribers
+	// still see agents appear.
+	private readonly _rootStateOnDidChange = this._register(new Relay<RootState>());
+	private readonly _rootStateOnDidError = this._register(new Relay<Error>());
+	private readonly _rootStateOnWillApplyAction = this._register(new Relay<ActionEnvelope>());
+	private readonly _rootStateOnDidApplyAction = this._register(new Relay<ActionEnvelope>());
+	private readonly _lazyRootState: IAgentSubscription<RootState> = createLazyRootState(
+		() => this._protocolClient?.rootState,
+		this._rootStateOnDidChange.event,
+		this._rootStateOnDidError.event,
+		this._rootStateOnWillApplyAction.event,
+		this._rootStateOnDidApplyAction.event,
+	);
+	/** Noesis: whether a client request may start the agent host on demand. */
+	private _onDemandStartGate: (() => boolean) | undefined;
 
 	constructor(
 		private readonly _clientInfo: Implementation,
@@ -305,6 +316,12 @@ export class LocalAgentHostServiceClient extends Disposable implements IAgentHos
 			this._onDidReceiveOtlpLogs.input = this._protocolClient.onDidReceiveOtlpLogs;
 			this._artifactIntegrationUpdates.input = this._protocolClient.artifactIntegrationTransport.onDidUpdate;
 			this._artifactIntegrationReset.input = this._protocolClient.artifactIntegrationTransport.onDidReset;
+			// Noesis: feed the stable root-state view (see `_lazyRootState`).
+			const rootState = this._protocolClient.rootState;
+			this._rootStateOnDidChange.input = rootState.onDidChange;
+			this._rootStateOnDidError.input = rootState.onDidError ?? Event.None;
+			this._rootStateOnWillApplyAction.input = rootState.onWillApplyAction;
+			this._rootStateOnDidApplyAction.input = rootState.onDidApplyAction;
 			this._register(this._protocolClient.onDidChangeConnectionState(state => this._handleConnectionState(state)));
 			this._register(this._protocolClient.onDidFatalClose(() => {
 				if (!this._didConnectInitially) {
@@ -416,7 +433,25 @@ export class LocalAgentHostServiceClient extends Disposable implements IAgentHos
 		}
 	}
 
+	/**
+	 * Noesis: lets a request that needs the agent host start it when it was
+	 * not prewarmed. `gate` is consulted on each such request; return `false`
+	 * to keep the upstream behaviour of failing until the host was started.
+	 */
+	setOnDemandStartGate(gate: (() => boolean) | undefined): void {
+		this._onDemandStartGate = gate;
+	}
+
+	/** Noesis: starts the agent host for a request when the on-demand gate allows it. */
+	private _startOnDemand(): void {
+		if (!this._protocolClient && !this._store.isDisposed && this._onDemandStartGate?.()) {
+			this._logService.info(`${LOG_PREFIX} Starting agent host on demand for a client request`);
+			this.startAgentHost();
+		}
+	}
+
 	private _requireClient(): AgentHostProtocolClient {
+		this._startOnDemand(); // Noesis
 		if (!this._protocolClient) {
 			throw new Error('Local agent host is not connected.');
 		}
@@ -443,7 +478,7 @@ export class LocalAgentHostServiceClient extends Disposable implements IAgentHos
 	}
 
 	get rootState(): IAgentSubscription<RootState> {
-		return this._protocolClient?.rootState ?? this._noopRootState;
+		return this._lazyRootState; // Noesis: stable across an on-demand start
 	}
 
 	getSubscription<T extends StateComponents>(kind: T, resource: URI, owner: string): IReference<IAgentSubscription<ComponentToState[T]>> {
@@ -475,7 +510,10 @@ export class LocalAgentHostServiceClient extends Disposable implements IAgentHos
 	}
 
 	dispatchConfirmed<T>(channel: string, subscription: IAgentSubscription<T>, action: SessionAction | ChatAction | TerminalAction | ClientChangesetAction | ClientAnnotationsAction | ClientAutomationAction | ClientAutomationRunAction | IRootConfigChangedAction, token: CancellationToken): Promise<ActionEnvelope> {
-		return this._requireClient().dispatchConfirmed(channel, subscription, action, token);
+		const client = this._requireClient();
+		// Noesis: the protocol client matches the held root subscription by identity.
+		const held = subscription === this._lazyRootState ? client.rootState as unknown as IAgentSubscription<T> : subscription;
+		return client.dispatchConfirmed(channel, held, action, token);
 	}
 
 	authenticate(params: AuthenticateParams): Promise<AuthenticateResult> {
@@ -893,6 +931,7 @@ export class LocalAgentHostServiceClient extends Disposable implements IAgentHos
 	}
 
 	private _getManagementService(): IAgentHostManagementService {
+		this._startOnDemand(); // Noesis: the management channel resolves only once the host connects
 		return ProxyChannel.toService<IAgentHostManagementService>(
 			getDelayedChannel(this._managementConnection.client().then(client => client.getChannel(AgentHostIpcChannels.Management)))
 		);
@@ -917,6 +956,27 @@ export class LocalAgentHostServiceClient extends Disposable implements IAgentHos
 		return this._getManagementService().getMissionControlEnvironmentName();
 	}
 
+}
+
+/**
+ * Noesis: a root-state subscription view that reads the current protocol
+ * client's root state, or nothing before the agent host has started.
+ */
+function createLazyRootState(
+	current: () => IAgentSubscription<RootState> | undefined,
+	onDidChange: Event<RootState>,
+	onDidError: Event<Error>,
+	onWillApplyAction: Event<ActionEnvelope>,
+	onDidApplyAction: Event<ActionEnvelope>,
+): IAgentSubscription<RootState> {
+	return {
+		get value() { return current()?.value; },
+		get verifiedValue() { return current()?.verifiedValue; },
+		onDidChange,
+		onDidError,
+		onWillApplyAction,
+		onDidApplyAction,
+	};
 }
 
 function hasSessionExtensions(config: IAgentCreateSessionConfig): boolean {

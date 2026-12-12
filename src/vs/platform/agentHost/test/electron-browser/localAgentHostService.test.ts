@@ -34,7 +34,7 @@ import { AgentHostOTelEnabledSettingId, AgentHostOTelOtlpEndpointSettingId, Agen
 import { ActionEnvelope, ActionType, INotification, NotificationType } from '../../common/state/sessionActions.js';
 import type { OtlpExportLogsParams } from '../../common/state/protocol/channels-otlp/notifications.js';
 import { ProtocolError } from '../../common/state/sessionProtocol.js';
-import { MessageAttachmentKind, MessageKind, ROOT_STATE_URI } from '../../common/state/sessionState.js';
+import { MessageAttachmentKind, MessageKind, ROOT_STATE_URI, type RootState } from '../../common/state/sessionState.js';
 import { LocalAgentHostManagementConnection, LocalAgentHostServiceClient, registerAgentHostClientChannels } from '../../electron-browser/localAgentHostService.js';
 import { getConnectionDiagnosticError } from '../../common/connectionDiagnostics.js';
 import { getConnectionTelemetryError } from '../../common/connectionTelemetry.js';
@@ -82,6 +82,8 @@ suite('LocalAgentHostServiceClient events', () => {
 		const onDidReceiveOtlpLogs = disposables.add(new Emitter<OtlpExportLogsParams>());
 		const onDidChangeConnectionState = disposables.add(new Emitter<AgentHostClientState>());
 		const connectionAvailable = observableValue('test connection availability', false);
+		const onDidChangeRootState = disposables.add(new Emitter<RootState>());
+		const rootState: { value: RootState | undefined } = { value: undefined };
 		const createdChats: { session: URI; chat: URI; options?: IAgentCreateChatRequestOptions }[] = [];
 		const prepareSessionWorktreeCleanup = sinon.stub<[URI], Promise<void>>().resolves();
 		let connectCount = 0;
@@ -100,6 +102,13 @@ suite('LocalAgentHostServiceClient events', () => {
 			onDidChangeConnectionState: onDidChangeConnectionState.event,
 			onDidFatalClose: Event.None,
 			connectionAvailable,
+			rootState: {
+				get value() { return rootState.value; },
+				get verifiedValue() { return rootState.value; },
+				onDidChange: onDidChangeRootState.event,
+				onWillApplyAction: Event.None,
+				onDidApplyAction: Event.None,
+			},
 			artifactIntegrationTransport: {
 				onDidUpdate: Event.None, onDidReset: Event.None, available: connectionAvailable,
 				request: async () => { throw new Error('Artifact requests are not used by this test.'); },
@@ -141,6 +150,10 @@ suite('LocalAgentHostServiceClient events', () => {
 				onDidChangeConnectionState.fire(state);
 			},
 			connectCount: () => connectCount,
+			setRootState: (value: RootState) => {
+				rootState.value = value;
+				onDidChangeRootState.fire(value);
+			},
 			listening: () => [onDidAction.hasListeners(), onDidNotification.hasListeners(), onMcpNotification.hasListeners(), onDidReceiveOtlpLogs.hasListeners()],
 		};
 	}
@@ -152,6 +165,43 @@ suite('LocalAgentHostServiceClient events', () => {
 		const beforeStart = service.clientConnectionKind;
 		service.startAgentHost();
 		assert.deepStrictEqual([beforeStart, service.clientConnectionKind], [AgentHostClientConnectionKind.Local, AgentHostClientConnectionKind.Local]);
+	});
+
+	// Noesis: on-demand start (noesis.performance.agentHostPrewarm = false)
+	test('does not start the host for a client request without an on-demand gate', () => {
+		const { service, connectCount } = createService();
+		assert.throws(() => service.dispatch(ROOT_STATE_URI, { type: ActionType.RootConfigChanged, config: {} }), /not connected/);
+		assert.strictEqual(connectCount(), 0);
+	});
+
+	test('does not start the host for a client request while the on-demand gate is closed', () => {
+		const { service, connectCount } = createService();
+		service.setOnDemandStartGate(() => false);
+		assert.throws(() => service.dispatch(ROOT_STATE_URI, { type: ActionType.RootConfigChanged, config: {} }), /not connected/);
+		assert.strictEqual(connectCount(), 0);
+	});
+
+	test('starts the host once for client requests when the on-demand gate allows it', async () => {
+		const { service, createdChats, connectCount } = createService();
+		service.setOnDemandStartGate(() => true);
+		const session = URI.parse('agent-session://test/session');
+		const chat = URI.parse('agent-chat://test/session/chat');
+		await service.createChat(session, chat, { title: 'On demand' });
+		await service.createChat(session, chat, { title: 'Again' });
+		assert.deepStrictEqual({ connects: connectCount(), chats: createdChats.length }, { connects: 1, chats: 2 });
+	});
+
+	test('root state subscribers attached before an on-demand start see the started host state', () => {
+		const { service, setRootState } = createService();
+		const rootState = service.rootState;
+		const seen: (RootState | undefined)[] = [];
+		disposables.add(rootState.onDidChange(() => seen.push(rootState.value)));
+		assert.strictEqual(rootState.value, undefined);
+
+		service.startAgentHost();
+		const state = { agents: [] } as unknown as RootState;
+		setRootState(state);
+		assert.deepStrictEqual({ seen, same: service.rootState === rootState }, { seen: [state], same: true });
 	});
 
 	test('reads the environment display name from local host management', async () => {

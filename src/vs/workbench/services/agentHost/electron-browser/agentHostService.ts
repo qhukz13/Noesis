@@ -29,6 +29,8 @@ import { IWorkbenchAssignmentService } from '../../assignment/common/assignmentS
 import { IWorkbenchEnvironmentService } from '../../environment/common/environmentService.js';
 import { AccountPolicyGateUnsatisfiedReason, IAccountPolicyGateService } from '../../policies/common/accountPolicyService.js';
 import { EditorRemoteAgentHostServiceClient } from '../browser/editorRemoteAgentHostServiceClient.js';
+import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js'; // Noesis
+import { shouldPrewarmNoesisAgentHost } from '../common/noesisAgentHostOnDemand.js'; // Noesis
 
 /**
  * DI shim: picks between the local utility-process agent host and the
@@ -46,6 +48,8 @@ class WorkbenchAgentHostService {
 		@IDefaultAccountService defaultAccountService: IDefaultAccountService,
 		@IAccountPolicyGateService accountPolicyGateService: IAccountPolicyGateService,
 		@ILogService logService: ILogService,
+		@IConfigurationService configurationService: IConfigurationService, // Noesis
+		@IAgentHostEnablementService agentHostEnablementService: IAgentHostEnablementService, // Noesis
 	) {
 		const inner = environmentService.remoteAuthority
 			? instantiationService.createInstance(EditorRemoteAgentHostServiceClient)
@@ -55,6 +59,11 @@ class WorkbenchAgentHostService {
 				createAgentHostOTelPolicyReadiness(defaultAccountService, accountPolicyGateService, logService),
 				undefined,
 			);
+		// Noesis: without prewarm, a request that needs the local agent host
+		// starts it, gated like the prewarm on Agent Host enablement.
+		if (inner instanceof LocalAgentHostServiceClient) {
+			inner.setOnDemandStartGate(() => !shouldPrewarmNoesisAgentHost(configurationService, environmentService.isSessionsWindow) && agentHostEnablementService.enabled.get());
+		}
 		return inner as unknown as WorkbenchAgentHostService;
 	}
 }
@@ -91,17 +100,34 @@ export function createAgentHostOTelPolicyReadiness(
 class AgentHostPrewarmer extends Disposable {
 
 	private _assignmentContextRequest = 0;
+	/** Noesis: whether assignment context may be dispatched; without prewarm, only once the host has connected. */
+	private _canForwardAssignmentContext: boolean;
 
 	constructor(
+		prewarm: boolean,
 		@IAgentHostService private readonly agentHostService: IAgentHostService,
 		@IWorkbenchAssignmentService private readonly assignmentService: IWorkbenchAssignmentService,
 		@ILogService private readonly logService: ILogService,
 	) {
 		super();
-		this._register(this.agentHostService.onAgentHostStart(() => this.updateAssignmentContext()));
-		this._register(this.assignmentService.onDidRefetchAssignments(() => this.updateAssignmentContext()));
-		this.agentHostService.startAgentHost();
-		this.updateAssignmentContext();
+		this._canForwardAssignmentContext = prewarm;
+		this._register(this.agentHostService.onAgentHostStart(() => {
+			this._canForwardAssignmentContext = true;
+			this.updateAssignmentContext();
+		}));
+		this._register(this.assignmentService.onDidRefetchAssignments(() => {
+			if (this._canForwardAssignmentContext) {
+				this.updateAssignmentContext();
+			}
+		}));
+		if (prewarm) {
+			this.agentHostService.startAgentHost();
+			this.updateAssignmentContext();
+		} else if (this.agentHostService.connectionAvailable?.get()) {
+			// Noesis: the host was started on demand before this forwarder existed.
+			this._canForwardAssignmentContext = true;
+			this.updateAssignmentContext();
+		}
 	}
 
 	private updateAssignmentContext(): void {
@@ -130,20 +156,27 @@ export class AgentHostPrewarmContribution extends Disposable implements IWorkben
 		@IAgentHostEnablementService agentHostEnablementService: IAgentHostEnablementService,
 		@IInstantiationService private readonly instantiationService: IInstantiationService,
 		@IWorkbenchEnvironmentService environmentService: IWorkbenchEnvironmentService,
+		@IConfigurationService configurationService: IConfigurationService,
 	) {
 		super();
 		if (environmentService.remoteAuthority) {
 			return;
 		}
+		// Noesis: `noesis.performance.agentHostPrewarm` = false (the default)
+		// leaves the start in editor windows to first use of chat or agent
+		// sessions (NoesisAgentHostOnDemandContribution and the client's
+		// on-demand gate); this contribution then only forwards assignment
+		// context once the host has connected.
+		const prewarm = shouldPrewarmNoesisAgentHost(configurationService, environmentService.isSessionsWindow);
 		this._register(autorun(reader => {
 			if (agentHostEnablementService.enabled.read(reader)) {
-				this.start();
+				this.start(prewarm);
 			}
 		}));
 	}
 
-	private start(): void {
-		this.prewarmer ??= this._register(this.instantiationService.createInstance(AgentHostPrewarmer));
+	private start(prewarm: boolean): void {
+		this.prewarmer ??= this._register(this.instantiationService.createInstance(AgentHostPrewarmer, prewarm));
 	}
 }
 

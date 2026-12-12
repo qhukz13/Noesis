@@ -24,6 +24,9 @@ import { AgentHostPrewarmContribution, createAgentHostOTelPolicyReadiness } from
 import { IWorkbenchAssignmentService } from '../../../assignment/common/assignmentService.js';
 import { NullWorkbenchAssignmentService } from '../../../assignment/test/common/nullAssignmentService.js';
 import { IWorkbenchEnvironmentService } from '../../../environment/common/environmentService.js';
+import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
+import { TestConfigurationService } from '../../../../../platform/configuration/test/common/testConfigurationService.js';
+import { NoesisAgentHostPrewarmSettingId } from '../../common/noesisAgentHostOnDemand.js';
 import { AccountPolicyGateState, AccountPolicyGateUnsatisfiedReason, IAccountPolicyGateInfo, IAccountPolicyGateService } from '../../../policies/common/accountPolicyService.js';
 
 suite('Agent Host OTel policy readiness', () => {
@@ -154,7 +157,8 @@ class TestAgentHostEnablementService extends Disposable implements IAgentHostEna
 suite('AgentHostPrewarmContribution', () => {
 	const disposables = ensureNoDisposablesAreLeakedInTestSuite();
 
-	function createContribution(enabled: boolean, remoteAuthority?: string): {
+	// Noesis: `prewarm` is `noesis.performance.agentHostPrewarm`; true is the upstream behaviour.
+	function createContribution(enabled: boolean, remoteAuthority?: string, prewarm = true, isSessionsWindow = false): {
 		readonly contribution: AgentHostPrewarmContribution;
 		readonly agentHostEnablementService: TestAgentHostEnablementService;
 		readonly agentHostService: TestAgentHostService;
@@ -171,7 +175,8 @@ suite('AgentHostPrewarmContribution', () => {
 		instantiationService.stub(IAgentHostService, agentHostService);
 		instantiationService.stub(IWorkbenchAssignmentService, assignmentService);
 		instantiationService.stub(ILogService, new NullLogService());
-		instantiationService.stub(IWorkbenchEnvironmentService, { remoteAuthority });
+		instantiationService.stub(IWorkbenchEnvironmentService, { remoteAuthority, isSessionsWindow });
+		instantiationService.stub(IConfigurationService, new TestConfigurationService({ [NoesisAgentHostPrewarmSettingId]: prewarm }));
 
 		// Register the contribution before the emitters so its listeners are
 		// disposed before the emitters they are attached to.
@@ -254,5 +259,59 @@ suite('AgentHostPrewarmContribution', () => {
 				config: { [CopilotCliVSCodeAssignmentContextKey]: 'experiment:2' },
 			}],
 		]);
+	});
+
+	// Noesis: noesis.performance.agentHostPrewarm
+	suite('without prewarm', () => {
+
+		test('does not start the agent host at creation', () => {
+			const { agentHostService } = createContribution(true, undefined, false);
+			assert.strictEqual(agentHostService.startCount, 0);
+		});
+
+		test('does not start when enablement changes to true', () => {
+			const { agentHostEnablementService, agentHostService } = createContribution(false, undefined, false);
+			agentHostEnablementService.setEnabled(true);
+			assert.strictEqual(agentHostService.startCount, 0);
+		});
+
+		test('still prewarms in the Agents window', () => {
+			const { agentHostService } = createContribution(true, undefined, false, true);
+			assert.strictEqual(agentHostService.startCount, 1);
+		});
+
+		test('forwards assignment context only after the agent host has started', async () => {
+			const { agentHostService, assignmentService } = createContribution(true, undefined, false);
+			await Promise.resolve();
+			assignmentService.setExperiments(['experiment:2']);
+			await Promise.resolve();
+			const beforeStart = agentHostService.dispatches.length;
+
+			agentHostService.fireAgentHostStart();
+			await Promise.resolve();
+			assignmentService.setExperiments(['experiment:3']);
+			await Promise.resolve();
+
+			assert.deepStrictEqual({ beforeStart, dispatches: agentHostService.dispatches }, {
+				beforeStart: 0,
+				dispatches: [
+					[ROOT_STATE_URI, {
+						type: ActionType.RootConfigChanged,
+						config: { [CopilotCliVSCodeAssignmentContextKey]: 'experiment:2' },
+					}],
+					[ROOT_STATE_URI, {
+						type: ActionType.RootConfigChanged,
+						config: { [CopilotCliVSCodeAssignmentContextKey]: 'experiment:3' },
+					}],
+				],
+			});
+		});
+
+		test('does not forward assignment context while disabled, even when the host starts', async () => {
+			const { agentHostService } = createContribution(false, undefined, false);
+			agentHostService.fireAgentHostStart();
+			await Promise.resolve();
+			assert.deepStrictEqual(agentHostService.dispatches, []);
+		});
 	});
 });
