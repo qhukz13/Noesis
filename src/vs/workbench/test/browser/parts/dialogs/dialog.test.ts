@@ -26,18 +26,22 @@ suite('Browser About dialog', () => {
 				commit: 'test-commit',
 				date
 			};
+			const tagline = 'AI writes code. Humans should still understand it.';
 			const expectedDetails = (useAgo: boolean) => [
+				...(noesisVersion && useAgo ? [tagline, ''] : []),
 				...(noesisVersion ? ['Noesis: 0.2.2', 'Code - OSS: 1.149.0'] : ['Version: 1.149.0']),
 				'Commit: test-commit',
 				`Date: ${date}${useAgo ? ' (' + fromNow(new Date(date), true) + ')' : ''}`,
 				`Browser: ${navigator.userAgent}`,
 				...(noesisVersion ? ['Built on Code - OSS (MIT License)'] : [])
 			].join('\n');
-			assert.deepStrictEqual(createBrowserAboutDialogDetails(productService), {
+			const about = createBrowserAboutDialogDetails(productService);
+			assert.deepStrictEqual(about, {
 				title: 'Test Product',
 				details: expectedDetails(true),
 				detailsToCopy: expectedDetails(false)
 			});
+			assert.ok(!about.detailsToCopy.includes(tagline));
 		});
 	}
 });
