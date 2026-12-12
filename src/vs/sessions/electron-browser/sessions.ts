@@ -40,7 +40,7 @@
 
 		// minimal color configuration (works with or without persisted data)
 		let baseTheme = 'vs-dark';
-		let shellBackground = '#1E1E1E';
+		let shellBackground = '#111215'; // Noesis: editor.background of the default 'Noesis Dark' (DEFAULT_BG_DARK in themeMainServiceImpl.ts)
 		let shellForeground = '#CCCCCC';
 		if (data) {
 			baseTheme = data.baseTheme;
@@ -61,7 +61,7 @@
 		} else if (configuration.autoDetectColorScheme) {
 			if (configuration.colorScheme.dark) {
 				baseTheme = 'vs-dark';
-				shellBackground = '#1E1E1E';
+				shellBackground = '#111215'; // Noesis: 'Noesis Dark' startup background
 				shellForeground = '#CCCCCC';
 			} else {
 				baseTheme = 'vs';

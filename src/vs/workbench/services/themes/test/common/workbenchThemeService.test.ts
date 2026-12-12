@@ -14,7 +14,7 @@ import { isWeb } from '../../../../../base/common/platform.js';
 import { Registry } from '../../../../../platform/registry/common/platform.js';
 import { Extensions as ConfigurationExtensions, IConfigurationRegistry } from '../../../../../platform/configuration/common/configurationRegistry.js';
 import { ColorScheme } from '../../../../../platform/theme/common/theme.js';
-import { findDefaultColorTheme, getDefaultThemeInitialColors, isDefaultDarkColorThemeSettingsId, NOESIS_DARK_INITIAL_COLORS } from '../../common/noesisDefaultTheme.js';
+import { findDefaultColorTheme, getDefaultThemeInitialColors, NOESIS_DARK_INITIAL_COLORS } from '../../common/noesisDefaultTheme.js';
 
 class TestHostColorSchemeService implements IHostColorSchemeService {
 	declare readonly _serviceBrand: undefined;
@@ -134,13 +134,6 @@ suite('WorkbenchThemeService', () => {
 
 			test('returns undefined when no default is installed', () => {
 				assert.strictEqual(findDefaultColorTheme(lookup([]), ColorScheme.DARK), undefined);
-			});
-
-			test('both the default and the fallback count as the default dark theme', () => {
-				assert.deepStrictEqual(
-					['Noesis Dark', 'Dark 2026', 'Dark Modern', 'Light 2026', undefined].map(isDefaultDarkColorThemeSettingsId),
-					[true, true, false, false, false]
-				);
 			});
 		});
 

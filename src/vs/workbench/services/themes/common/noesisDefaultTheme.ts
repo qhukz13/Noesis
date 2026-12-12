@@ -126,13 +126,6 @@ export function getDefaultThemeInitialColors(settingsId: string | undefined): { 
 }
 
 /**
- * Noesis: whether the settings id is the dark default or its upstream fallback.
- */
-export function isDefaultDarkColorThemeSettingsId(settingsId: string | undefined): boolean {
-	return settingsId === ThemeSettingDefaults.COLOR_THEME_DARK || settingsId === ThemeSettingDefaults.COLOR_THEME_DARK_FALLBACK;
-}
-
-/**
  * Noesis: finds the default color theme to use when the configured theme is unavailable.
  * For dark (and high contrast dark, as upstream) this is 'Noesis Dark', falling back to the
  * upstream dark default 'Dark 2026' when 'Noesis Dark' is not installed or disabled.

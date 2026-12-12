@@ -74,12 +74,19 @@ Run `node --test test/noesis/scripts/theme-noesis.test.mjs` to recompute the rat
 Noesis Dark is the default dark theme. A user without an explicit `workbench.colorTheme` gets it, and any theme the user has set is kept. Light, high contrast and OS-preference behaviour stay as upstream. The web default is still Light 2026, as upstream.
 
 - `ThemeSettingDefaults.COLOR_THEME_DARK` is now `'Noesis Dark'`, the id contributed by `vscode.theme-noesis`. The new `COLOR_THEME_DARK_FALLBACK` is the upstream `'Dark 2026'`. See `src/vs/workbench/services/themes/common/workbenchThemeService.ts`. The defaults of `workbench.colorTheme` (desktop) and `workbench.preferredDarkColorTheme` follow this constant in `common/themeConfiguration.ts`, which needed no edit.
-- The legacy ids `Experimental Dark` and `VS Code Dark` still migrate to `'Dark 2026'`, as upstream. A migration never writes `'Noesis Dark'` and never rewrites an explicit current id.
-- Fallback lives in the new `src/vs/workbench/services/themes/common/noesisDefaultTheme.ts`. `findDefaultColorTheme` returns Noesis Dark, or Dark 2026 if Noesis Dark is disabled or removed. Startup and theme-removal handling in `browser/workbenchThemeService.ts` use it. If the default theme itself goes away while the setting is still default, Noesis shows the fallback without writing settings and switches back once the theme returns.
+- Stored theme settings are never rewritten. Upstream's startup write-back of legacy ids (`migrateColorThemeSettings` in `browser/workbenchThemeService.ts`) is removed. Legacy ids such as `VS Code Dark` are still resolved for display by the registry lookup, to `'Dark 2026'` as upstream, never to `'Noesis Dark'`.
+- Fallback lives in the new `src/vs/workbench/services/themes/common/noesisDefaultTheme.ts`. `findDefaultColorTheme` returns Noesis Dark, or Dark 2026 if Noesis Dark is disabled or removed. `browser/workbenchThemeService.ts` uses it in three places: at startup, when the active theme disappears, and when the OS switches to dark while the preferred dark theme is unavailable. In each case the fallback is shown without writing settings. The configured theme comes back as soon as it is available again. Upstream instead wrote the fallback into `workbench.colorTheme` when a theme disappeared.
+- `ThemeRegistry.dispose` in `common/themeExtensionPoints.ts` now releases its extension-point handler. Before, it threw by setting a second handler. The service also disposes its theming-participant listener. Both changes let the service be created and disposed in unit tests.
 - The pre-load colours come from `NOESIS_DARK_INITIAL_COLORS` in `noesisDefaultTheme.ts`, copied from the theme JSON and kept in sync by a unit test.
-- The main-process window background is `DEFAULT_BG_DARK = '#111215'`, the Noesis Dark `editor.background`. It is used before the renderer stores its own splash. See `src/vs/platform/theme/electron-main/themeMainServiceImpl.ts`.
-- Tests: `src/vs/workbench/services/themes/test/common/workbenchThemeService.test.ts` covers the default, explicit settings, fallback and migration. `test/node/noesisDefaultTheme.test.ts` checks the manifest id and the colour sync.
-- Not changed, because these files are outside the task scope: `product.json` `onboardingThemes` still lists Dark 2026. The web `workbench.html` dark-scheme background is still `#1f1f1f`. The generic `vs-dark` shell colours in the sessions and workbench bootstrap are still `#1E1E1E`.
+- The main-process window background is `DEFAULT_BG_DARK = '#111215'`, the Noesis Dark `editor.background`. It is used before the renderer stores its own splash. See `src/vs/platform/theme/electron-main/themeMainServiceImpl.ts`. The sessions window splash in `src/vs/sessions/electron-browser/sessions.ts` uses the same colour for its dark default and its OS-detected dark branch.
+- Tests:
+  - `src/vs/workbench/services/themes/test/common/workbenchThemeService.test.ts` covers the setting defaults, explicit settings, the fallback lookup and migration.
+  - `test/browser/workbenchThemeService.test.ts` runs the real `WorkbenchThemeService`. It covers the default, explicit and legacy settings (stored values unchanged after initialization), startup fallback, disabling and re-enabling Noesis Dark, a disappearing explicit theme, and an OS switch to dark with and without Noesis Dark. Every case checks that no setting is written.
+  - `test/node/noesisDefaultTheme.test.ts` checks the manifest id and the colour sync.
+- Not changed, because these files are outside the task scope:
+  - `product.json` `onboardingThemes` still lists Dark 2026.
+  - The web `workbench.html` dark-scheme background is still `#1f1f1f`.
+  - The main workbench bootstrap `src/vs/code/electron-browser/workbench/workbench.ts` still paints `#1E1E1E` in its OS-detected dark branch.
 
 ## Known gaps
 

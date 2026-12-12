@@ -7,7 +7,7 @@ import * as nls from '../../../../nls.js';
 import * as types from '../../../../base/common/types.js';
 import { IExtensionService } from '../../extensions/common/extensions.js';
 import { IWorkbenchThemeService, IWorkbenchColorTheme, IWorkbenchFileIconTheme, ExtensionData, ThemeSettings, IWorkbenchProductIconTheme, ThemeSettingTarget, ThemeSettingDefaults, migrateThemeSettingsId, IColorMap } from '../common/workbenchThemeService.js';
-import { findDefaultColorTheme, getDefaultThemeInitialColors, isDefaultDarkColorThemeSettingsId } from '../common/noesisDefaultTheme.js';
+import { findDefaultColorTheme, getDefaultThemeInitialColors } from '../common/noesisDefaultTheme.js';
 import { IStorageService, StorageScope, StorageTarget } from '../../../../platform/storage/common/storage.js';
 import { ITelemetryService } from '../../../../platform/telemetry/common/telemetry.js';
 import { Registry } from '../../../../platform/registry/common/platform.js';
@@ -146,6 +146,7 @@ export class WorkbenchThemeService extends Disposable implements IWorkbenchTheme
 		this.productIconThemeSequencer = new Sequencer();
 
 		this._register(this.onDidColorThemeChange(theme => getColorRegistry().notifyThemeUpdate(theme)));
+		this._register(toDisposable(() => this.colorThemingParticipantChangeListener?.dispose()));
 
 		// In order to avoid paint flashing for tokens, because
 		// themes are loaded asynchronously, we need to initialize
@@ -253,7 +254,7 @@ export class WorkbenchThemeService extends Disposable implements IWorkbenchTheme
 		};
 
 
-		this.migrateColorThemeSettings();
+		// Noesis: legacy theme ids are resolved by the registry lookup only; stored settings are never rewritten
 		const result = await Promise.all([initializeColorTheme(), initializeFileIconTheme(), initializeProductIconTheme()]);
 		await this.showNewDefaultThemeNotification(themePreviousSettingsId);
 		return result;
@@ -314,35 +315,6 @@ export class WorkbenchThemeService extends Disposable implements IWorkbenchTheme
 		}
 	}
 
-	/**
-	 * Migrates legacy theme setting values to their current equivalents,
-	 * writing back the migrated value so settings sync distributes the correct ID.
-	 */
-	private migrateColorThemeSettings(): void {
-		const themeSettings = [
-			ThemeSettings.COLOR_THEME,
-			ThemeSettings.PREFERRED_DARK_THEME,
-			ThemeSettings.PREFERRED_LIGHT_THEME,
-			ThemeSettings.PREFERRED_HC_DARK_THEME,
-			ThemeSettings.PREFERRED_HC_LIGHT_THEME,
-		];
-		for (const key of themeSettings) {
-			const inspection = this.configurationService.inspect<string>(key);
-			for (const [target, value] of [
-				[ConfigurationTarget.USER, inspection.userValue],
-				[ConfigurationTarget.USER_REMOTE, inspection.userRemoteValue],
-				[ConfigurationTarget.WORKSPACE, inspection.workspaceValue],
-			] as const) {
-				if (value) {
-					const migrated = migrateThemeSettingsId(value);
-					if (migrated !== value) {
-						this.configurationService.updateValue(key, migrated, target);
-					}
-				}
-			}
-		}
-	}
-
 	private installConfigurationListener() {
 		this._register(this.configurationService.onDidChangeConfiguration(e => {
 			if (e.affectsConfiguration(ThemeSettings.COLOR_THEME)
@@ -387,30 +359,20 @@ export class WorkbenchThemeService extends Disposable implements IWorkbenchTheme
 
 	private installRegistryListeners(): Promise<void> {
 
-		let prevColorId: string | undefined = undefined;
-
 		// update settings schema setting for theme specific settings
 		this._register(this.colorThemeRegistry.onDidChange(async event => {
 			updateColorThemeConfigurationSchemas(event.themes);
 			if (await this.restoreColorTheme()) { // checks if theme from settings exists and is set
 				// restore theme
-				if (isDefaultDarkColorThemeSettingsId(this.currentColorTheme.settingsId) && !types.isUndefined(prevColorId) && await this.colorThemeRegistry.findThemeById(prevColorId)) {
-					await this.setColorTheme(prevColorId, 'auto');
-					prevColorId = undefined;
-				} else if (event.added.some(t => t.settingsId === this.currentColorTheme.settingsId)) {
+				if (event.added.some(t => t.settingsId === this.currentColorTheme.settingsId)) {
 					await this.reloadCurrentColorTheme();
 				}
 			} else if (event.removed.some(t => t.settingsId === this.currentColorTheme.settingsId)) {
 				// current theme is no longer available
+				// Noesis: show the default (Noesis Dark, else Dark 2026) without persisting it. The configured
+				// setting is kept, and restoreColorTheme switches back as soon as that theme is available again.
 				const defaultTheme = findDefaultColorTheme(id => this.colorThemeRegistry.findThemeBySettingsId(id), ColorScheme.DARK);
-				if (this.settings.isDefaultColorTheme()) {
-					// Noesis: the default theme itself went away (e.g. theme-noesis disabled). Show the fallback
-					// without writing settings; restoreColorTheme switches back when it is available again.
-					await this.setColorTheme(defaultTheme, undefined);
-				} else {
-					prevColorId = this.currentColorTheme.id;
-					await this.setColorTheme(defaultTheme, 'auto');
-				}
+				await this.setColorTheme(defaultTheme, undefined);
 			}
 		}));
 
@@ -598,6 +560,14 @@ export class WorkbenchThemeService extends Disposable implements IWorkbenchTheme
 					await this.applyTheme(theme, undefined, true);
 				}
 				return true;
+			}
+			// Noesis: the theme for the requested dark scheme is unavailable (e.g. 'Noesis Dark' disabled while the
+			// OS switches to dark). Show the dark default without persisting it instead of keeping a light theme.
+			if (this.settings.getPreferredColorScheme() === ColorScheme.DARK && this.currentColorTheme.type !== ColorScheme.DARK) {
+				const fallback = findDefaultColorTheme(id => this.colorThemeRegistry.findThemeBySettingsId(id), ColorScheme.DARK);
+				if (fallback) {
+					await this.internalSetColorTheme(fallback.id, undefined);
+				}
 			}
 			return false;
 		});

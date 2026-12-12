@@ -183,13 +183,17 @@ export class ThemeRegistry<T extends IThemeData> implements IDisposable {
 		this.initialize();
 	}
 
+	private handlerRegistration: IDisposable | undefined;
+
 	dispose() {
-		this.themesExtPoint.setHandler(() => { });
+		// Noesis: release the handler instead of setting a second one, which the extension point rejects
+		this.handlerRegistration?.dispose();
+		this.handlerRegistration = undefined;
 		this.onDidChangeEmitter.dispose();
 	}
 
 	private initialize() {
-		this.themesExtPoint.setHandler((extensions, delta) => {
+		this.handlerRegistration = this.themesExtPoint.setHandler((extensions, delta) => {
 			const previousIds: { [key: string]: T } = {};
 
 			const added: T[] = [];
